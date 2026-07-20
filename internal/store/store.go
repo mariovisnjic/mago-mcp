@@ -45,13 +45,28 @@ type Store struct {
 }
 
 // Task is one row of the tasks table. The json tags match the envelope field
-// names so the tools layer can hand a Task straight to the caller.
+// names so the tools layer can hand a Task straight to the caller. Branch and
+// WorktreePath are empty until a lane is opened (see StartLane); omitempty keeps
+// them out of the output for tasks that haven't been started.
 type Task struct {
-	ID        int64  `json:"task_id"`
-	Subject   string `json:"subject"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID           int64  `json:"task_id"`
+	Subject      string `json:"subject"`
+	Status       string `json:"status"`
+	Branch       string `json:"branch,omitempty"`
+	WorktreePath string `json:"worktree_path,omitempty"`
+	CreatedAt    string `json:"created_at"`
+	UpdatedAt    string `json:"updated_at"`
+}
+
+// taskColumns is the SELECT list shared by GetTask and ListTasks, kept in one
+// place so the column order always matches the Scan order below.
+const taskColumns = `id, subject, status, branch, worktree_path, created_at, updated_at`
+
+// scanTask reads one row (in taskColumns order) into a Task.
+func scanTask(row interface{ Scan(...any) error }) (Task, error) {
+	var t Task
+	err := row.Scan(&t.ID, &t.Subject, &t.Status, &t.Branch, &t.WorktreePath, &t.CreatedAt, &t.UpdatedAt)
+	return t, err
 }
 
 // Open opens (creating if needed) the SQLite database at path and applies any
@@ -109,10 +124,8 @@ func (s *Store) CreateTask(ctx context.Context, subject string) (Task, error) {
 
 // GetTask returns one task by id, or ErrNotFound if there is no such task.
 func (s *Store) GetTask(ctx context.Context, id int64) (Task, error) {
-	var t Task
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, subject, status, created_at, updated_at FROM tasks WHERE id = ?`, id,
-	).Scan(&t.ID, &t.Subject, &t.Status, &t.CreatedAt, &t.UpdatedAt)
+	row := s.db.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id)
+	t, err := scanTask(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -125,7 +138,7 @@ func (s *Store) GetTask(ctx context.Context, id int64) (Task, error) {
 // ListTasks returns all tasks ordered by id. If status is non-empty, only tasks
 // with that status are returned.
 func (s *Store) ListTasks(ctx context.Context, status string) ([]Task, error) {
-	query := `SELECT id, subject, status, created_at, updated_at FROM tasks`
+	query := `SELECT ` + taskColumns + ` FROM tasks`
 	var args []any
 	if status != "" {
 		query += ` WHERE status = ?`
@@ -141,8 +154,8 @@ func (s *Store) ListTasks(ctx context.Context, status string) ([]Task, error) {
 
 	tasks := []Task{} // non-nil so it serializes as [] not null when empty
 	for rows.Next() {
-		var t Task
-		if err := rows.Scan(&t.ID, &t.Subject, &t.Status, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		t, err := scanTask(rows)
+		if err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, t)
@@ -171,6 +184,26 @@ func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status *strin
 	args = append(args, id)
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
+	if err != nil {
+		return Task{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Task{}, err
+	}
+	if n == 0 {
+		return Task{}, ErrNotFound
+	}
+	return s.GetTask(ctx, id)
+}
+
+// StartLane records a task's lane (branch + worktree path) and flips it to
+// 'in_progress'. Returns ErrNotFound if no task has the given id. The caller is
+// responsible for not clobbering an already-open lane (task_start checks first).
+func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree string) (Task, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE tasks SET branch = ?, worktree_path = ?, status = 'in_progress', updated_at = datetime('now') WHERE id = ?`,
+		branch, worktree, id)
 	if err != nil {
 		return Task{}, err
 	}

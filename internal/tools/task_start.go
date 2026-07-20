@@ -1,0 +1,84 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mariovisnjic/mago-mcp/internal/reply"
+	"github.com/mariovisnjic/mago-mcp/internal/store"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// taskStartInput is the argument schema for task_start.
+type taskStartInput struct {
+	TaskID   int64  `json:"task_id" jsonschema:"id of the task to open a lane for"`
+	RepoPath string `json:"repo_path" jsonschema:"absolute path to the git repository this task works in"`
+	BaseRef  string `json:"base_ref,omitempty" jsonschema:"branch to base the worktree on (default: main)"`
+}
+
+// taskStart opens a lane for a task: it composes a branch + worktree path,
+// records them (flipping the task to in_progress), and returns the git command
+// to create the worktree plus a watch command to track its diff. The server
+// never runs git — it hands you the commands to run.
+func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in taskStartInput) (*mcp.CallToolResult, any, error) {
+	// Validate repo_path: absolute and an existing directory.
+	repo := strings.TrimSpace(in.RepoPath)
+	if repo == "" || !filepath.IsAbs(repo) {
+		return reply.Emit(reply.Fail("invalid-argument", "pass repo_path as an absolute path to the git repo", "repo_path must be an absolute path"))
+	}
+	if fi, err := os.Stat(repo); err != nil || !fi.IsDir() {
+		return reply.Emit(reply.Fail("invalid-argument", "check the repo_path exists", "repo_path is not an existing directory: "+repo))
+	}
+
+	// Validate base_ref (default main); it reaches a shell, so gate it.
+	base := strings.TrimSpace(in.BaseRef)
+	if base == "" {
+		base = "main"
+	}
+	if !safeRef.MatchString(base) {
+		return reply.Emit(reply.Fail("invalid-argument", "base_ref may contain only letters, digits, . _ / -", "invalid base_ref: "+base))
+	}
+
+	// The task must exist.
+	task, err := h.store.GetTask(ctx, in.TaskID)
+	if errors.Is(err, store.ErrNotFound) {
+		return reply.Emit(reply.NotFound(in.TaskID))
+	}
+	if err != nil {
+		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+	}
+
+	// Idempotent: if a lane is already open, return it instead of clobbering.
+	if task.WorktreePath != "" {
+		return reply.Emit(reply.OK("lane already open — run watch_command to track it", reply.Envelope{
+			"task_id":       task.ID,
+			"subject":       task.Subject,
+			"status":        task.Status,
+			"branch":        task.Branch,
+			"worktree_path": task.WorktreePath,
+			"watch_command": watchCommand(task.WorktreePath),
+		}))
+	}
+
+	branch := composeBranch(task.ID, task.Subject)
+	worktree := worktreePath(repo, task.ID)
+
+	started, err := h.store.StartLane(ctx, task.ID, branch, worktree)
+	if err != nil {
+		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+	}
+
+	return reply.Emit(reply.OK("run worktree_add_command to create the worktree, then watch_command in a spare terminal", reply.Envelope{
+		"task_id":              started.ID,
+		"subject":              started.Subject,
+		"status":               started.Status,
+		"branch":               started.Branch,
+		"base_ref":             base,
+		"worktree_path":        started.WorktreePath,
+		"worktree_add_command": worktreeAddCommand(repo, branch, worktree, base),
+		"watch_command":        watchCommand(worktree),
+	}))
+}

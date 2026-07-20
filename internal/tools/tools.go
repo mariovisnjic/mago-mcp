@@ -52,5 +52,15 @@ func NewServer(st *store.Store) *mcp.Server {
 		Description: "Update a task's subject and/or status by id. Omitted fields are left unchanged.",
 	}, h.taskUpdate)
 
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "task_start",
+		Description: "Open a lane for a task: compose a branch + worktree path, flip it to in_progress, and return the git 'worktree add' command plus a watch command to run. The server never runs git.",
+	}, h.taskStart)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "lane_watch",
+		Description: "Return the worktree, branch, and paste-able watch command for a task that already has an open lane.",
+	}, h.laneWatch)
+
 	return server
 }

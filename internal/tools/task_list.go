@@ -31,14 +31,21 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 
-	// Project each task to a compact summary for the list view.
+	// Project each task to a compact summary for the list view; include lane
+	// info + a watch command for any task that has an open lane.
 	items := make([]reply.Envelope, 0, len(tasks))
 	for _, t := range tasks {
-		items = append(items, reply.Envelope{
+		item := reply.Envelope{
 			"task_id": t.ID,
 			"subject": t.Subject,
 			"status":  t.Status,
-		})
+		}
+		if t.WorktreePath != "" {
+			item["branch"] = t.Branch
+			item["worktree_path"] = t.WorktreePath
+			item["watch_command"] = watchCommand(t.WorktreePath)
+		}
+		items = append(items, item)
 	}
 
 	next := "read one with task_read, or change one with task_update"

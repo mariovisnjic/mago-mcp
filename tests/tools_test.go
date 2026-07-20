@@ -1,6 +1,9 @@
 package tests
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestTaskCreateAndRead(t *testing.T) {
 	cs := newTestClient(t)
@@ -132,5 +135,103 @@ func TestTaskUpdateRejectsNoFields(t *testing.T) {
 	env := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1})
 	if env["ok"] != false || env["reason"] != "invalid-argument" {
 		t.Fatalf("want invalid-argument when no fields given, got: %v", env)
+	}
+}
+
+func TestTaskStartOpensLane(t *testing.T) {
+	cs := newTestClient(t)
+	repo := t.TempDir()
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "Fix the thing"})
+
+	env := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": repo})
+	if env["ok"] != true {
+		t.Fatalf("task_start not ok: %v", env)
+	}
+	if env["status"] != "in_progress" {
+		t.Errorf("status = %v, want in_progress", env["status"])
+	}
+	branch, _ := env["branch"].(string)
+	if !strings.HasPrefix(branch, "mago/1-") {
+		t.Errorf("branch = %q, want prefix mago/1-", branch)
+	}
+	wt, _ := env["worktree_path"].(string)
+	if !strings.Contains(wt, ".worktrees/task-1") {
+		t.Errorf("worktree_path = %q, want to contain .worktrees/task-1", wt)
+	}
+	if _, ok := env["worktree_add_command"].(string); !ok {
+		t.Error("missing worktree_add_command")
+	}
+	if watch, _ := env["watch_command"].(string); !strings.Contains(watch, wt) {
+		t.Errorf("watch_command %q should reference worktree_path %q", watch, wt)
+	}
+}
+
+func TestTaskStartIdempotent(t *testing.T) {
+	cs := newTestClient(t)
+	repo := t.TempDir()
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "twice"})
+	first := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": repo})
+	second := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": repo})
+	if second["ok"] != true {
+		t.Fatalf("second start not ok: %v", second)
+	}
+	if first["branch"] != second["branch"] {
+		t.Errorf("branch changed on re-start: %v -> %v", first["branch"], second["branch"])
+	}
+}
+
+func TestTaskStartNotFound(t *testing.T) {
+	cs := newTestClient(t)
+	env := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 999, "repo_path": t.TempDir()})
+	if env["ok"] != false || env["reason"] != "not-found" {
+		t.Fatalf("want not-found, got: %v", env)
+	}
+}
+
+func TestTaskStartRejectsRelativeRepoPath(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	env := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": "relative/path"})
+	if env["ok"] != false || env["reason"] != "invalid-argument" {
+		t.Fatalf("want invalid-argument for relative repo_path, got: %v", env)
+	}
+}
+
+func TestLaneWatchBeforeStart(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	env := callEnvelope(t, cs, "lane_watch", map[string]any{"task_id": 1})
+	if env["ok"] != false || env["reason"] != "no-lane" {
+		t.Fatalf("want no-lane before start, got: %v", env)
+	}
+}
+
+func TestLaneWatchAfterStart(t *testing.T) {
+	cs := newTestClient(t)
+	repo := t.TempDir()
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": repo})
+	env := callEnvelope(t, cs, "lane_watch", map[string]any{"task_id": 1})
+	if env["ok"] != true {
+		t.Fatalf("lane_watch not ok: %v", env)
+	}
+	if _, ok := env["watch_command"].(string); !ok {
+		t.Error("missing watch_command")
+	}
+}
+
+func TestTaskListSurfacesLane(t *testing.T) {
+	cs := newTestClient(t)
+	repo := t.TempDir()
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": repo})
+
+	list := callEnvelope(t, cs, "task_list", map[string]any{})
+	first := list["tasks"].([]any)[0].(map[string]any)
+	if _, ok := first["watch_command"].(string); !ok {
+		t.Errorf("started task in list missing watch_command: %v", first)
+	}
+	if _, ok := first["branch"].(string); !ok {
+		t.Errorf("started task in list missing branch: %v", first)
 	}
 }

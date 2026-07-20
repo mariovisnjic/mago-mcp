@@ -24,11 +24,17 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 
-	return reply.Emit(reply.OK("task loaded", reply.Envelope{
+	out := reply.Envelope{
 		"task_id":    task.ID,
 		"subject":    task.Subject,
 		"status":     task.Status,
 		"created_at": task.CreatedAt,
 		"updated_at": task.UpdatedAt,
-	}))
+	}
+	if task.WorktreePath != "" {
+		out["branch"] = task.Branch
+		out["worktree_path"] = task.WorktreePath
+		out["watch_command"] = watchCommand(task.WorktreePath)
+	}
+	return reply.Emit(reply.OK("task loaded", out))
 }
