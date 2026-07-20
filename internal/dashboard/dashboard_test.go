@@ -45,18 +45,54 @@ func getBody(t *testing.T, s *Server) string {
 	return rec.Body.String()
 }
 
-func TestDashboardRendersLaneDiff(t *testing.T) {
+func TestDashboardRendersSideBySide(t *testing.T) {
 	s := New(newStoreWithLane(t))
-	s.diff = func(string) (laneDiff, error) {
-		return laneDiff{Stat: " file.go | 2 +-", Status: " M file.go"}, nil
+	s.diff = func(string) (string, error) {
+		return `diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,2 @@
+ keep
+-old line
++new line
+`, nil
 	}
 	body := getBody(t, s)
-	// html/template escapes '+' to "&#43;" in the HTML source (renders as '+'
-	// in the browser), so assert on substrings that don't contain '+'.
-	for _, want := range []string{"Dashboard me", "mago/1-dashboard-me", "file.go |", "M file.go"} {
+	for _, want := range []string{
+		"Dashboard me", "mago/1-dashboard-me", "README.md",
+		"old line", "new line", // both sides present
+		`class="side old"`, `class="side new"`, // side-by-side columns rendered
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered page missing %q", want)
 		}
+	}
+}
+
+// TestFragmentETag covers the no-flicker mechanism: an unchanged fingerprint
+// yields 304 (so the client leaves the DOM alone).
+func TestFragmentETag(t *testing.T) {
+	s := New(newStoreWithLane(t))
+	s.diff = func(string) (string, error) {
+		return "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n", nil
+	}
+
+	first := httptest.NewRecorder()
+	s.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/fragment", nil))
+	if first.Code != http.StatusOK {
+		t.Fatalf("first /fragment = %d, want 200", first.Code)
+	}
+	etag := first.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("/fragment did not set an ETag")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/fragment", nil)
+	req.Header.Set("If-None-Match", etag)
+	second := httptest.NewRecorder()
+	s.ServeHTTP(second, req)
+	if second.Code != http.StatusNotModified {
+		t.Errorf("unchanged /fragment = %d, want 304", second.Code)
 	}
 }
 
@@ -73,18 +109,17 @@ func TestDashboardEmpty(t *testing.T) {
 
 func TestDashboardShowsGitError(t *testing.T) {
 	s := New(newStoreWithLane(t))
-	s.diff = func(string) (laneDiff, error) {
-		return laneDiff{}, errors.New("not a git repository")
+	s.diff = func(string) (string, error) {
+		return "", errors.New("not a git repository")
 	}
 	if body := getBody(t, s); !strings.Contains(body, "not a git repository") {
 		t.Errorf("dashboard should surface the git error")
 	}
 }
 
-// TestGitDiffOnRealRepo exercises the real read-only git helper against a
-// throwaway repo: a modified tracked file shows in the stat, an untracked file
-// shows in the status.
-func TestGitDiffOnRealRepo(t *testing.T) {
+// TestGitFullDiffOnRealRepo exercises the real read-only git path against a
+// throwaway repo: a modified tracked file and an untracked new file both appear.
+func TestGitFullDiffOnRealRepo(t *testing.T) {
 	dir := t.TempDir()
 	git := func(args ...string) {
 		t.Helper()
@@ -109,16 +144,20 @@ func TestGitDiffOnRealRepo(t *testing.T) {
 	git("add", "a.txt")
 	git("commit", "-m", "init")
 	write("a.txt", "one\ntwo\n") // modify tracked
-	write("b.txt", "new\n")      // add untracked
+	write("b.txt", "new\n")      // untracked
 
-	d, err := gitDiff(dir)
+	raw, err := gitFullDiff(dir)
 	if err != nil {
-		t.Fatalf("gitDiff: %v", err)
+		t.Fatalf("gitFullDiff: %v", err)
 	}
-	if !strings.Contains(d.Stat, "a.txt") {
-		t.Errorf("stat should mention modified a.txt, got: %q", d.Stat)
+	for _, want := range []string{"a.txt", "two", "b.txt", "new"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("full diff missing %q\n---\n%s", want, raw)
+		}
 	}
-	if !strings.Contains(d.Status, "b.txt") {
-		t.Errorf("status should mention untracked b.txt, got: %q", d.Status)
+
+	// And it should parse into two files.
+	if files := parseUnifiedDiff(raw); len(files) != 2 {
+		t.Errorf("parsed %d files from real diff, want 2", len(files))
 	}
 }

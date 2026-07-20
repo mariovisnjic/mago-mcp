@@ -1,10 +1,18 @@
 // Package dashboard is a loopback HTTP view of the harness's open lanes and
-// their live worktree diffs. It reads the same store the MCP server writes, and
-// (unlike the git-blind MCP server) runs read-only git to show each diff.
+// their live worktree diffs, rendered GitHub-style side-by-side. It reads the
+// same store the MCP server writes, and (unlike the git-blind MCP server) runs
+// read-only git to compute each diff.
+//
+// The page refreshes without flicker: instead of a meta-refresh full reload, a
+// small script polls /fragment with an ETag (a fingerprint of the diffs). When
+// nothing changed the server returns 304 and the DOM is left untouched.
 package dashboard
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"html/template"
 	"net/http"
 
@@ -22,91 +30,175 @@ type Server struct {
 func New(st *store.Store) *Server {
 	return &Server{
 		store: st,
-		diff:  gitDiff,
-		tmpl:  template.Must(template.New("page").Parse(pageTemplate)),
+		diff:  gitFullDiff,
+		tmpl:  template.Must(template.New("dash").Parse(templates)),
 	}
 }
 
-// laneView is one lane as shown on the page: the task plus its computed diff.
 type laneView struct {
-	Task   store.Task
-	Stat   string
-	Status string
-	Err    string // non-empty if git failed for this worktree
+	Task  store.Task
+	Files []fileDiff
+	Err   string // non-empty if git failed for this worktree
 }
 
-// pageData is the whole page's template input.
 type pageData struct {
 	Lanes []laneView
+	FP    string // fingerprint of the current diffs (the ETag)
 }
 
-// ServeHTTP renders the single dashboard page.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
-
+// snapshot reads every lane, computes its diff, and fingerprints the whole set.
+// The fingerprint changes iff some diff (or the lane set) changed — that's what
+// lets the client skip updates when nothing happened.
+func (s *Server) snapshot() (pageData, error) {
 	lanes, err := s.store.ListLanes(context.Background())
+	if err != nil {
+		return pageData{}, err
+	}
+	h := sha256.New()
+	views := make([]laneView, 0, len(lanes))
+	for _, t := range lanes {
+		v := laneView{Task: t}
+		if raw, derr := s.diff(t.WorktreePath); derr != nil {
+			v.Err = derr.Error()
+			fmt.Fprintf(h, "L%d|%s|ERR:%s\n", t.ID, t.Status, v.Err)
+		} else {
+			v.Files = parseUnifiedDiff(raw)
+			fmt.Fprintf(h, "L%d|%s|%s|%s\n", t.ID, t.Status, t.Subject, raw)
+		}
+		views = append(views, v)
+	}
+	return pageData{Lanes: views, FP: hex.EncodeToString(h.Sum(nil))}, nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/":
+		s.render(w, "page", "")
+	case "/fragment":
+		s.render(w, "lanes", r.Header.Get("If-None-Match"))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// render computes a snapshot and writes the named template. For the fragment
+// path, if the caller's ETag still matches it returns 304 (nothing to redraw).
+func (s *Server) render(w http.ResponseWriter, name, ifNoneMatch string) {
+	data, err := s.snapshot()
 	if err != nil {
 		http.Error(w, "read lanes: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-
-	views := make([]laneView, 0, len(lanes))
-	for _, t := range lanes {
-		v := laneView{Task: t}
-		if d, err := s.diff(t.WorktreePath); err != nil {
-			v.Err = err.Error()
-		} else {
-			v.Stat, v.Status = d.Stat, d.Status
-		}
-		views = append(views, v)
+	w.Header().Set("ETag", data.FP)
+	if name == "lanes" && ifNoneMatch == data.FP {
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
-
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// Ignore render errors after headers are sent; nothing useful to do.
-	_ = s.tmpl.Execute(w, pageData{Lanes: views})
+	_ = s.tmpl.ExecuteTemplate(w, name, data)
 }
 
-// pageTemplate is the whole UI. It auto-refreshes every 3s via a meta tag —
-// dependency-free and good enough for a first version (SSE can come later).
-// html/template auto-escapes all interpolated values.
-const pageTemplate = `<!doctype html>
+// templates defines two named templates: "page" (the full document) and "lanes"
+// (just the lanes, returned by /fragment for in-place updates). html/template
+// auto-escapes every interpolated value.
+const templates = `
+{{define "page"}}<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="3">
 <title>mago dashboard</title>
 <style>
-  body { font: 14px/1.5 ui-monospace, monospace; margin: 2rem; background: #0f1115; color: #d7dae0; }
-  h1 { font-size: 1.2rem; }
-  .muted { color: #7a828e; }
-  .lane { border: 1px solid #2a2f3a; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
-  .lane h2 { font-size: 1rem; margin: 0 0 .25rem; }
+  :root { --bg:#0f1115; --fg:#e6e9ef; --muted:#8b93a1; --border:#2a2f3a; --panel:#161a22; }
+  body { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 1rem; background: var(--bg); color: var(--fg); }
+  h1 { font-size: 1.15rem; }
+  .muted { color: var(--muted); }
   .branch { color: #8fbcff; }
-  pre { background: #161a22; padding: .75rem; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; }
-  .empty { color: #7a828e; }
+  .lane { border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+  .lane > h2 { font-size: 1rem; margin: 0 0 .5rem; }
+  details.file { border: 1px solid var(--border); border-radius: 6px; margin: .6rem 0; overflow: hidden; }
+  details.file > summary { cursor: pointer; padding: .5rem .75rem; background: var(--panel); user-select: none; }
+  .stat-add { color: #7ee787; }
+  .stat-del { color: #ff7b72; }
+  table.diff { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  td.side { width: 50%; vertical-align: top; padding: 0; }
+  td.side.old { border-right: 1px solid var(--border); }
+  .cell { display: flex; }
+  .ln { flex: 0 0 2.75rem; text-align: right; padding: 0 .6rem; color: var(--muted); user-select: none; }
+  .code { flex: 1 1 auto; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: .5rem; }
+  tr.del td.side.old, tr.change td.side.old { background: rgba(255,123,114,.14); }
+  tr.add td.side.new, tr.change td.side.new { background: rgba(126,231,135,.14); }
+  tr.hunk td { background: var(--panel); color: #8fbcff; padding: .1rem .6rem; }
+  .empty { color: var(--muted); }
   .err { color: #ff8f8f; }
 </style>
 </head>
 <body>
-<h1>mago dashboard <span class="muted">· {{len .Lanes}} open lane(s) · refreshing every 3s</span></h1>
+<h1>mago dashboard <span class="muted">· {{len .Lanes}} open lane(s)</span></h1>
+<div id="lanes" data-fp="{{.FP}}">{{template "lanes" .}}</div>
+<script>
+// No-flicker refresh: poll /fragment with the current fingerprint as an ETag.
+// 304 means nothing changed, so we leave the DOM (and your scroll/collapse) be.
+(function () {
+  var box = document.getElementById('lanes');
+  var fp = box.dataset.fp;
+  function wireCollapse() {
+    box.querySelectorAll('details.file').forEach(function (d) {
+      var key = 'mago:open:' + d.dataset.path;
+      var saved = localStorage.getItem(key);
+      if (saved !== null) d.open = saved === '1';
+      d.addEventListener('toggle', function () { localStorage.setItem(key, d.open ? '1' : '0'); });
+    });
+  }
+  wireCollapse();
+  async function poll() {
+    try {
+      var res = await fetch('/fragment', { headers: { 'If-None-Match': fp } });
+      if (res.status === 304) return;
+      fp = res.headers.get('ETag') || fp;
+      box.innerHTML = await res.text();
+      wireCollapse();
+    } catch (e) { /* transient; try again next tick */ }
+  }
+  setInterval(poll, 2000);
+})();
+</script>
+</body>
+</html>{{end}}
+
+{{define "lanes"}}
 {{if not .Lanes}}<p class="empty">No open lanes. Start one with task_start.</p>{{end}}
 {{range .Lanes}}
-<section class="lane">
+<div class="lane">
   <h2>#{{.Task.ID}} — {{.Task.Subject}} <span class="muted">({{.Task.Status}})</span></h2>
   <div class="muted"><span class="branch">{{.Task.Branch}}</span> · {{.Task.WorktreePath}}</div>
   {{if .Err}}
     <pre class="err">{{.Err}}</pre>
-  {{else if and (not .Stat) (not .Status)}}
-    <pre class="empty">no changes</pre>
+  {{else if not .Files}}
+    <p class="empty">no changes</p>
   {{else}}
-    {{if .Stat}}<pre>{{.Stat}}</pre>{{end}}
-    {{if .Status}}<pre>{{.Status}}</pre>{{end}}
+    {{range .Files}}
+    <details class="file" open data-path="{{.Path}}">
+      <summary>{{.Path}} <span class="muted"><span class="stat-add">+{{.Added}}</span> <span class="stat-del">&minus;{{.Removed}}</span></span></summary>
+      {{if .Binary}}
+        <p class="empty" style="padding:.5rem .75rem">binary file</p>
+      {{else}}
+      <table class="diff">
+        {{range .Rows}}
+          {{if .IsHunk}}
+          <tr class="hunk"><td class="side" colspan="2">{{.HunkTxt}}</td></tr>
+          {{else}}
+          <tr class="{{.Class}}">
+            <td class="side old">{{if .ShowOld}}<div class="cell"><span class="ln">{{if .OldNum}}{{.OldNum}}{{end}}</span><span class="code">{{.OldText}}</span></div>{{end}}</td>
+            <td class="side new">{{if .ShowNew}}<div class="cell"><span class="ln">{{if .NewNum}}{{.NewNum}}{{end}}</span><span class="code">{{.NewText}}</span></div>{{end}}</td>
+          </tr>
+          {{end}}
+        {{end}}
+      </table>
+      {{end}}
+    </details>
+    {{end}}
   {{end}}
-</section>
+</div>
 {{end}}
-</body>
-</html>
+{{end}}
 `

@@ -35,6 +35,7 @@ A personal, self-owned task/orchestration harness for Claude Code.
 ## Build & run
 
 ```sh
-go build -o mago-mcp .
-./mago-mcp
+go build -o mago-mcp ./cmd/mago-mcp     # MCP server (installed in Claude Code)
+go build -o mago-dash ./cmd/dashboard   # web dashboard
+./mago-dash                             # then open http://127.0.0.1:8787
 ```

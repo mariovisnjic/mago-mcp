@@ -217,11 +217,12 @@ func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree string
 	return s.GetTask(ctx, id)
 }
 
-// ListLanes returns every task that has an open lane (a worktree path),
-// ordered by id. This is what the dashboard renders.
+// ListLanes returns every task with an open lane (a worktree path) that is
+// still being worked (in_progress), ordered by id. Completing or abandoning a
+// task therefore clears it from the dashboard even before any lane teardown.
 func (s *Store) ListLanes(ctx context.Context) ([]Task, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+taskColumns+` FROM tasks WHERE worktree_path <> '' ORDER BY id`)
+		`SELECT `+taskColumns+` FROM tasks WHERE worktree_path <> '' AND status = 'in_progress' ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}

@@ -5,37 +5,51 @@ import (
 	"strings"
 )
 
-// laneDiff is what we show for one worktree: a diff-stat of tracked changes and
-// a porcelain status (which also surfaces untracked files).
-type laneDiff struct {
-	Stat   string // `git diff --stat` — changed tracked files + line counts
-	Status string // `git status --porcelain` — every change, incl. untracked
+// diffFunc returns the raw unified diff for a worktree. It's a field on Server
+// so tests can stub it without invoking real git.
+type diffFunc func(worktree string) (string, error)
+
+// gitFullDiff returns a unified diff of everything changed in the worktree:
+// tracked changes (staged + unstaged) vs HEAD, plus each untracked file shown
+// as an all-additions diff. All git calls are read-only.
+func gitFullDiff(worktree string) (string, error) {
+	var b strings.Builder
+
+	tracked, err := runGitDiff(worktree, "diff", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(tracked)
+
+	// Untracked files aren't in `git diff`; diff each against /dev/null (which
+	// doesn't mutate the index) so new files show as additions too.
+	others, err := runGit(worktree, "ls-files", "--others", "--exclude-standard")
+	if err != nil {
+		return "", err
+	}
+	for _, f := range strings.Split(others, "\n") {
+		if f = strings.TrimSpace(f); f == "" {
+			continue
+		}
+		if d, err := runGitDiff(worktree, "diff", "--no-index", "/dev/null", f); err == nil {
+			b.WriteString(d)
+		}
+	}
+	return b.String(), nil
 }
 
-// diffFunc computes a laneDiff for a worktree. It's a field on Server so tests
-// can stub it without invoking real git.
-type diffFunc func(worktree string) (laneDiff, error)
-
-// gitDiff is the real, read-only implementation. It only ever runs `git diff`
-// and `git status` — never a mutating verb. Args are hard-coded; the only
-// variable is the worktree path, passed via -C (not interpolated into a shell).
-func gitDiff(worktree string) (laneDiff, error) {
-	stat, err := runGit(worktree, "diff", "--stat")
-	if err != nil {
-		return laneDiff{}, err
-	}
-	status, err := runGit(worktree, "status", "--porcelain")
-	if err != nil {
-		return laneDiff{}, err
-	}
-	return laneDiff{Stat: strings.TrimRight(stat, "\n"), Status: strings.TrimRight(status, "\n")}, nil
-}
-
-// runGit runs `git -C <worktree> <args...>` and returns its combined output.
-// There's no shell involved (exec.Command, not sh -c), so the worktree path
-// can't inject anything.
+// runGit runs `git -C <worktree> <args...>` (no shell) and returns its output.
 func runGit(worktree string, args ...string) (string, error) {
-	full := append([]string{"-C", worktree}, args...)
-	out, err := exec.Command("git", full...).CombinedOutput()
+	out, err := exec.Command("git", append([]string{"-C", worktree}, args...)...).CombinedOutput()
+	return string(out), err
+}
+
+// runGitDiff is like runGit but tolerates exit code 1, which git's diff family
+// uses to mean "differences found" (e.g. --no-index) rather than a real error.
+func runGitDiff(worktree string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", worktree}, args...)...).CombinedOutput()
+	if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
+		return string(out), nil
+	}
 	return string(out), err
 }
