@@ -1,0 +1,42 @@
+# mago-mcp
+
+A minimal [Model Context Protocol](https://modelcontextprotocol.io) server, written in
+Go with SQLite, built from scratch as a learning project — one deliberate piece at a
+time, understanding every line.
+
+## Why
+
+A personal, self-owned task/orchestration harness for Claude Code. The goal is to grow
+from the smallest thing that runs toward the kind of functionality a full team-harness
+provides — without depending on any tool I might lose access to.
+
+## Stack
+
+- **Go** — a single static binary, nothing to provision.
+- **SQLite** — the store is one file; migrations self-apply on first run. No Docker, no
+  Postgres, no bootstrap step.
+- **stdio transport** — Claude Code launches the binary and talks to it over
+  stdin/stdout (no port).
+
+## Roadmap (step by step)
+
+- [x] 0. Project skeleton + GitHub repo  ← you are here
+- [ ] 1. Barebones MCP server: one `ping` tool over stdio — install and call it from Claude Code
+- [ ] 2. SQLite store + self-applying migrations on startup
+- [ ] 3. A tiny owned task store: create / read / update, with self-describing `{ok, next, issues}` returns
+- [ ] 4. Lane / worktree tracking + a live git-diff dashboard
+- [ ] 5. … richer harness functionality, added as real needs arise
+
+## Design principles (borrowed from studying team-harness)
+
+- **Server-side gates** — rules live at the write, not in the prompt.
+- **Self-describing returns** — every tool says what happened and what to do next.
+- **Derive, don't store** — compute what you can instead of persisting it.
+- **Keep the server git-blind** — it stores worktree paths; git runs outside it.
+
+## Build & run
+
+```sh
+go build -o mago-mcp .
+./mago-mcp
+```

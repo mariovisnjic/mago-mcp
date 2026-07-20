@@ -1,0 +1,19 @@
+# Compiled binary
+/mago-mcp
+/mago
+*.exe
+
+# SQLite store + WAL sidecar files
+*.db
+*.db-wal
+*.db-shm
+
+# Local config / secrets
+.env
+.env.local
+
+# OS / editor cruft
+.DS_Store
+*.swp
+.idea/
+.vscode/
