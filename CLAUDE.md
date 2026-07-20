@@ -46,3 +46,24 @@ the port first serves; the rest detect it via `/healthz` and reuse it.
   `task_advance` to `red` (with the failing output as evidence), implement,
   `task_advance` to `green` (passing output), only then complete. Build mago
   itself the same way — red run before implementation, green run after.
+- Every task ends with a review round, enforced by the server (a DB trigger
+  refuses completion without a shipped round). The close protocol, run by the
+  closing step (the lead session) once the task is green and before merging:
+  1. Spawn three read-only checker agents in parallel over the lane's diff:
+     **security** (injection, quoting, secrets, resource abuse), **validity**
+     (correctness, transactions, migrations, idioms), **coverage** (does the
+     implementation cover every case in the task's `brief` — the initial ask
+     or ticket text passed to `task_create`).
+  2. Record each report verbatim with `review_report` (verdict pass/fail).
+  3. Decide with `review_close`: `ship` unlocks completion; `revise` means
+     apply the fixes (a fresh red→green cycle if code changes) and run a new
+     review round from scratch. Any `task_advance` after a ship voids it —
+     the server only honors a ship made at the current stage head. Shipping
+     over a `fail` verdict requires the acknowledgment in `notes`.
+- Checker discipline (the false-positive screen, borrowed from team-harness):
+  a finding must be narratable as a concrete failure ("X happens, then Y
+  breaks") with a file:line citation, verified by reading the code — vague
+  unease, style preferences the sibling code doesn't follow either, and
+  paraphrased claims are dropped by the checker itself. Exception: the
+  security checker never self-drops — it reports everything ranked and the
+  closing step triages.

@@ -1,0 +1,269 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+// ReviewReport is one checker's report in one review round. StageLogID is the
+// stage head the checker reviewed — only reports at the task's CURRENT head
+// count toward closing the round, so code that moves after a report simply
+// un-counts it (the stale row stays for audit; the checker re-reports).
+type ReviewReport struct {
+	Round      int    `json:"round"`
+	Checker    string `json:"checker"`
+	Verdict    string `json:"verdict"`
+	Report     string `json:"report"`
+	StageLogID int64  `json:"stage_log_id"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// ReviewDecision is the closing step's verdict on one review round.
+// StageLogID is the stage_log head the decision was made at — the completion
+// gate honors a ship only while that head is still the task's latest.
+type ReviewDecision struct {
+	Round      int    `json:"round"`
+	Decision   string `json:"decision"`
+	Notes      string `json:"notes,omitempty"`
+	StageLogID int64  `json:"stage_log_id"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// reviewOpenTask loads the status/stage guards shared by the review writers:
+// the task must exist, be open, and have finished its TDD cycle (green).
+func reviewOpenTask(ctx context.Context, tx *sql.Tx, id int64) error {
+	var status, stage string
+	err := tx.QueryRowContext(ctx, `SELECT status, stage FROM tasks WHERE id = ?`, id).Scan(&status, &stage)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if status == "completed" || status == "abandoned" {
+		return ErrTaskClosed
+	}
+	if stage != "green" {
+		return ErrNotGreen
+	}
+	return nil
+}
+
+// currentRound derives the round in progress: one more than the number of
+// closed rounds. Nothing stores a "current round" — it is always computable.
+func currentRound(ctx context.Context, tx *sql.Tx, id int64) (int, error) {
+	var closed int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM review_decisions WHERE task_id = ?`, id).Scan(&closed); err != nil {
+		return 0, err
+	}
+	return closed + 1, nil
+}
+
+// stageHead returns the id of the task's newest stage_log row (0 if none) —
+// the freshness anchor reports and decisions are pinned to.
+func stageHead(ctx context.Context, tx *sql.Tx, id int64) (int64, error) {
+	var head int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(id), 0) FROM stage_log WHERE task_id = ?`, id).Scan(&head)
+	return head, err
+}
+
+// missingCheckers returns the checkers (in roster order) without a report in
+// the given round AT the given stage head — a report on since-changed code
+// counts as missing, which is what forces re-review.
+func missingCheckers(ctx context.Context, tx *sql.Tx, id int64, round int, head int64) ([]string, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT DISTINCT checker FROM review_reports WHERE task_id = ? AND round = ? AND stage_log_id = ?`, id, round, head)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	reported := map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		reported[c] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	missing := []string{}
+	for _, c := range ValidCheckers {
+		if !reported[c] {
+			missing = append(missing, c)
+		}
+	}
+	return missing, nil
+}
+
+// RecordReview stores one checker's report for the current round. It returns
+// the round it landed in and which checkers are still missing from that round.
+// Refused when the task is closed (ErrTaskClosed), not yet green (ErrNotGreen),
+// or on a true duplicate — same checker, same round, same stage head
+// (ErrAlreadyReported). After the code moves, the same checker re-reports in
+// the SAME round at the new head (superseding the stale row); a new round
+// opens after each decision.
+func (s *Store) RecordReview(ctx context.Context, id int64, checker, verdict, report string) (round int, missing []string, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer tx.Rollback() // no-op once Commit has succeeded
+
+	if err := reviewOpenTask(ctx, tx, id); err != nil {
+		return 0, nil, err
+	}
+	round, err = currentRound(ctx, tx, id)
+	if err != nil {
+		return 0, nil, err
+	}
+	head, err := stageHead(ctx, tx, id)
+	if err != nil {
+		return 0, nil, err
+	}
+
+	// Duplicate = same checker, same round, same head. A prior report at an
+	// OLDER head is not a duplicate — it's stale, and this write supersedes it.
+	var dup bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM review_reports WHERE task_id = ? AND round = ? AND checker = ? AND stage_log_id = ?)`,
+		id, round, checker, head).Scan(&dup); err != nil {
+		return 0, nil, err
+	}
+	if dup {
+		return round, nil, fmt.Errorf("%w: %s in round %d", ErrAlreadyReported, checker, round)
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO review_reports (task_id, round, checker, verdict, report, stage_log_id) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, round, checker, verdict, report, head); err != nil {
+		return 0, nil, err
+	}
+	if missing, err = missingCheckers(ctx, tx, id, round, head); err != nil {
+		return 0, nil, err
+	}
+	return round, missing, tx.Commit()
+}
+
+// CloseReview records the closing step's decision for the current round.
+// Refused while checker reports are missing (ErrReviewIncomplete; the missing
+// roster is returned so the caller can act on it). A 'ship' decision is what
+// the completion gate in the DB looks for; 'revise' leaves the task open and
+// the next report starts a fresh round.
+func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes string) (round int, missing []string, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer tx.Rollback() // no-op once Commit has succeeded
+
+	if err := reviewOpenTask(ctx, tx, id); err != nil {
+		return 0, nil, err
+	}
+	round, err = currentRound(ctx, tx, id)
+	if err != nil {
+		return 0, nil, err
+	}
+	head, err := stageHead(ctx, tx, id)
+	if err != nil {
+		return 0, nil, err
+	}
+
+	// Only reports at the current head count — a report on since-changed code
+	// reads as missing here, so the close is refused until the checker
+	// re-reviews the code as it is now.
+	if missing, err = missingCheckers(ctx, tx, id, round, head); err != nil {
+		return 0, nil, err
+	}
+	if len(missing) > 0 {
+		return round, missing, ErrReviewIncomplete
+	}
+
+	// Shipping over a fail verdict requires the acknowledgment on the record.
+	// Only current-head reports are operative for the round's verdicts.
+	if decision == "ship" && notes == "" {
+		var anyFail bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM review_reports WHERE task_id = ? AND round = ? AND verdict = 'fail' AND stage_log_id = ?)`,
+			id, round, head).Scan(&anyFail); err != nil {
+			return 0, nil, err
+		}
+		if anyFail {
+			return round, nil, ErrUnacknowledgedFail
+		}
+	}
+
+	// Pin the decision to the same head; the completion trigger honors a ship
+	// only while this is still the task's latest stage_log row, and the
+	// review_decisions_fresh_reports trigger backstops the freshness checks
+	// above at the insert itself.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO review_decisions (task_id, round, decision, notes, stage_log_id) VALUES (?, ?, ?, ?, ?)`,
+		id, round, decision, notes, head); err != nil {
+		return 0, nil, err
+	}
+	return round, nil, tx.Commit()
+}
+
+// ShipCurrent reports whether the task's latest review decision is a 'ship'
+// pinned to the current stage head — the exact condition the completion
+// trigger enforces; the tools layer asks first for a friendly refusal.
+func (s *Store) ShipCurrent(ctx context.Context, id int64) (bool, error) {
+	var ok bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM review_decisions d
+			WHERE d.task_id = ?1
+			  AND d.id = (SELECT MAX(id) FROM review_decisions WHERE task_id = ?1)
+			  AND d.decision = 'ship'
+			  AND d.stage_log_id = COALESCE((SELECT MAX(id) FROM stage_log WHERE task_id = ?1), 0)
+		)`, id).Scan(&ok)
+	return ok, err
+}
+
+// ReviewLog returns a task's review history — every report and every decision,
+// each in the order they happened.
+func (s *Store) ReviewLog(ctx context.Context, id int64) ([]ReviewReport, []ReviewDecision, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT round, checker, verdict, report, stage_log_id, created_at FROM review_reports WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	reports := []ReviewReport{}
+	for rows.Next() {
+		var r ReviewReport
+		if err := rows.Scan(&r.Round, &r.Checker, &r.Verdict, &r.Report, &r.StageLogID, &r.CreatedAt); err != nil {
+			return nil, nil, err
+		}
+		reports = append(reports, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	drows, err := s.db.QueryContext(ctx,
+		`SELECT round, decision, notes, stage_log_id, created_at FROM review_decisions WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer drows.Close()
+
+	decisions := []ReviewDecision{}
+	for drows.Next() {
+		var d ReviewDecision
+		if err := drows.Scan(&d.Round, &d.Decision, &d.Notes, &d.StageLogID, &d.CreatedAt); err != nil {
+			return nil, nil, err
+		}
+		decisions = append(decisions, d)
+	}
+	return reports, decisions, drows.Err()
+}

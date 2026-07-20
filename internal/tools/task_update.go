@@ -33,6 +33,9 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		if s == "" {
 			return reply.Emit(reply.Fail("invalid-argument", "subject must be non-empty", "subject is empty"))
 		}
+		if tooLong(s) {
+			return reply.Emit(reply.Fail("invalid-argument", "keep the subject to one line — details belong in brief", "subject exceeds the 64KB limit"))
+		}
 		subject = &s
 	}
 	if in.Status != nil && !store.IsValidStatus(*in.Status) {
@@ -58,6 +61,21 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 				"tdd-gate",
 				"TDD order first: task_advance to 'red' with failing test output, then to 'green' with passing output, then complete",
 				fmt.Sprintf("task %d is at stage %q — completion requires green", in.TaskID, task.Stage),
+			))
+		}
+
+		// The review gate (the trigger in the DB is the backstop): the latest
+		// review decision must be a ship made at the current stage head — any
+		// task_advance after a ship voids it.
+		shipped, err := h.store.ShipCurrent(ctx, in.TaskID)
+		if err != nil {
+			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		}
+		if !shipped {
+			return reply.Emit(reply.Fail(
+				"review-gate",
+				"run the close protocol on the current code: record security, validity, and coverage reports with review_report, then review_close — a 'ship' decision made after the last stage change unlocks completion",
+				fmt.Sprintf("task %d has no ship decision on its current code", in.TaskID),
 			))
 		}
 	}

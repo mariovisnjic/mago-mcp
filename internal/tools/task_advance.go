@@ -31,6 +31,9 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 	if evidence == "" {
 		return reply.Emit(reply.Fail("invalid-argument", "run the tests and pass their output as evidence", "evidence is required — a stage claim without test output is just a claim"))
 	}
+	if tooLong(evidence) {
+		return reply.Emit(reply.Fail("invalid-argument", "keep evidence under 64KB — the failure/pass summary lines, not the whole log", "evidence exceeds the 64KB limit"))
+	}
 
 	task, err := h.store.AdvanceStage(ctx, in.TaskID, stage, evidence)
 	switch {

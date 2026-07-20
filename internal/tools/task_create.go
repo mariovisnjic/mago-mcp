@@ -12,6 +12,7 @@ import (
 // text becomes the field description the model sees when deciding how to call.
 type taskCreateInput struct {
 	Subject string `json:"subject" jsonschema:"one-line description of the task"`
+	Brief   string `json:"brief,omitempty" jsonschema:"the initial ask or ticket text (e.g. the Jira description) — the coverage checker reviews the implementation against this at close"`
 }
 
 // taskCreate validates the subject, inserts the task, and returns its id.
@@ -20,16 +21,27 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	if subject == "" {
 		return reply.Emit(reply.Fail("invalid-argument", "call task_create again with a non-empty subject", "subject is required"))
 	}
+	if tooLong(subject) {
+		return reply.Emit(reply.Fail("invalid-argument", "keep the subject to one line — details belong in brief", "subject exceeds the 64KB limit"))
+	}
+	brief := strings.TrimSpace(in.Brief)
+	if tooLong(brief) {
+		return reply.Emit(reply.Fail("invalid-argument", "keep the brief under 64KB — the ticket text, not its attachments", "brief exceeds the 64KB limit"))
+	}
 
-	task, err := h.store.CreateTask(ctx, subject)
+	task, err := h.store.CreateTask(ctx, subject, brief)
 	if err != nil {
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 
-	return reply.Emit(reply.OK("open a lane with task_start; TDD order: write failing tests and task_advance to 'red' before any implementation", reply.Envelope{
+	env := reply.Envelope{
 		"task_id": task.ID,
 		"subject": task.Subject,
 		"status":  task.Status,
 		"stage":   task.Stage,
-	}))
+	}
+	if task.Brief != "" {
+		env["brief"] = task.Brief
+	}
+	return reply.Emit(reply.OK("open a lane with task_start; TDD order: write failing tests and task_advance to 'red' before any implementation", env))
 }

@@ -48,10 +48,11 @@ func TestTaskAdvanceHappyPath(t *testing.T) {
 		t.Errorf("stage after advance = %v, want green", green["stage"])
 	}
 
-	// Green unlocks completion.
+	// Green plus a shipped review round unlocks completion.
+	reviewAndShip(t, cs, 1)
 	done := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "completed"})
 	if done["ok"] != true {
-		t.Fatalf("complete after green should succeed: %v", done)
+		t.Fatalf("complete after green + ship should succeed: %v", done)
 	}
 }
 

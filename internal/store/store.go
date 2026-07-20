@@ -59,6 +59,43 @@ var ErrIllegalTransition = errors.New("illegal stage transition")
 // abandoned — closed tasks don't move through stages.
 var ErrTaskClosed = errors.New("task is closed")
 
+// ValidCheckers is the review roster, mirroring the CHECK constraint in
+// migrations/0004_review.sql: security, technical validity, and coverage of
+// the task's brief. Order here is the order missing checkers are reported in.
+var ValidCheckers = []string{"security", "validity", "coverage"}
+
+// IsValidChecker reports whether s is a known review checker.
+func IsValidChecker(s string) bool { return slices.Contains(ValidCheckers, s) }
+
+// ValidVerdicts is the set of legal checker verdicts.
+var ValidVerdicts = []string{"pass", "fail"}
+
+// IsValidVerdict reports whether s is a legal checker verdict.
+func IsValidVerdict(s string) bool { return slices.Contains(ValidVerdicts, s) }
+
+// ValidDecisions is the set of legal review-round decisions.
+var ValidDecisions = []string{"ship", "revise"}
+
+// IsValidDecision reports whether s is a legal review decision.
+func IsValidDecision(s string) bool { return slices.Contains(ValidDecisions, s) }
+
+// ErrNotGreen is returned by the review writers when the task hasn't finished
+// its TDD cycle — review starts after green.
+var ErrNotGreen = errors.New("task is not at stage green")
+
+// ErrAlreadyReported is returned by RecordReview when this checker already
+// reported in the current round.
+var ErrAlreadyReported = errors.New("checker already reported this round")
+
+// ErrReviewIncomplete is returned by CloseReview while checker reports are
+// still missing for the current round.
+var ErrReviewIncomplete = errors.New("review round incomplete")
+
+// ErrUnacknowledgedFail is returned by CloseReview when a 'ship' decision
+// would silently override a fail verdict — shipping over a fail is closer
+// discretion, but only with the acknowledgment on the record (notes).
+var ErrUnacknowledgedFail = errors.New("round has fail verdicts and no acknowledging notes")
+
 // Store owns the single database handle. Every tool talks to the DB through it.
 type Store struct {
 	db *sql.DB
@@ -71,6 +108,7 @@ type Store struct {
 type Task struct {
 	ID           int64  `json:"task_id"`
 	Subject      string `json:"subject"`
+	Brief        string `json:"brief,omitempty"`
 	Status       string `json:"status"`
 	Stage        string `json:"stage"`
 	Branch       string `json:"branch,omitempty"`
@@ -81,12 +119,12 @@ type Task struct {
 
 // taskColumns is the SELECT list shared by GetTask and ListTasks, kept in one
 // place so the column order always matches the Scan order below.
-const taskColumns = `id, subject, status, stage, branch, worktree_path, created_at, updated_at`
+const taskColumns = `id, subject, brief, status, stage, branch, worktree_path, created_at, updated_at`
 
 // scanTask reads one row (in taskColumns order) into a Task.
 func scanTask(row interface{ Scan(...any) error }) (Task, error) {
 	var t Task
-	err := row.Scan(&t.ID, &t.Subject, &t.Status, &t.Stage, &t.Branch, &t.WorktreePath, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.Subject, &t.Brief, &t.Status, &t.Stage, &t.Branch, &t.WorktreePath, &t.CreatedAt, &t.UpdatedAt)
 	return t, err
 }
 
@@ -130,9 +168,10 @@ func Open(path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 // CreateTask inserts a new task (status 'pending') and returns the full row,
-// including the DB-assigned id and timestamps.
-func (s *Store) CreateTask(ctx context.Context, subject string) (Task, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO tasks (subject) VALUES (?)`, subject)
+// including the DB-assigned id and timestamps. brief is the initial ask or
+// ticket text the coverage checker later reviews against; "" if none given.
+func (s *Store) CreateTask(ctx context.Context, subject, brief string) (Task, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO tasks (subject, brief) VALUES (?, ?)`, subject, brief)
 	if err != nil {
 		return Task{}, err
 	}

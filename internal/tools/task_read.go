@@ -32,6 +32,9 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 		"created_at": task.CreatedAt,
 		"updated_at": task.UpdatedAt,
 	}
+	if task.Brief != "" {
+		out["brief"] = task.Brief
+	}
 	if task.WorktreePath != "" {
 		out["branch"] = task.Branch
 		out["worktree_path"] = task.WorktreePath
@@ -44,6 +47,14 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 	out["stage_log"] = log
+
+	// And the review history: every checker report and round decision.
+	reports, decisions, err := h.store.ReviewLog(ctx, task.ID)
+	if err != nil {
+		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+	}
+	out["review_reports"] = reports
+	out["review_decisions"] = decisions
 
 	return reply.Emit(reply.OK("task loaded", out))
 }

@@ -16,6 +16,14 @@ type handlers struct {
 	dashURL string
 }
 
+// maxTextBytes caps free-text tool inputs (brief, evidence, report, notes) so
+// one oversized blob can't bloat the store — and, because task_read returns
+// full histories inline, every later read of that task.
+const maxTextBytes = 64 * 1024
+
+// tooLong reports whether a free-text input exceeds the cap.
+func tooLong(s string) bool { return len(s) > maxTextBytes }
+
 // NewServer builds the MCP server with every tool registered. main and the
 // tests both call this, so they exercise the exact same wiring. dashURL is the
 // dashboard's base URL (e.g. "http://127.0.0.1:8787"), or "" if no dashboard
@@ -26,7 +34,7 @@ type handlers struct {
 func NewServer(st *store.Store, dashURL string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "mago-mcp",
-		Version: "0.4.0",
+		Version: "0.5.0",
 	}, nil)
 
 	h := &handlers{store: st, dashURL: dashURL}
@@ -38,7 +46,7 @@ func NewServer(st *store.Store, dashURL string) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_create",
-		Description: "Create a new task (status 'pending'). Returns the new task_id in an {ok, next, issues} envelope.",
+		Description: "Create a new task (status 'pending'). Pass the initial ask or ticket text as 'brief' — the coverage checker reviews the implementation against it at close.",
 	}, h.taskCreate)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -60,6 +68,16 @@ func NewServer(st *store.Store, dashURL string) *mcp.Server {
 		Name:        "task_advance",
 		Description: "Advance a task's TDD stage with test output as evidence: plan → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green.",
 	}, h.taskAdvance)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "review_report",
+		Description: "Record one checker's review report (verbatim) for the task's current review round: security, validity, or coverage (vs the task's brief). Review starts once the task is green.",
+	}, h.reviewReport)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "review_close",
+		Description: "Close the current review round with a decision once all three checkers reported: 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after).",
+	}, h.reviewClose)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_start",
