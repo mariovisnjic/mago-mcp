@@ -97,6 +97,10 @@ func TestTaskUpdateStatus(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "finish me"})
 
+	// Completion is gated on green, so walk the TDD stages first.
+	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "red", "evidence": "failing"})
+	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "green", "evidence": "passing"})
+
 	upd := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "completed"})
 	if upd["ok"] != true {
 		t.Fatalf("update not ok: %v", upd)

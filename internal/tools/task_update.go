@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/mariovisnjic/mago-mcp/internal/reply"
@@ -42,6 +43,25 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		))
 	}
 
+	// The TDD gate, pre-checked here for a friendly refusal (the CHECK
+	// constraint in the DB is the backstop): completion requires green.
+	if in.Status != nil && *in.Status == "completed" {
+		task, err := h.store.GetTask(ctx, in.TaskID)
+		if errors.Is(err, store.ErrNotFound) {
+			return reply.Emit(reply.NotFound(in.TaskID))
+		}
+		if err != nil {
+			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		}
+		if task.Stage != "green" {
+			return reply.Emit(reply.Fail(
+				"tdd-gate",
+				"TDD order first: task_advance to 'red' with failing test output, then to 'green' with passing output, then complete",
+				fmt.Sprintf("task %d is at stage %q — completion requires green", in.TaskID, task.Stage),
+			))
+		}
+	}
+
 	task, err := h.store.UpdateTask(ctx, in.TaskID, subject, in.Status)
 	if errors.Is(err, store.ErrNotFound) {
 		return reply.Emit(reply.NotFound(in.TaskID))
@@ -54,6 +74,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		"task_id":    task.ID,
 		"subject":    task.Subject,
 		"status":     task.Status,
+		"stage":      task.Stage,
 		"created_at": task.CreatedAt,
 		"updated_at": task.UpdatedAt,
 	}))

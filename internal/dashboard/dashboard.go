@@ -60,10 +60,10 @@ func (s *Server) snapshot() (pageData, error) {
 		v := laneView{Task: t}
 		if raw, derr := s.diff(t.WorktreePath); derr != nil {
 			v.Err = derr.Error()
-			fmt.Fprintf(h, "L%d|%s|ERR:%s\n", t.ID, t.Status, v.Err)
+			fmt.Fprintf(h, "L%d|%s|%s|ERR:%s\n", t.ID, t.Status, t.Stage, v.Err)
 		} else {
 			v.Files = parseUnifiedDiff(raw)
-			fmt.Fprintf(h, "L%d|%s|%s|%s\n", t.ID, t.Status, t.Subject, raw)
+			fmt.Fprintf(h, "L%d|%s|%s|%s|%s\n", t.ID, t.Status, t.Stage, t.Subject, raw)
 		}
 		views = append(views, v)
 	}
@@ -119,6 +119,9 @@ const templates = `
   .branch { color: #8fbcff; }
   .lane { border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1rem 0; }
   .lane:target { border-color: #8fbcff; }
+  .stage { font-size: .8rem; padding: .05rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
+  .stage.red { color: #ff7b72; border-color: #ff7b72; }
+  .stage.green { color: #7ee787; border-color: #7ee787; }
   .lane > h2 { font-size: 1rem; margin: 0 0 .5rem; }
   details.file { border: 1px solid var(--border); border-radius: 6px; margin: .6rem 0; overflow: hidden; }
   details.file > summary { cursor: pointer; padding: .5rem .75rem; background: var(--panel); user-select: none; }
@@ -174,7 +177,7 @@ const templates = `
 {{if not .Lanes}}<p class="empty">No open lanes. Start one with task_start.</p>{{end}}
 {{range .Lanes}}
 <div class="lane" id="lane-{{.Task.ID}}">
-  <h2>#{{.Task.ID}} — {{.Task.Subject}} <span class="muted">({{.Task.Status}})</span></h2>
+  <h2>#{{.Task.ID}} — {{.Task.Subject}} <span class="muted">({{.Task.Status}})</span> <span class="stage {{.Task.Stage}}">{{.Task.Stage}}</span></h2>
   <div class="muted"><span class="branch">{{.Task.Branch}}</span> · {{.Task.WorktreePath}}</div>
   {{if .Err}}
     <pre class="err">{{.Err}}</pre>

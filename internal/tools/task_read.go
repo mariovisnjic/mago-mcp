@@ -28,6 +28,7 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 		"task_id":    task.ID,
 		"subject":    task.Subject,
 		"status":     task.Status,
+		"stage":      task.Stage,
 		"created_at": task.CreatedAt,
 		"updated_at": task.UpdatedAt,
 	}
@@ -36,5 +37,13 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 		out["worktree_path"] = task.WorktreePath
 		out["watch_command"] = watchCommand(task.WorktreePath)
 	}
+
+	// The stage history, evidence included — the task's TDD audit trail.
+	log, err := h.store.StageLog(ctx, task.ID)
+	if err != nil {
+		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+	}
+	out["stage_log"] = log
+
 	return reply.Emit(reply.OK("task loaded", out))
 }

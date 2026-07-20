@@ -39,6 +39,7 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 			"task_id": t.ID,
 			"subject": t.Subject,
 			"status":  t.Status,
+			"stage":   t.Stage,
 		}
 		if t.WorktreePath != "" {
 			item["branch"] = t.Branch

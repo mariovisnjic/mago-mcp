@@ -26,9 +26,10 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 
-	return reply.Emit(reply.OK("read it back with task_read, or create more tasks", reply.Envelope{
+	return reply.Emit(reply.OK("open a lane with task_start; TDD order: write failing tests and task_advance to 'red' before any implementation", reply.Envelope{
 		"task_id": task.ID,
 		"subject": task.Subject,
 		"status":  task.Status,
+		"stage":   task.Stage,
 	}))
 }

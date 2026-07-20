@@ -62,7 +62,8 @@ func TestDashboardRendersSideBySide(t *testing.T) {
 		"Dashboard me", "mago/1-dashboard-me", "README.md",
 		"old line", "new line", // both sides present
 		`class="side old"`, `class="side new"`, // side-by-side columns rendered
-		`id="lane-1"`, // the anchor dashboard_url deep links point at
+		`id="lane-1"`,        // the anchor dashboard_url deep links point at
+		`class="stage plan"`, // the TDD stage badge (fresh lane sits at plan)
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered page missing %q", want)

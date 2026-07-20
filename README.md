@@ -23,8 +23,9 @@ A personal, self-owned task/orchestration harness for Claude Code.
 - [x] 2. SQLite store + self-applying migrations on startup
 - [x] 3. A tiny owned task store: create / read / update, with self-describing `{ok, next, issues}` returns
 - [x] 4. Lane / worktree tracking + a live git-diff dashboard
-- [x] 5. Dashboard embedded in the MCP server + clickable `dashboard_url` per lane  ← you are here
-- [ ] 6. … richer harness functionality, added as real needs arise
+- [x] 5. Dashboard embedded in the MCP server + clickable `dashboard_url` per lane
+- [x] 6. TDD stage gate: plan → red → green via `task_advance` with test-output evidence; completion requires green  ← you are here
+- [ ] 7. … richer harness functionality, added as real needs arise
 
 ## Design principles (borrowed from studying team-harness)
 

@@ -57,6 +57,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 			"task_id":       task.ID,
 			"subject":       task.Subject,
 			"status":        task.Status,
+			"stage":         task.Stage,
 			"branch":        task.Branch,
 			"worktree_path": task.WorktreePath,
 			"watch_command": watchCommand(task.WorktreePath),
@@ -81,16 +82,17 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 		"task_id":              started.ID,
 		"subject":              started.Subject,
 		"status":               started.Status,
+		"stage":                started.Stage,
 		"branch":               started.Branch,
 		"base_ref":             base,
 		"worktree_path":        started.WorktreePath,
 		"worktree_add_command": worktreeAddCommand(repo, branch, worktree, base),
 		"watch_command":        watchCommand(worktree),
 	}
-	next := "run worktree_add_command to create the worktree, then watch_command in a spare terminal"
+	next := "run worktree_add_command to create the worktree, write failing tests, and task_advance to 'red' before implementing"
 	if u := laneURL(h.dashURL, started.ID); u != "" {
 		env["dashboard_url"] = u
-		next = "run worktree_add_command to create the worktree, then open dashboard_url to watch its diff live"
+		next = "run worktree_add_command to create the worktree, open dashboard_url to watch its diff live, then write failing tests and task_advance to 'red' before implementing"
 	}
 	return reply.Emit(reply.OK(next, env))
 }

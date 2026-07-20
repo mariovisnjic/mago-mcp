@@ -42,3 +42,7 @@ the port first serves; the rest detect it via `/healthz` and reuse it.
 - Never write to stdout from server code — stdout is the MCP JSON-RPC channel. Log
   to stderr (`log`) only.
 - Grow the tool surface one piece at a time; keep each step small and tested.
+- Tasks follow TDD order, enforced by the server: write failing tests and
+  `task_advance` to `red` (with the failing output as evidence), implement,
+  `task_advance` to `green` (passing output), only then complete. Build mago
+  itself the same way — red run before implementation, green run after.

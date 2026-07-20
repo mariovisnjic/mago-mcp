@@ -26,7 +26,7 @@ type handlers struct {
 func NewServer(st *store.Store, dashURL string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "mago-mcp",
-		Version: "0.3.0",
+		Version: "0.4.0",
 	}, nil)
 
 	h := &handlers{store: st, dashURL: dashURL}
@@ -53,8 +53,13 @@ func NewServer(st *store.Store, dashURL string) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_update",
-		Description: "Update a task's subject and/or status by id. Omitted fields are left unchanged.",
+		Description: "Update a task's subject and/or status by id. Omitted fields are left unchanged. Completing a task requires stage 'green' — see task_advance.",
 	}, h.taskUpdate)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "task_advance",
+		Description: "Advance a task's TDD stage with test output as evidence: plan → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green.",
+	}, h.taskAdvance)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_start",

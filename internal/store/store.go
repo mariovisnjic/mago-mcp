@@ -39,6 +39,26 @@ var ValidStatuses = []string{"pending", "in_progress", "completed", "abandoned"}
 // IsValidStatus reports whether s is a legal task status.
 func IsValidStatus(s string) bool { return slices.Contains(ValidStatuses, s) }
 
+// ValidStages is the set of legal TDD stages, mirroring the CHECK constraint in
+// migrations/0003_stage.sql the same way ValidStatuses mirrors its own.
+var ValidStages = []string{"plan", "red", "green"}
+
+// IsValidStage reports whether s is a legal task stage.
+func IsValidStage(s string) bool { return slices.Contains(ValidStages, s) }
+
+// stageAfter maps each stage to the single stage that may legally follow it:
+// failing tests first (plan→red), make them pass (red→green), then new failing
+// tests open the next cycle (green→red). Anything else is an illegal move.
+var stageAfter = map[string]string{"plan": "red", "red": "green", "green": "red"}
+
+// ErrIllegalTransition is returned by AdvanceStage for a stage move that skips
+// the TDD order.
+var ErrIllegalTransition = errors.New("illegal stage transition")
+
+// ErrTaskClosed is returned by AdvanceStage when the task is completed or
+// abandoned — closed tasks don't move through stages.
+var ErrTaskClosed = errors.New("task is closed")
+
 // Store owns the single database handle. Every tool talks to the DB through it.
 type Store struct {
 	db *sql.DB
@@ -52,6 +72,7 @@ type Task struct {
 	ID           int64  `json:"task_id"`
 	Subject      string `json:"subject"`
 	Status       string `json:"status"`
+	Stage        string `json:"stage"`
 	Branch       string `json:"branch,omitempty"`
 	WorktreePath string `json:"worktree_path,omitempty"`
 	CreatedAt    string `json:"created_at"`
@@ -60,12 +81,12 @@ type Task struct {
 
 // taskColumns is the SELECT list shared by GetTask and ListTasks, kept in one
 // place so the column order always matches the Scan order below.
-const taskColumns = `id, subject, status, branch, worktree_path, created_at, updated_at`
+const taskColumns = `id, subject, status, stage, branch, worktree_path, created_at, updated_at`
 
 // scanTask reads one row (in taskColumns order) into a Task.
 func scanTask(row interface{ Scan(...any) error }) (Task, error) {
 	var t Task
-	err := row.Scan(&t.ID, &t.Subject, &t.Status, &t.Branch, &t.WorktreePath, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.Subject, &t.Status, &t.Stage, &t.Branch, &t.WorktreePath, &t.CreatedAt, &t.UpdatedAt)
 	return t, err
 }
 
@@ -215,6 +236,76 @@ func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree string
 		return Task{}, ErrNotFound
 	}
 	return s.GetTask(ctx, id)
+}
+
+// StageEvent is one row of the stage_log audit trail.
+type StageEvent struct {
+	FromStage string `json:"from_stage"`
+	ToStage   string `json:"to_stage"`
+	Evidence  string `json:"evidence"`
+	CreatedAt string `json:"created_at"`
+}
+
+// AdvanceStage moves a task to its next TDD stage and records the evidence in
+// stage_log, both in one transaction. It refuses to move a closed task
+// (ErrTaskClosed) and to skip the plan→red→green(→red) order
+// (ErrIllegalTransition). Callers validate the stage NAME (IsValidStage);
+// this enforces the ORDER.
+func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string) (Task, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Task{}, err
+	}
+	defer tx.Rollback() // no-op once Commit has succeeded
+
+	var status, cur string
+	err = tx.QueryRowContext(ctx, `SELECT status, stage FROM tasks WHERE id = ?`, id).Scan(&status, &cur)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Task{}, ErrNotFound
+	}
+	if err != nil {
+		return Task{}, err
+	}
+	if status == "completed" || status == "abandoned" {
+		return Task{}, ErrTaskClosed
+	}
+	if stageAfter[cur] != to {
+		return Task{}, fmt.Errorf("%w: %s -> %s", ErrIllegalTransition, cur, to)
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE tasks SET stage = ?, updated_at = datetime('now') WHERE id = ?`, to, id); err != nil {
+		return Task{}, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO stage_log (task_id, from_stage, to_stage, evidence) VALUES (?, ?, ?, ?)`,
+		id, cur, to, evidence); err != nil {
+		return Task{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Task{}, err
+	}
+	return s.GetTask(ctx, id)
+}
+
+// StageLog returns a task's stage transitions in the order they happened.
+func (s *Store) StageLog(ctx context.Context, id int64) ([]StageEvent, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT from_stage, to_stage, evidence, created_at FROM stage_log WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	events := []StageEvent{}
+	for rows.Next() {
+		var e StageEvent
+		if err := rows.Scan(&e.FromStage, &e.ToStage, &e.Evidence, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
 }
 
 // ListLanes returns every task with an open lane (a worktree path) that is
