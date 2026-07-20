@@ -42,5 +42,15 @@ func NewServer(st *store.Store) *mcp.Server {
 		Description: "Read one task by id. Returns its fields, or a not-found envelope if no such task.",
 	}, h.taskRead)
 
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "task_list",
+		Description: "List all tasks (id, subject, status), optionally filtered by status.",
+	}, h.taskList)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "task_update",
+		Description: "Update a task's subject and/or status by id. Omitted fields are left unchanged.",
+	}, h.taskUpdate)
+
 	return server
 }

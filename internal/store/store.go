@@ -12,7 +12,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 
 	_ "modernc.org/sqlite" // registers the pure-Go "sqlite" driver (no cgo)
 )
@@ -25,8 +27,17 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
-// ErrNotFound is returned by GetTask when no task has the given id.
+// ErrNotFound is returned by GetTask/UpdateTask when no task has the given id.
 var ErrNotFound = errors.New("task not found")
+
+// ValidStatuses is the set of legal task statuses. It MUST stay in sync with the
+// CHECK constraint in migrations/0001_init.sql — the DB is the ultimate gate;
+// this mirror just lets the tools layer reject a bad value with a friendly
+// message before the write instead of surfacing a raw constraint error.
+var ValidStatuses = []string{"pending", "in_progress", "completed", "abandoned"}
+
+// IsValidStatus reports whether s is a legal task status.
+func IsValidStatus(s string) bool { return slices.Contains(ValidStatuses, s) }
 
 // Store owns the single database handle. Every tool talks to the DB through it.
 type Store struct {
@@ -109,6 +120,68 @@ func (s *Store) GetTask(ctx context.Context, id int64) (Task, error) {
 		return Task{}, err
 	}
 	return t, nil
+}
+
+// ListTasks returns all tasks ordered by id. If status is non-empty, only tasks
+// with that status are returned.
+func (s *Store) ListTasks(ctx context.Context, status string) ([]Task, error) {
+	query := `SELECT id, subject, status, created_at, updated_at FROM tasks`
+	var args []any
+	if status != "" {
+		query += ` WHERE status = ?`
+		args = append(args, status)
+	}
+	query += ` ORDER BY id`
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	tasks := []Task{} // non-nil so it serializes as [] not null when empty
+	for rows.Next() {
+		var t Task
+		if err := rows.Scan(&t.ID, &t.Subject, &t.Status, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, t)
+	}
+	return tasks, rows.Err()
+}
+
+// UpdateTask changes the subject and/or status of a task and bumps updated_at.
+// A nil pointer means "leave this field unchanged". Returns ErrNotFound if no
+// task has the given id. Callers should validate status (IsValidStatus) first;
+// the DB CHECK constraint is the backstop.
+func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status *string) (Task, error) {
+	// Column names are hard-coded (never user input); values are parameterized.
+	sets := []string{}
+	var args []any
+	if subject != nil {
+		sets = append(sets, "subject = ?")
+		args = append(args, *subject)
+	}
+	if status != nil {
+		sets = append(sets, "status = ?")
+		args = append(args, *status)
+	}
+	sets = append(sets, "updated_at = datetime('now')")
+
+	args = append(args, id)
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
+	if err != nil {
+		return Task{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Task{}, err
+	}
+	if n == 0 {
+		return Task{}, ErrNotFound
+	}
+	return s.GetTask(ctx, id)
 }
 
 // migrate applies every migration file not yet recorded in schema_migrations,
