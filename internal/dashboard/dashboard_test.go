@@ -62,6 +62,7 @@ func TestDashboardRendersSideBySide(t *testing.T) {
 		"Dashboard me", "mago/1-dashboard-me", "README.md",
 		"old line", "new line", // both sides present
 		`class="side old"`, `class="side new"`, // side-by-side columns rendered
+		`id="lane-1"`, // the anchor dashboard_url deep links point at
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered page missing %q", want)
@@ -114,6 +115,54 @@ func TestDashboardShowsGitError(t *testing.T) {
 	}
 	if body := getBody(t, s); !strings.Contains(body, "not a git repository") {
 		t.Errorf("dashboard should surface the git error")
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	rec := httptest.NewRecorder()
+	New(newStoreWithLane(t)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, healthPath, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s = %d, want 200", healthPath, rec.Code)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != healthBody {
+		t.Errorf("%s body = %q, want %q", healthPath, got, healthBody)
+	}
+}
+
+// TestStartBackgroundAndReuse covers both sides of the embed contract: a free
+// port is served by this process, and a second caller on the same port reuses
+// the first dashboard instead of failing. The listener goroutine leaks until
+// the test process exits, which is fine — production ties it to mago's life.
+func TestStartBackgroundAndReuse(t *testing.T) {
+	url1, started, err := StartBackground(newStoreWithLane(t), "127.0.0.1:0")
+	if err != nil || !started {
+		t.Fatalf("first StartBackground: url=%q started=%v err=%v", url1, started, err)
+	}
+
+	addr := strings.TrimPrefix(url1, "http://")
+	url2, started2, err := StartBackground(newStoreWithLane(t), addr)
+	if err != nil {
+		t.Fatalf("second StartBackground: %v", err)
+	}
+	if started2 {
+		t.Error("second StartBackground claims to have started a new listener")
+	}
+	if url2 != url1 {
+		t.Errorf("reused url = %q, want %q", url2, url1)
+	}
+}
+
+// TestStartBackgroundRefusesForeignPort: a busy port that is NOT a mago
+// dashboard must surface an error, never a link to someone else's server.
+func TestStartBackgroundRefusesForeignPort(t *testing.T) {
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte("hello"))
+	}))
+	t.Cleanup(foreign.Close)
+
+	addr := strings.TrimPrefix(foreign.URL, "http://")
+	if url, _, err := StartBackground(newStoreWithLane(t), addr); err == nil {
+		t.Errorf("StartBackground reused a non-mago server at %q", url)
 	}
 }
 

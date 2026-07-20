@@ -8,24 +8,28 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// handlers carries the dependencies every tool method needs (just the store,
-// for now). Tool methods hang off this type, one per file.
+// handlers carries the dependencies every tool method needs. dashURL is the
+// base URL of the running dashboard ("" when it's unavailable); the lane tools
+// use it to compose clickable deep links.
 type handlers struct {
-	store *store.Store
+	store   *store.Store
+	dashURL string
 }
 
 // NewServer builds the MCP server with every tool registered. main and the
-// tests both call this, so they exercise the exact same wiring.
+// tests both call this, so they exercise the exact same wiring. dashURL is the
+// dashboard's base URL (e.g. "http://127.0.0.1:8787"), or "" if no dashboard
+// is running — lane tools then omit their dashboard_url field.
 //
 // To add a tool: create a new file with its method on *handlers, then add one
 // AddTool line here.
-func NewServer(st *store.Store) *mcp.Server {
+func NewServer(st *store.Store, dashURL string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "mago-mcp",
-		Version: "0.2.0",
+		Version: "0.3.0",
 	}, nil)
 
-	h := &handlers{store: st}
+	h := &handlers{store: st, dashURL: dashURL}
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "ping",
@@ -54,12 +58,12 @@ func NewServer(st *store.Store) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_start",
-		Description: "Open a lane for a task: compose a branch + worktree path, flip it to in_progress, and return the git 'worktree add' command plus a watch command to run. The server never runs git.",
+		Description: "Open a lane for a task: compose a branch + worktree path, flip it to in_progress, and return the git 'worktree add' command plus a clickable dashboard link for its live diff. The server never runs git.",
 	}, h.taskStart)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "lane_watch",
-		Description: "Return the worktree, branch, and paste-able watch command for a task that already has an open lane.",
+		Description: "Return the worktree, branch, dashboard link, and paste-able watch command for a task that already has an open lane.",
 	}, h.laneWatch)
 
 	return server

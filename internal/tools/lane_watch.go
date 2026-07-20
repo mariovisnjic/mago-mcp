@@ -29,10 +29,16 @@ func (h *handlers) laneWatch(ctx context.Context, _ *mcp.CallToolRequest, in lan
 		return reply.Emit(reply.Fail("no-lane", "open a lane first with task_start", fmt.Sprintf("task %d has no open lane", in.TaskID)))
 	}
 
-	return reply.Emit(reply.OK("run watch_command in a spare terminal to track changes live", reply.Envelope{
+	env := reply.Envelope{
 		"task_id":       task.ID,
 		"branch":        task.Branch,
 		"worktree_path": task.WorktreePath,
 		"watch_command": watchCommand(task.WorktreePath),
-	}))
+	}
+	next := "run watch_command in a spare terminal to track changes live"
+	if u := laneURL(h.dashURL, task.ID); u != "" {
+		env["dashboard_url"] = u
+		next = "open dashboard_url to watch changes live"
+	}
+	return reply.Emit(reply.OK(next, env))
 }

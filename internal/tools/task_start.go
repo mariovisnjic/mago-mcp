@@ -53,14 +53,20 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 
 	// Idempotent: if a lane is already open, return it instead of clobbering.
 	if task.WorktreePath != "" {
-		return reply.Emit(reply.OK("lane already open — run watch_command to track it", reply.Envelope{
+		env := reply.Envelope{
 			"task_id":       task.ID,
 			"subject":       task.Subject,
 			"status":        task.Status,
 			"branch":        task.Branch,
 			"worktree_path": task.WorktreePath,
 			"watch_command": watchCommand(task.WorktreePath),
-		}))
+		}
+		next := "lane already open — run watch_command to track it"
+		if u := laneURL(h.dashURL, task.ID); u != "" {
+			env["dashboard_url"] = u
+			next = "lane already open — open dashboard_url to watch its diff live"
+		}
+		return reply.Emit(reply.OK(next, env))
 	}
 
 	branch := composeBranch(task.ID, task.Subject)
@@ -71,7 +77,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 
-	return reply.Emit(reply.OK("run worktree_add_command to create the worktree, then watch_command in a spare terminal", reply.Envelope{
+	env := reply.Envelope{
 		"task_id":              started.ID,
 		"subject":              started.Subject,
 		"status":               started.Status,
@@ -80,5 +86,11 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 		"worktree_path":        started.WorktreePath,
 		"worktree_add_command": worktreeAddCommand(repo, branch, worktree, base),
 		"watch_command":        watchCommand(worktree),
-	}))
+	}
+	next := "run worktree_add_command to create the worktree, then watch_command in a spare terminal"
+	if u := laneURL(h.dashURL, started.ID); u != "" {
+		env["dashboard_url"] = u
+		next = "run worktree_add_command to create the worktree, then open dashboard_url to watch its diff live"
+	}
+	return reply.Emit(reply.OK(next, env))
 }

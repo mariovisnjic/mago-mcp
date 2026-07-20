@@ -18,12 +18,13 @@ A personal, self-owned task/orchestration harness for Claude Code.
 
 ## Roadmap (step by step)
 
-- [x] 0. Project skeleton + GitHub repo  ← you are here
-- [ ] 1. Barebones MCP server: one `ping` tool over stdio — install and call it from Claude Code
-- [ ] 2. SQLite store + self-applying migrations on startup
-- [ ] 3. A tiny owned task store: create / read / update, with self-describing `{ok, next, issues}` returns
-- [ ] 4. Lane / worktree tracking + a live git-diff dashboard
-- [ ] 5. … richer harness functionality, added as real needs arise
+- [x] 0. Project skeleton + GitHub repo
+- [x] 1. Barebones MCP server: one `ping` tool over stdio — install and call it from Claude Code
+- [x] 2. SQLite store + self-applying migrations on startup
+- [x] 3. A tiny owned task store: create / read / update, with self-describing `{ok, next, issues}` returns
+- [x] 4. Lane / worktree tracking + a live git-diff dashboard
+- [x] 5. Dashboard embedded in the MCP server + clickable `dashboard_url` per lane  ← you are here
+- [ ] 6. … richer harness functionality, added as real needs arise
 
 ## Design principles (borrowed from studying team-harness)
 
@@ -36,6 +37,11 @@ A personal, self-owned task/orchestration harness for Claude Code.
 
 ```sh
 go build -o mago-mcp ./cmd/mago-mcp     # MCP server (installed in Claude Code)
-go build -o mago-dash ./cmd/dashboard   # web dashboard
-./mago-dash                             # then open http://127.0.0.1:8787
+go build -o mago-dash ./cmd/dashboard   # standalone dashboard (optional)
 ```
+
+The MCP server embeds the dashboard: while a mago session is connected it serves
+http://127.0.0.1:8787 itself (`MAGO_DASH_ADDR` overrides), and the lane tools
+return a clickable `dashboard_url` per lane. `./mago-dash` remains for a
+dashboard that outlives the session; whichever process binds the port first
+serves it, and the others reuse it.

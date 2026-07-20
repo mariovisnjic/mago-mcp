@@ -76,6 +76,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "page", "")
 	case "/fragment":
 		s.render(w, "lanes", r.Header.Get("If-None-Match"))
+	case healthPath:
+		// The marker StartBackground probes for when the port is already taken.
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintln(w, healthBody)
 	default:
 		http.NotFound(w, r)
 	}
@@ -114,6 +118,7 @@ const templates = `
   .muted { color: var(--muted); }
   .branch { color: #8fbcff; }
   .lane { border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+  .lane:target { border-color: #8fbcff; }
   .lane > h2 { font-size: 1rem; margin: 0 0 .5rem; }
   details.file { border: 1px solid var(--border); border-radius: 6px; margin: .6rem 0; overflow: hidden; }
   details.file > summary { cursor: pointer; padding: .5rem .75rem; background: var(--panel); user-select: none; }
@@ -168,7 +173,7 @@ const templates = `
 {{define "lanes"}}
 {{if not .Lanes}}<p class="empty">No open lanes. Start one with task_start.</p>{{end}}
 {{range .Lanes}}
-<div class="lane">
+<div class="lane" id="lane-{{.Task.ID}}">
   <h2>#{{.Task.ID}} — {{.Task.Subject}} <span class="muted">({{.Task.Status}})</span></h2>
   <div class="muted"><span class="branch">{{.Task.Branch}}</span> · {{.Task.WorktreePath}}</div>
   {{if .Err}}

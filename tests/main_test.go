@@ -14,9 +14,21 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// testDashURL is the dashboard base URL the test server is wired with. It's a
+// deliberately fake host: tests only assert on the composed links, no HTTP
+// request ever goes to it.
+const testDashURL = "http://dash.test"
+
 // newTestClient spins up the real server backed by a fresh temp-dir SQLite store
 // and returns a connected client session. Everything is torn down via t.Cleanup.
 func newTestClient(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+	return newTestClientDash(t, testDashURL)
+}
+
+// newTestClientDash is newTestClient with an explicit dashboard URL, so tests
+// can also exercise the no-dashboard ("") wiring.
+func newTestClientDash(t *testing.T, dashURL string) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 
@@ -29,7 +41,7 @@ func newTestClient(t *testing.T) *mcp.ClientSession {
 	// Two ends of one pipe. Server connects before the client, because the
 	// client initializes the MCP session during its own connect.
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	serverSession, err := tools.NewServer(st).Connect(ctx, serverTransport, nil)
+	serverSession, err := tools.NewServer(st, dashURL).Connect(ctx, serverTransport, nil)
 	if err != nil {
 		t.Fatalf("server connect: %v", err)
 	}

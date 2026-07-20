@@ -13,8 +13,10 @@ learning project — one deliberate piece at a time, understanding every line. S
 
 Two binaries under `cmd/`, shared code under `internal/`:
 
-- `cmd/mago-mcp` — the MCP server (stdio, launched by Claude Code)
-- `cmd/dashboard` — the loopback web dashboard (long-running, you start it)
+- `cmd/mago-mcp` — the MCP server (stdio, launched by Claude Code); also embeds
+  and serves the dashboard while it runs
+- `cmd/dashboard` — the same dashboard as an optional standalone binary (for a
+  view that outlives the MCP session)
 - `internal/store` — SQLite data layer + migrations
 - `internal/reply` — the `{ok,next,issues}` envelope (MCP tools)
 - `internal/tools` — one file per MCP tool
@@ -30,8 +32,10 @@ go vet ./...                           # static checks
 ```
 
 After an MCP-server code change, rebuild `mago-mcp` and reconnect in Claude Code
-(`/mcp`) — the installed launcher runs the compiled binary. Run the dashboard
-with `./mago-dash` (defaults to http://127.0.0.1:8787).
+(`/mcp`) — the installed launcher runs the compiled binary. The server embeds the
+dashboard at http://127.0.0.1:8787 (`MAGO_DASH_ADDR` overrides); `./mago-dash`
+is the optional standalone that outlives the session. Whichever process binds
+the port first serves; the rest detect it via `/healthz` and reuse it.
 
 ## Conventions
 

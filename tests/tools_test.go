@@ -164,6 +164,23 @@ func TestTaskStartOpensLane(t *testing.T) {
 	if watch, _ := env["watch_command"].(string); !strings.Contains(watch, wt) {
 		t.Errorf("watch_command %q should reference worktree_path %q", watch, wt)
 	}
+	if env["dashboard_url"] != testDashURL+"/#lane-1" {
+		t.Errorf("dashboard_url = %v, want %s/#lane-1", env["dashboard_url"], testDashURL)
+	}
+}
+
+// TestTaskStartWithoutDashboard covers the degraded wiring: with no dashboard
+// URL the envelope must omit the field rather than hand out a dead link.
+func TestTaskStartWithoutDashboard(t *testing.T) {
+	cs := newTestClientDash(t, "")
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "no dash"})
+	env := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": t.TempDir()})
+	if env["ok"] != true {
+		t.Fatalf("task_start not ok: %v", env)
+	}
+	if _, present := env["dashboard_url"]; present {
+		t.Errorf("dashboard_url should be omitted without a dashboard, got %v", env["dashboard_url"])
+	}
 }
 
 func TestTaskStartIdempotent(t *testing.T) {
@@ -218,6 +235,9 @@ func TestLaneWatchAfterStart(t *testing.T) {
 	if _, ok := env["watch_command"].(string); !ok {
 		t.Error("missing watch_command")
 	}
+	if env["dashboard_url"] != testDashURL+"/#lane-1" {
+		t.Errorf("dashboard_url = %v, want %s/#lane-1", env["dashboard_url"], testDashURL)
+	}
 }
 
 func TestTaskListSurfacesLane(t *testing.T) {
@@ -233,5 +253,8 @@ func TestTaskListSurfacesLane(t *testing.T) {
 	}
 	if _, ok := first["branch"].(string); !ok {
 		t.Errorf("started task in list missing branch: %v", first)
+	}
+	if first["dashboard_url"] != testDashURL+"/#lane-1" {
+		t.Errorf("started task in list dashboard_url = %v, want %s/#lane-1", first["dashboard_url"], testDashURL)
 	}
 }

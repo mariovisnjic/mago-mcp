@@ -69,3 +69,13 @@ func watchCommand(worktree string) string {
 	q := shQuote(worktree)
 	return "while :; do clear; git -C " + q + " --no-pager diff --stat; echo; git -C " + q + " --no-pager status -s; sleep 2; done"
 }
+
+// laneURL is the clickable dashboard deep link for a task's lane — the page
+// anchors each lane as #lane-<id>. Empty when the dashboard is unavailable,
+// so callers can omit the field instead of returning a dead link.
+func laneURL(base string, id int64) string {
+	if base == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s/#lane-%d", base, id)
+}

@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 
+	"github.com/mariovisnjic/mago-mcp/internal/dashboard"
 	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/mariovisnjic/mago-mcp/internal/tools"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,11 +23,30 @@ func main() {
 	}
 	defer st.Close()
 
+	// Serve the dashboard from this process, so it's up whenever mago is —
+	// nothing separate to launch. MAGO_DASH_ADDR overrides the loopback
+	// default. If another mago instance already holds the port, its dashboard
+	// is reused; if the dashboard is unavailable for any other reason that's
+	// not fatal — the lane tools just omit their dashboard_url field.
+	dashAddr := os.Getenv("MAGO_DASH_ADDR")
+	if dashAddr == "" {
+		dashAddr = "127.0.0.1:8787"
+	}
+	dashURL, startedDash, err := dashboard.StartBackground(st, dashAddr)
+	switch {
+	case err != nil:
+		log.Printf("mago-mcp: dashboard unavailable: %v", err)
+	case startedDash:
+		log.Printf("mago-mcp: dashboard serving at %s", dashURL)
+	default:
+		log.Printf("mago-mcp: reusing dashboard at %s", dashURL)
+	}
+
 	// Run over stdio: Claude Code launches this binary and exchanges
 	// newline-delimited JSON-RPC over stdin/stdout. Blocks until the client
 	// disconnects (EOF on stdin) or the context is cancelled. A disconnect is a
 	// normal shutdown, so log it but don't exit non-zero.
-	if err := tools.NewServer(st).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+	if err := tools.NewServer(st, dashURL).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		log.Printf("mago-mcp: %v", err)
 	}
 }

@@ -44,6 +44,9 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 			item["branch"] = t.Branch
 			item["worktree_path"] = t.WorktreePath
 			item["watch_command"] = watchCommand(t.WorktreePath)
+			if u := laneURL(h.dashURL, t.ID); u != "" {
+				item["dashboard_url"] = u
+			}
 		}
 		items = append(items, item)
 	}
