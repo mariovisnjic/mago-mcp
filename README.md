@@ -6,9 +6,7 @@ time, understanding every line.
 
 ## Why
 
-A personal, self-owned task/orchestration harness for Claude Code. The goal is to grow
-from the smallest thing that runs toward the kind of functionality a full team-harness
-provides — without depending on any tool I might lose access to.
+A personal, self-owned task/orchestration harness for Claude Code.
 
 ## Stack
 
