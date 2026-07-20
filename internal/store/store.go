@@ -1,0 +1,175 @@
+// Package store is the data layer: it owns the SQLite database, applies
+// migrations, and exposes domain methods (CreateTask, GetTask). It returns
+// plain Go values and errors — it knows nothing about MCP or envelopes.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+
+	_ "modernc.org/sqlite" // registers the pure-Go "sqlite" driver (no cgo)
+)
+
+// migrationsFS bakes the .sql files INTO the compiled binary. That matters
+// because Claude Code launches the binary from an unknown working directory —
+// reading migrations from disk at runtime would be fragile. Embedded, they
+// travel inside the executable.
+//
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
+
+// ErrNotFound is returned by GetTask when no task has the given id.
+var ErrNotFound = errors.New("task not found")
+
+// Store owns the single database handle. Every tool talks to the DB through it.
+type Store struct {
+	db *sql.DB
+}
+
+// Task is one row of the tasks table. The json tags match the envelope field
+// names so the tools layer can hand a Task straight to the caller.
+type Task struct {
+	ID        int64  `json:"task_id"`
+	Subject   string `json:"subject"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// Open opens (creating if needed) the SQLite database at path and applies any
+// pending migrations. An empty path defaults to ~/.mago-mcp/store.db.
+func Open(path string) (*Store, error) {
+	if path == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("locate home dir: %w", err)
+		}
+		dir := filepath.Join(home, ".mago-mcp")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("create %s: %w", dir, err)
+		}
+		path = filepath.Join(dir, "store.db")
+	}
+
+	// DSN pragmas apply to every connection the pool opens:
+	//   journal_mode(WAL) — readers don't block the writer (persisted in the file)
+	//   busy_timeout(5000) — wait up to 5s for a lock instead of erroring instantly
+	//   foreign_keys(ON)  — enforce FK constraints (off by default in SQLite)
+	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	if err := db.Ping(); err != nil {
+		return nil, fmt.Errorf("ping %s: %w", path, err)
+	}
+
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return s, nil
+}
+
+// Close releases the database handle.
+func (s *Store) Close() error { return s.db.Close() }
+
+// CreateTask inserts a new task (status 'pending') and returns the full row,
+// including the DB-assigned id and timestamps.
+func (s *Store) CreateTask(ctx context.Context, subject string) (Task, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO tasks (subject) VALUES (?)`, subject)
+	if err != nil {
+		return Task{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Task{}, err
+	}
+	return s.GetTask(ctx, id)
+}
+
+// GetTask returns one task by id, or ErrNotFound if there is no such task.
+func (s *Store) GetTask(ctx context.Context, id int64) (Task, error) {
+	var t Task
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, subject, status, created_at, updated_at FROM tasks WHERE id = ?`, id,
+	).Scan(&t.ID, &t.Subject, &t.Status, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Task{}, ErrNotFound
+	}
+	if err != nil {
+		return Task{}, err
+	}
+	return t, nil
+}
+
+// migrate applies every migration file not yet recorded in schema_migrations,
+// in filename order, each in its own transaction. Idempotent: already-applied
+// files are skipped, so it's safe to run on every startup.
+func (s *Store) migrate() error {
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version    TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+		)`); err != nil {
+		return fmt.Errorf("create schema_migrations: %w", err)
+	}
+
+	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	if err != nil {
+		return fmt.Errorf("read migrations dir: %w", err)
+	}
+
+	// Collect and sort by filename so 0001, 0002, ... apply in order.
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && filepath.Ext(e.Name()) == ".sql" {
+			files = append(files, e.Name())
+		}
+	}
+	sort.Strings(files)
+
+	for _, name := range files {
+		var exists bool
+		if err := s.db.QueryRow(
+			`SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?)`, name,
+		).Scan(&exists); err != nil {
+			return fmt.Errorf("check %s: %w", name, err)
+		}
+		if exists {
+			continue // already applied
+		}
+
+		body, err := migrationsFS.ReadFile("migrations/" + name)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", name, err)
+		}
+
+		// One transaction per migration: the schema change and its bookkeeping
+		// row commit together, or neither does.
+		tx, err := s.db.Begin()
+		if err != nil {
+			return fmt.Errorf("begin %s: %w", name, err)
+		}
+		if _, err := tx.Exec(string(body)); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("apply %s: %w", name, err)
+		}
+		if _, err := tx.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, name); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("record %s: %w", name, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit %s: %w", name, err)
+		}
+	}
+	return nil
+}

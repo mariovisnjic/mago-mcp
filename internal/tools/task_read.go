@@ -1,0 +1,34 @@
+package tools
+
+import (
+	"context"
+	"errors"
+
+	"github.com/mariovisnjic/mago-mcp/internal/reply"
+	"github.com/mariovisnjic/mago-mcp/internal/store"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// taskReadInput is the argument schema for task_read.
+type taskReadInput struct {
+	TaskID int64 `json:"task_id" jsonschema:"id of the task to read"`
+}
+
+// taskRead returns one task by id, or a not-found envelope.
+func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in taskReadInput) (*mcp.CallToolResult, any, error) {
+	task, err := h.store.GetTask(ctx, in.TaskID)
+	if errors.Is(err, store.ErrNotFound) {
+		return reply.Emit(reply.NotFound(in.TaskID))
+	}
+	if err != nil {
+		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+	}
+
+	return reply.Emit(reply.OK("task loaded", reply.Envelope{
+		"task_id":    task.ID,
+		"subject":    task.Subject,
+		"status":     task.Status,
+		"created_at": task.CreatedAt,
+		"updated_at": task.UpdatedAt,
+	}))
+}
