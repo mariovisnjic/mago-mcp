@@ -1,5 +1,6 @@
-# Compiled binary
+# Compiled binaries
 /mago-mcp
+/mago-dash
 /mago
 *.exe
 

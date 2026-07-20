@@ -217,6 +217,27 @@ func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree string
 	return s.GetTask(ctx, id)
 }
 
+// ListLanes returns every task that has an open lane (a worktree path),
+// ordered by id. This is what the dashboard renders.
+func (s *Store) ListLanes(ctx context.Context) ([]Task, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+taskColumns+` FROM tasks WHERE worktree_path <> '' ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	lanes := []Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		lanes = append(lanes, t)
+	}
+	return lanes, rows.Err()
+}
+
 // migrate applies every migration file not yet recorded in schema_migrations,
 // in filename order, each in its own transaction. Idempotent: already-applied
 // files are skipped, so it's safe to run on every startup.
