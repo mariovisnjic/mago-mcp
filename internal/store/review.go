@@ -210,6 +210,18 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 		return round, missing, "", ErrReviewIncomplete
 	}
 
+	// The drift gate extends to the decision (task 18): a drift FAIL
+	// re-recorded after the reports — or after the consolidation — blocks
+	// the close until a re-run passes; the newest verdict at the head wins.
+	// The review_decisions_need_drift_pass trigger backstops this.
+	passed, err := driftPassAt(ctx, tx, id, head)
+	if err != nil {
+		return round, nil, "", err
+	}
+	if !passed {
+		return round, nil, "", ErrNoDriftPass
+	}
+
 	// The consolidator seat: the newest proposal for this round at this head.
 	// A consolidation from before the code last moved reads as missing, same
 	// as a stale report — the seat re-runs on the code as it is now.

@@ -71,8 +71,11 @@ always-visible home for the lane link; chat replies stay the fallback.
      means all three.
   2. Run the drift check — a cheap read of the lane's diff against the
      task's `brief` (criteria coverage, scope, test fidelity) — and record it
-     with `drift_check`. A pass unlocks `review_report`; a fail means fix
-     first (a fresh red→green cycle if code changes), then re-run.
+     with `drift_check`. A pass unlocks `review_report` — and stays required
+     through `review_consolidate` and `review_close`: a drift fail re-run at
+     the current head blocks the rest of the round until a re-run passes. A
+     fail means fix first (a fresh red→green cycle if code changes), then
+     re-run.
   3. Spawn the round's required checker agents in parallel over the lane's diff:
      **security** (injection, quoting, secrets, resource abuse), **validity**
      (correctness, transactions, migrations, idioms), **coverage** (does the

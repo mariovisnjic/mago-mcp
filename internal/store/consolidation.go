@@ -62,6 +62,18 @@ func (s *Store) RecordConsolidation(ctx context.Context, id int64, proposal, rep
 		return ReviewConsolidation{}, missing, ErrReviewIncomplete
 	}
 
+	// The drift gate extends to the seat (task 18): the newest drift verdict
+	// at this head must be a pass — a fail re-recorded after the reports
+	// blocks the synthesis until a re-run clears it. The
+	// review_consolidations_need_drift_pass trigger backstops this.
+	passed, err := driftPassAt(ctx, tx, id, head)
+	if err != nil {
+		return ReviewConsolidation{}, nil, err
+	}
+	if !passed {
+		return ReviewConsolidation{}, nil, ErrNoDriftPass
+	}
+
 	// The watermark: the pile the consolidator is signing off on. Computed
 	// here, in the same transaction — the trigger refuses any other value.
 	reportsHead, err := reportsHeadAt(ctx, tx, id, round, head)

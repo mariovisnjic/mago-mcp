@@ -44,6 +44,8 @@ func (h *handlers) reviewConsolidate(ctx context.Context, _ *mcp.CallToolRequest
 		return reply.Emit(reply.Fail("task-closed", "closed tasks aren't reviewed — reopen with task_update status=in_progress if this is deliberate", err.Error()))
 	case errors.Is(err, store.ErrNotGreen):
 		return reply.Emit(reply.Fail("not-green", "finish the TDD cycle first — review starts once task_advance reaches 'green'", err.Error()))
+	case errors.Is(err, store.ErrNoDriftPass):
+		return reply.Emit(reply.Fail("no-drift-pass", "the newest drift check on the current code is not a pass — fix the drift (a fresh red→green cycle if code changes) or re-run drift_check, then re-run the seat", err.Error()))
 	case errors.Is(err, store.ErrReviewIncomplete):
 		return reply.Emit(reply.Fail("incomplete-review", "the consolidator reads the round's reports — record reports from: "+strings.Join(missing, ", ")+" with review_report first", err.Error()))
 	case err != nil:

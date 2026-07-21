@@ -39,6 +39,8 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		return reply.Emit(reply.Fail("task-closed", "the task is already closed", err.Error()))
 	case errors.Is(err, store.ErrNotGreen):
 		return reply.Emit(reply.Fail("not-green", "finish the TDD cycle first — review starts once task_advance reaches 'green'", err.Error()))
+	case errors.Is(err, store.ErrNoDriftPass):
+		return reply.Emit(reply.Fail("no-drift-pass", "the newest drift check on the current code is not a pass — fix the drift (a fresh red→green cycle if code changes) or re-run drift_check, then close", err.Error()))
 	case errors.Is(err, store.ErrReviewIncomplete):
 		return reply.Emit(reply.Fail("incomplete-review", "record reports from: "+strings.Join(missing, ", ")+" with review_report, then review_close", err.Error()))
 	case errors.Is(err, store.ErrNoConsolidation):
