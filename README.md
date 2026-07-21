@@ -25,11 +25,12 @@ A personal, self-owned task/orchestration harness for Claude Code.
 - [x] 4. Lane / worktree tracking + a live git-diff dashboard
 - [x] 5. Dashboard embedded in the MCP server + clickable `dashboard_url` per lane
 - [x] 6. TDD stage gate: plan → red → green via `task_advance` with test-output evidence; completion requires green
-- [x] 7. Review gate: three checkers (security, validity, coverage vs the task's brief) report via `review_report`, a closing step decides ship/revise via `review_close`; completion requires a ship made at the current stage head  ← you are here
-- [ ] 8. Design stage: plan → design → red — `task_advance` to `design` carries the investigation as evidence (root cause with file:line facts, alternatives considered, chosen approach, class sweep) before any TDD red
-- [ ] 9. Risk-scaled checker roster: small/docs-only diffs run fewer checkers (a `compute_stage_plan`-like derivation)
-- [ ] 10. Consolidator seat: a fourth agent that reads the three reports, applies the FP screen, and proposes the decision
-- [ ] 11. … richer harness functionality, added as real needs arise
+- [x] 7. Review gate: three checkers (security, validity, coverage vs the task's brief) report via `review_report`, a closing step decides ship/revise via `review_close`; completion requires a ship made at the current stage head
+- [x] 8. Dashboard timeline: per-lane step tracker (plan → red → green → review → done) above the diff, checker chips for the current round (pass/fail/pending/stale), and a revise banner naming which checker denied and why  ← you are here
+- [ ] 9. Design stage: plan → design → red — `task_advance` to `design` carries the investigation as evidence (root cause with file:line facts, alternatives considered, chosen approach, class sweep) before any TDD red
+- [ ] 10. Risk-scaled checker roster: small/docs-only diffs run fewer checkers (a `compute_stage_plan`-like derivation)
+- [ ] 11. Consolidator seat: a fourth agent that reads the three reports, applies the FP screen, and proposes the decision
+- [ ] 12. … richer harness functionality, added as real needs arise
 
 ## Design principles (borrowed from studying team-harness)
 

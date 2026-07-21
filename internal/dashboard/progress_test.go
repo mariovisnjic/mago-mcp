@@ -1,0 +1,173 @@
+package dashboard
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/mariovisnjic/mago-mcp/internal/store"
+)
+
+// These tests define the lane timeline: a step tracker rendered above the
+// diff (plan → red → green → review → done), checker chips for the current
+// review round, and a revise banner naming which checker denied and why —
+// written before the implementation, per the workflow.
+
+// noDiff stubs git so progress tests exercise only the timeline rendering.
+func noDiff(s *Server) { s.diff = func(string) (string, error) { return "", nil } }
+
+// getFragmentETag returns the current /fragment fingerprint.
+func getFragmentETag(t *testing.T, s *Server) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/fragment", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/fragment = %d, want 200", rec.Code)
+	}
+	return rec.Header().Get("ETag")
+}
+
+// advance moves the fixture task (id 1) through TDD stages.
+func advance(t *testing.T, st *store.Store, stages ...string) {
+	t.Helper()
+	for _, stage := range stages {
+		if _, err := st.AdvanceStage(context.Background(), 1, stage, "evidence: "+stage); err != nil {
+			t.Fatalf("advance to %s: %v", stage, err)
+		}
+	}
+}
+
+// report records one checker's verdict for task 1.
+func report(t *testing.T, st *store.Store, checker, verdict, text string) {
+	t.Helper()
+	if _, _, err := st.RecordReview(context.Background(), 1, checker, verdict, text); err != nil {
+		t.Fatalf("record %s: %v", checker, err)
+	}
+}
+
+func TestTimelineAtRed(t *testing.T) {
+	st := newStoreWithLane(t)
+	advance(t, st, "red")
+	s := New(st)
+	noDiff(s)
+	body := getBody(t, s)
+	for _, want := range []string{
+		`<span class="step done">plan</span>`,
+		`<span class="step current">red</span>`,
+		`<span class="step todo">green</span>`,
+		`<span class="step todo">review</span>`,
+		`<span class="step todo">done</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("timeline at red missing %q", want)
+		}
+	}
+}
+
+func TestCheckerChipsOnGreen(t *testing.T) {
+	st := newStoreWithLane(t)
+	advance(t, st, "red", "green")
+	report(t, st, "security", "pass", "no findings")
+	report(t, st, "validity", "fail", "tx leak in review.go")
+	s := New(st)
+	noDiff(s)
+	body := getBody(t, s)
+	for _, want := range []string{
+		`<span class="step current">review</span>`,
+		`<span class="checker pass">security</span>`,
+		`<span class="checker fail">validity</span>`,
+		`<span class="checker pending">coverage</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("review chips missing %q", want)
+		}
+	}
+}
+
+func TestReviseBannerNamesDenierAndWhy(t *testing.T) {
+	st := newStoreWithLane(t)
+	ctx := context.Background()
+	advance(t, st, "red", "green")
+	report(t, st, "security", "fail", "concrete injection hole in lane.go")
+	report(t, st, "validity", "pass", "no findings")
+	report(t, st, "coverage", "pass", "all cases covered")
+	if _, _, err := st.CloseReview(ctx, 1, "revise", "fix the injection before re-review"); err != nil {
+		t.Fatalf("close revise: %v", err)
+	}
+	advance(t, st, "red") // the loop-back the banner must explain
+
+	s := New(st)
+	noDiff(s)
+	body := getBody(t, s)
+	for _, want := range []string{
+		`<span class="step current">red</span>`,          // back on a previous step…
+		"round 1: revise",                                 // …because round 1 said revise
+		"fix the injection before re-review",              // the closer's notes
+		"security",                                        // who denied
+		"concrete injection hole in lane.go",              // and why
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("revise banner missing %q", want)
+		}
+	}
+	// The passing checkers' reports are not what explains the loop-back.
+	if strings.Contains(body, "all cases covered") {
+		t.Error("revise banner should show only the denying checkers' reports")
+	}
+}
+
+func TestStaleChipAfterCodeMoved(t *testing.T) {
+	st := newStoreWithLane(t)
+	advance(t, st, "red", "green")
+	report(t, st, "security", "pass", "reviewed v1")
+	advance(t, st, "red", "green") // code moved; the report is stale now
+	s := New(st)
+	noDiff(s)
+	body := getBody(t, s)
+	if !strings.Contains(body, `<span class="checker stale">security</span>`) {
+		t.Error("a report from before the code moved should render as stale")
+	}
+	if !strings.Contains(body, `<span class="checker pending">validity</span>`) {
+		t.Error("unreported checkers stay pending")
+	}
+}
+
+func TestShippedShowsDone(t *testing.T) {
+	st := newStoreWithLane(t)
+	ctx := context.Background()
+	advance(t, st, "red", "green")
+	for _, c := range []string{"security", "validity", "coverage"} {
+		report(t, st, c, "pass", "no findings")
+	}
+	if _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
+		t.Fatalf("close ship: %v", err)
+	}
+	s := New(st)
+	noDiff(s)
+	body := getBody(t, s)
+	for _, want := range []string{
+		`<span class="step done">review</span>`,
+		`<span class="step current">done</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("shipped lane missing %q", want)
+		}
+	}
+}
+
+// TestFragmentETagChangesOnReview: review events are rendered state, so they
+// must bust the no-flicker fingerprint like any diff change.
+func TestFragmentETagChangesOnReview(t *testing.T) {
+	st := newStoreWithLane(t)
+	advance(t, st, "red", "green")
+	s := New(st)
+	noDiff(s)
+
+	etag := getFragmentETag(t, s)
+	report(t, st, "security", "pass", "no findings")
+	if getFragmentETag(t, s) == etag {
+		t.Error("fingerprint unchanged after a review report landed")
+	}
+}

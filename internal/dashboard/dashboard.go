@@ -36,9 +36,12 @@ func New(st *store.Store) *Server {
 }
 
 type laneView struct {
-	Task  store.Task
-	Files []fileDiff
-	Err   string // non-empty if git failed for this worktree
+	Task   store.Task
+	Steps  []stepView    // the per-lane step tracker, rendered above the diff
+	Chips  []checkerChip // checker states while the lane sits at review
+	Revise *reviseView   // why the lane looped back, when the last round said revise
+	Files  []fileDiff
+	Err    string // non-empty if git failed for this worktree
 }
 
 type pageData struct {
@@ -58,6 +61,26 @@ func (s *Server) snapshot() (pageData, error) {
 	views := make([]laneView, 0, len(lanes))
 	for _, t := range lanes {
 		v := laneView{Task: t}
+
+		// Review/timeline state renders on the page, so it feeds the
+		// fingerprint too — a report or decision landing must redraw.
+		head, err := s.store.StageHead(context.Background(), t.ID)
+		if err != nil {
+			return pageData{}, err
+		}
+		reports, decisions, err := s.store.ReviewLog(context.Background(), t.ID)
+		if err != nil {
+			return pageData{}, err
+		}
+		v.Steps, v.Chips, v.Revise = laneProgress(t, head, reports, decisions)
+		fmt.Fprintf(h, "H%d\n", head)
+		for _, r := range reports {
+			fmt.Fprintf(h, "R%d|%s|%s|%d\n", r.Round, r.Checker, r.Verdict, r.StageLogID)
+		}
+		for _, d := range decisions {
+			fmt.Fprintf(h, "D%d|%s|%d|%s\n", d.Round, d.Decision, d.StageLogID, d.Notes)
+		}
+
 		if raw, derr := s.diff(t.WorktreePath); derr != nil {
 			v.Err = derr.Error()
 			fmt.Fprintf(h, "L%d|%s|%s|ERR:%s\n", t.ID, t.Status, t.Stage, v.Err)
@@ -122,6 +145,20 @@ const templates = `
   .stage { font-size: .8rem; padding: .05rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
   .stage.red { color: #ff7b72; border-color: #ff7b72; }
   .stage.green { color: #7ee787; border-color: #7ee787; }
+  .steps { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; margin: .55rem 0 .2rem; font-size: .8rem; }
+  .step { padding: .02rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
+  .step.done { color: #7ee787; border-color: #3f5a46; }
+  .step.current { color: #8fbcff; border-color: #8fbcff; }
+  .arrow { color: var(--muted); }
+  .chips { display: flex; gap: .35rem; flex-wrap: wrap; margin: .2rem 0 .4rem; font-size: .8rem; }
+  .checker { padding: .02rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
+  .checker.pass { color: #7ee787; border-color: #7ee787; }
+  .checker.fail { color: #ff7b72; border-color: #ff7b72; }
+  .checker.stale { color: #d29922; border-color: #d29922; }
+  .revise { border: 1px solid #ff7b72; border-radius: 6px; padding: .5rem .75rem; margin: .4rem 0; background: rgba(255,123,114,.08); font-size: .85rem; }
+  .revise details { margin: .3rem 0 0; }
+  .revise summary { cursor: pointer; color: #ff7b72; }
+  .revise pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); margin: .3rem 0 0; }
   .lane > h2 { font-size: 1rem; margin: 0 0 .5rem; }
   details.file { border: 1px solid var(--border); border-radius: 6px; margin: .6rem 0; overflow: hidden; }
   details.file > summary { cursor: pointer; padding: .5rem .75rem; background: var(--panel); user-select: none; }
@@ -179,6 +216,16 @@ const templates = `
 <div class="lane" id="lane-{{.Task.ID}}">
   <h2>#{{.Task.ID}} — {{.Task.Subject}} <span class="muted">({{.Task.Status}})</span> <span class="stage {{.Task.Stage}}">{{.Task.Stage}}</span></h2>
   <div class="muted"><span class="branch">{{.Task.Branch}}</span> · {{.Task.WorktreePath}}</div>
+  <div class="steps">{{range $i, $s := .Steps}}{{if $i}}<span class="arrow">→</span>{{end}}<span class="step {{$s.Class}}">{{$s.Name}}</span>{{end}}</div>
+  {{if .Chips}}<div class="chips">{{range .Chips}}<span class="checker {{.State}}">{{.Name}}</span>{{end}}</div>{{end}}
+  {{if .Revise}}
+  <div class="revise">
+    <div>round {{.Revise.Round}}: revise — {{.Revise.Notes}}</div>
+    {{range .Revise.Fails}}
+    <details><summary>{{.Checker}} denied</summary><pre>{{.Report}}</pre></details>
+    {{end}}
+  </div>
+  {{end}}
   {{if .Err}}
     <pre class="err">{{.Err}}</pre>
   {{else if not .Files}}

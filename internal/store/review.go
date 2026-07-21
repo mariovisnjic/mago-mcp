@@ -212,6 +212,17 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 	return round, nil, tx.Commit()
 }
 
+// StageHead returns the id of the task's newest stage_log row (0 if none) —
+// the freshness anchor reviews are pinned to. The dashboard uses it to tell
+// current-round reports from stale ones; the in-transaction twin above serves
+// the review writers.
+func (s *Store) StageHead(ctx context.Context, id int64) (int64, error) {
+	var head int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(id), 0) FROM stage_log WHERE task_id = ?`, id).Scan(&head)
+	return head, err
+}
+
 // ShipCurrent reports whether the task's latest review decision is a 'ship'
 // pinned to the current stage head — the exact condition the completion
 // trigger enforces; the tools layer asks first for a friendly refusal.

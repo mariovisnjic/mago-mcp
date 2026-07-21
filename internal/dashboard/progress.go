@@ -1,0 +1,98 @@
+package dashboard
+
+import "github.com/mariovisnjic/mago-mcp/internal/store"
+
+// stepView is one pill of the lane's step tracker.
+type stepView struct {
+	Name  string
+	Class string // done | current | todo
+}
+
+// checkerChip is one checker's state for the lane's current review round.
+type checkerChip struct {
+	Name  string
+	State string // pass | fail | pending | stale
+}
+
+// failView is one denying checker and its reason, shown in the revise banner.
+type failView struct {
+	Checker string
+	Report  string
+}
+
+// reviseView explains a loop-back: which round said revise, the closer's
+// notes, and the fail-verdict reports that drove it.
+type reviseView struct {
+	Round int
+	Notes string
+	Fails []failView
+}
+
+// laneProgress derives a lane's timeline from store state — nothing here is
+// persisted. Steps are the TDD stages (in store.ValidStages order, so a new
+// stage joins the tracker automatically) plus two derived ones: "review"
+// (stage green, not yet shipped) and "done" (latest decision is a ship at the
+// current stage head). Chips render only while the lane sits at review; a
+// report from before the code last moved shows as stale, not as a verdict.
+func laneProgress(task store.Task, head int64, reports []store.ReviewReport, decisions []store.ReviewDecision) (steps []stepView, chips []checkerChip, revise *reviseView) {
+	round := len(decisions) + 1
+
+	shipped := false
+	if n := len(decisions); n > 0 {
+		last := decisions[n-1]
+		switch {
+		case last.Decision == "ship" && last.StageLogID == head:
+			shipped = true
+		case last.Decision == "revise":
+			revise = &reviseView{Round: last.Round, Notes: last.Notes}
+			for _, r := range reports {
+				if r.Round == last.Round && r.Verdict == "fail" {
+					revise.Fails = append(revise.Fails, failView{Checker: r.Checker, Report: r.Report})
+				}
+			}
+		}
+	}
+
+	names := append(append([]string{}, store.ValidStages...), "review", "done")
+	cur := 0
+	switch {
+	case shipped:
+		cur = len(names) - 1
+	case task.Stage == "green":
+		cur = len(names) - 2
+	default:
+		for i, n := range names {
+			if n == task.Stage {
+				cur = i
+				break
+			}
+		}
+	}
+	for i, n := range names {
+		cls := "todo"
+		if i < cur {
+			cls = "done"
+		} else if i == cur {
+			cls = "current"
+		}
+		steps = append(steps, stepView{Name: n, Class: cls})
+	}
+
+	if task.Stage == "green" && !shipped {
+		for _, c := range store.ValidCheckers {
+			state := "pending"
+			for _, r := range reports {
+				if r.Round != round || r.Checker != c {
+					continue
+				}
+				if r.StageLogID == head {
+					state = r.Verdict // the current code's verdict wins
+				} else if state == "pending" {
+					state = "stale" // reviewed, but the code moved since
+				}
+			}
+			chips = append(chips, checkerChip{Name: c, State: state})
+		}
+	}
+	return steps, chips, revise
+}
