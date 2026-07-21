@@ -75,15 +75,23 @@ lane tools re-verify (and re-bind if needed) on every call, so a handed-out
      implementation cover every case in the task's `brief` — the initial ask
      or ticket text passed to `task_create`).
   4. Record each report verbatim with `review_report` (verdict pass/fail).
-  5. Decide with `review_close`: `ship` unlocks completion; `revise` means
+  5. Spawn the consolidator — a fourth agent that reads the round's verbatim
+     reports (`task_read` returns them), applies the false-positive screen,
+     and proposes the decision — and record its synthesis with
+     `review_consolidate` (proposal ship/revise). The server refuses
+     `review_close` until the consolidation is the round's last word: a
+     stage move or any report recorded after it voids it (re-run the seat).
+  6. Decide with `review_close`: `ship` unlocks completion; `revise` means
      apply the fixes (a fresh red→green cycle if code changes) and run a new
-     review round from scratch. Any `task_advance` after a ship voids it —
-     the server only honors a ship made at the current stage head. Shipping
-     over a `fail` verdict requires the acknowledgment in `notes`.
+     review round from scratch. The close reply carries the consolidator's
+     proposal; overruling it is allowed but lands in `issues` on the record.
+     Any `task_advance` after a ship voids it — the server only honors a ship
+     made at the current stage head. Shipping over a `fail` verdict requires
+     the acknowledgment in `notes`.
 - Checker discipline (the false-positive screen, borrowed from team-harness):
   a finding must be narratable as a concrete failure ("X happens, then Y
   breaks") with a file:line citation, verified by reading the code — vague
   unease, style preferences the sibling code doesn't follow either, and
   paraphrased claims are dropped by the checker itself. Exception: the
   security checker never self-drops — it reports everything ranked and the
-  closing step triages.
+  consolidator triages.

@@ -62,13 +62,20 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 	}
 	out["review_scopes"] = scopes
 
-	// And the review history: every checker report and round decision.
+	// And the review history: every checker report, each round's
+	// consolidation, and every round decision.
 	reports, decisions, err := h.store.ReviewLog(ctx, task.ID)
 	if err != nil {
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 	out["review_reports"] = reports
 	out["review_decisions"] = decisions
+
+	cons, err := h.store.ConsolidationLog(ctx, task.ID)
+	if err != nil {
+		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+	}
+	out["review_consolidations"] = cons
 
 	return reply.Emit(reply.OK("task loaded", out))
 }

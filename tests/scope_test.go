@@ -41,9 +41,11 @@ func TestReviewScopeDocsOnly(t *testing.T) {
 		t.Fatalf("docs-only roster = %v, want [coverage]", scope["roster"])
 	}
 
-	// One coverage report is now a complete round.
+	// One coverage report (plus the consolidation) is now a complete round.
 	callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "coverage", "verdict": "pass", "report": "doc matches the ask"})
+	callEnvelope(t, cs, "review_consolidate", map[string]any{
+		"task_id": 1, "proposal": "ship", "report": "docs-only round; coverage clean"})
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "docs-only round"})
 	if closed["ok"] != true {
@@ -81,6 +83,8 @@ func TestReviewScopeSmallDiff(t *testing.T) {
 
 	callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "validity", "verdict": "pass", "report": "no findings"})
+	callEnvelope(t, cs, "review_consolidate", map[string]any{
+		"task_id": 1, "proposal": "ship", "report": "small-diff round; both reports clean"})
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "small-diff round"})
 	if closed["ok"] != true {

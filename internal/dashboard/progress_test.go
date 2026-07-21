@@ -105,7 +105,8 @@ func TestReviseBannerNamesDenierAndWhy(t *testing.T) {
 	report(t, st, "security", "fail", "concrete injection hole in lane.go")
 	report(t, st, "validity", "pass", "no findings")
 	report(t, st, "coverage", "pass", "all cases covered")
-	if _, _, err := st.CloseReview(ctx, 1, "revise", "fix the injection before re-review"); err != nil {
+	consolidateStore(t, st, "revise")
+	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix the injection before re-review"); err != nil {
 		t.Fatalf("close revise: %v", err)
 	}
 	advance(t, st, "red") // the loop-back the banner must explain
@@ -157,7 +158,8 @@ func TestShippedShowsDone(t *testing.T) {
 	for _, c := range []string{"security", "validity", "coverage"} {
 		report(t, st, c, "pass", "no findings")
 	}
-	if _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
+	consolidateStore(t, st, "ship")
+	if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
 		t.Fatalf("close ship: %v", err)
 	}
 	s := New(st)

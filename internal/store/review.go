@@ -10,8 +10,10 @@ import (
 // ReviewReport is one checker's report in one review round. StageLogID is the
 // stage head the checker reviewed — only reports at the task's CURRENT head
 // count toward closing the round, so code that moves after a report simply
-// un-counts it (the stale row stays for audit; the checker re-reports).
+// un-counts it (the stale row stays for audit; the checker re-reports). ID is
+// the row id — the pile watermark consolidations sign (reports_head).
 type ReviewReport struct {
+	ID         int64  `json:"id"`
 	Round      int    `json:"round"`
 	Checker    string `json:"checker"`
 	Verdict    string `json:"verdict"`
@@ -173,36 +175,47 @@ func (s *Store) RecordReview(ctx context.Context, id int64, checker, verdict, re
 
 // CloseReview records the closing step's decision for the current round.
 // Refused while checker reports are missing (ErrReviewIncomplete; the missing
-// roster is returned so the caller can act on it). A 'ship' decision is what
-// the completion gate in the DB looks for; 'revise' leaves the task open and
-// the next report starts a fresh round.
-func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes string) (round int, missing []string, err error) {
+// roster is returned so the caller can act on it) or while the round has no
+// consolidation at the current head (ErrNoConsolidation — the decision rests
+// on the consolidator's synthesis, not on the raw reports). On success it
+// returns the consolidator's proposal so the close reply carries it. A 'ship'
+// decision is what the completion gate in the DB looks for; 'revise' leaves
+// the task open and the next report starts a fresh round.
+func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes string) (round int, missing []string, proposal string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, "", err
 	}
 	defer tx.Rollback() // no-op once Commit has succeeded
 
 	if err := reviewOpenTask(ctx, tx, id); err != nil {
-		return 0, nil, err
+		return 0, nil, "", err
 	}
 	round, err = currentRound(ctx, tx, id)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, "", err
 	}
 	head, err := stageHead(ctx, tx, id)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, "", err
 	}
 
 	// Only reports at the current head count — a report on since-changed code
 	// reads as missing here, so the close is refused until the checker
 	// re-reviews the code as it is now.
 	if missing, err = missingCheckers(ctx, tx, id, round, head); err != nil {
-		return 0, nil, err
+		return 0, nil, "", err
 	}
 	if len(missing) > 0 {
-		return round, missing, ErrReviewIncomplete
+		return round, missing, "", ErrReviewIncomplete
+	}
+
+	// The consolidator seat: the newest proposal for this round at this head.
+	// A consolidation from before the code last moved reads as missing, same
+	// as a stale report — the seat re-runs on the code as it is now.
+	proposal, err = consolidationAt(ctx, tx, id, round, head)
+	if err != nil {
+		return round, nil, "", err
 	}
 
 	// Shipping over a fail verdict requires the acknowledgment on the record.
@@ -212,23 +225,23 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 		if err := tx.QueryRowContext(ctx,
 			`SELECT EXISTS(SELECT 1 FROM review_reports WHERE task_id = ? AND round = ? AND verdict = 'fail' AND stage_log_id = ?)`,
 			id, round, head).Scan(&anyFail); err != nil {
-			return 0, nil, err
+			return 0, nil, "", err
 		}
 		if anyFail {
-			return round, nil, ErrUnacknowledgedFail
+			return round, nil, "", ErrUnacknowledgedFail
 		}
 	}
 
 	// Pin the decision to the same head; the completion trigger honors a ship
 	// only while this is still the task's latest stage_log row, and the
-	// review_decisions_fresh_reports trigger backstops the freshness checks
-	// above at the insert itself.
+	// review_decisions_fresh_reports / review_decisions_need_consolidation
+	// triggers backstop the checks above at the insert itself.
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO review_decisions (task_id, round, decision, notes, stage_log_id) VALUES (?, ?, ?, ?, ?)`,
 		id, round, decision, notes, head); err != nil {
-		return 0, nil, err
+		return 0, nil, "", err
 	}
-	return round, nil, tx.Commit()
+	return round, nil, proposal, tx.Commit()
 }
 
 // StageHead returns the id of the task's newest stage_log row (0 if none) —
@@ -262,7 +275,7 @@ func (s *Store) ShipCurrent(ctx context.Context, id int64) (bool, error) {
 // each in the order they happened.
 func (s *Store) ReviewLog(ctx context.Context, id int64) ([]ReviewReport, []ReviewDecision, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT round, checker, verdict, report, stage_log_id, created_at FROM review_reports WHERE task_id = ? ORDER BY id`, id)
+		`SELECT id, round, checker, verdict, report, stage_log_id, created_at FROM review_reports WHERE task_id = ? ORDER BY id`, id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -271,7 +284,7 @@ func (s *Store) ReviewLog(ctx context.Context, id int64) ([]ReviewReport, []Revi
 	reports := []ReviewReport{}
 	for rows.Next() {
 		var r ReviewReport
-		if err := rows.Scan(&r.Round, &r.Checker, &r.Verdict, &r.Report, &r.StageLogID, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Round, &r.Checker, &r.Verdict, &r.Report, &r.StageLogID, &r.CreatedAt); err != nil {
 			return nil, nil, err
 		}
 		reports = append(reports, r)

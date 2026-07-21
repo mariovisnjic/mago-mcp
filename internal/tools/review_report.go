@@ -55,7 +55,7 @@ func (h *handlers) reviewReport(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 
-	next := "all checkers reported — decide the round with review_close (ship|revise)"
+	next := "all checkers reported — spawn the consolidator over the round's reports (task_read returns them; it applies the FP screen) and record its proposal with review_consolidate, then review_close"
 	if len(missing) > 0 {
 		next = "record reports from: " + strings.Join(missing, ", ")
 	}

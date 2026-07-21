@@ -29,8 +29,8 @@ A personal, self-owned task/orchestration harness for Claude Code.
 - [x] 8. Dashboard timeline: per-lane step tracker (plan → red → green → review → done) above the diff, checker chips for the current round (pass/fail/pending/stale), and a revise banner naming which checker denied and why
 - [x] 9. Design stage: plan → design → red — `task_advance` to `design` carries the investigation as evidence (root cause with file:line facts, alternatives considered, chosen approach, class sweep) before any TDD red
 - [x] 10. Drift check: after green, before the verifiers — a cheap pass (criteria coverage, scope, test fidelity vs the brief) that catches implementation drift before review effort is spent, recorded with `drift_check`; review reports are refused until the current code has a passing one
-- [x] 11. Risk-scaled checker roster: small/docs-only diffs run fewer checkers — `review_scope` takes the lane's verbatim `git diff --numstat --no-renames`, derives and records the round's roster (docs-only → coverage; small → security + validity; else all three), and `review_close` requires exactly that roster; no declaration means all three  ← you are here
-- [ ] 12. Consolidator seat: a fourth agent that reads the three reports, applies the FP screen, and proposes the decision
+- [x] 11. Risk-scaled checker roster: small/docs-only diffs run fewer checkers — `review_scope` takes the lane's verbatim `git diff --numstat --no-renames`, derives and records the round's roster (docs-only → coverage; small → security + validity; else all three), and `review_close` requires exactly that roster; no declaration means all three
+- [x] 12. Consolidator seat: a fourth agent that reads the round's reports (via `task_read`), applies the FP screen, and records a proposed decision with `review_consolidate` — `review_close` is refused until the consolidation is the round's last word (a stage move or any later report voids it), and the close reply carries the proposal (overruling it lands in `issues`)  ← you are here
 - [ ] 13. … richer harness functionality, added as real needs arise
 
 ## Design principles (borrowed from studying team-harness)

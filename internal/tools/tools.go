@@ -105,8 +105,13 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.reviewReport)
 
 	mcp.AddTool(server, &mcp.Tool{
+		Name:        "review_consolidate",
+		Description: "Record the consolidator seat's output for the current round: after every required checker reported, a fourth agent reads the verbatim reports (task_read returns them), applies the FP screen, and proposes the closing decision (ship|revise). review_close is refused until this is the round's last word — a stage move or any later report voids it.",
+	}, h.reviewConsolidate)
+
+	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_close",
-		Description: "Close the current review round with a decision once every required checker reported (the review_scope roster; all three when none was declared): 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after).",
+		Description: "Close the current review round with a decision once every required checker reported (the review_scope roster; all three when none was declared) and the consolidator's proposal is recorded (review_consolidate): 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after).",
 	}, h.reviewClose)
 
 	mcp.AddTool(server, &mcp.Tool{

@@ -52,7 +52,12 @@ func TestScopeTriggerAllowsReducedRoster(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stage head: %v", err)
 	}
-	// Straight into the table: one coverage report satisfies a docs-only round.
+	// One coverage report satisfies a docs-only round — for the consolidation
+	// (whose trigger walks the same reduced roster) and then, straight into
+	// the table, for the decision.
+	if _, _, err := st.RecordConsolidation(ctx, 1, "ship", "coverage clean"); err != nil {
+		t.Fatalf("consolidation over a satisfied reduced roster should land: %v", err)
+	}
 	if _, err := st.db.ExecContext(ctx,
 		`INSERT INTO review_decisions (task_id, round, decision, stage_log_id) VALUES (1, 1, 'ship', ?)`, head); err != nil {
 		t.Fatalf("decision over a satisfied reduced roster should pass the trigger: %v", err)

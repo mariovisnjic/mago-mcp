@@ -73,6 +73,10 @@ func (s *Server) snapshot() (pageData, error) {
 		if err != nil {
 			return pageData{}, err
 		}
+		consolidations, err := s.store.ConsolidationStates(context.Background(), t.ID)
+		if err != nil {
+			return pageData{}, err
+		}
 		driftPassed, err := s.store.DriftPassCurrent(context.Background(), t.ID)
 		if err != nil {
 			return pageData{}, err
@@ -81,10 +85,13 @@ func (s *Server) snapshot() (pageData, error) {
 		if err != nil {
 			return pageData{}, err
 		}
-		v.Steps, v.Chips, v.Revise = laneProgress(t, head, driftPassed, roster, reports, decisions)
+		v.Steps, v.Chips, v.Revise = laneProgress(t, head, driftPassed, roster, reports, consolidations, decisions)
 		fmt.Fprintf(h, "H%d|DR%v|RO%s\n", head, driftPassed, strings.Join(roster, ","))
 		for _, r := range reports {
 			fmt.Fprintf(h, "R%d|%s|%s|%d\n", r.Round, r.Checker, r.Verdict, r.StageLogID)
+		}
+		for _, c := range consolidations {
+			fmt.Fprintf(h, "C%d|%s|%d|%d\n", c.Round, c.Proposal, c.StageLogID, c.ReportsHead)
 		}
 		for _, d := range decisions {
 			fmt.Fprintf(h, "D%d|%s|%d|%s\n", d.Round, d.Decision, d.StageLogID, d.Notes)
@@ -162,8 +169,8 @@ const templates = `
   .arrow { color: var(--muted); }
   .chips { display: flex; gap: .35rem; flex-wrap: wrap; margin: .2rem 0 .4rem; font-size: .8rem; }
   .checker { padding: .02rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
-  .checker.pass { color: #7ee787; border-color: #7ee787; }
-  .checker.fail { color: #ff7b72; border-color: #ff7b72; }
+  .checker.pass, .checker.ship { color: #7ee787; border-color: #7ee787; }
+  .checker.fail, .checker.revise { color: #ff7b72; border-color: #ff7b72; }
   .checker.stale { color: #d29922; border-color: #d29922; }
   .revise { border: 1px solid #ff7b72; border-radius: 6px; padding: .5rem .75rem; margin: .4rem 0; background: rgba(255,123,114,.08); font-size: .85rem; }
   .revise details { margin: .3rem 0 0; }

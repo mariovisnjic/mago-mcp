@@ -35,8 +35,10 @@ type reviseView struct {
 // (green with a drift pass, not yet shipped) and "done" (latest decision is a
 // ship at the current stage head). Chips render only while the lane sits at
 // review; a report from before the code last moved shows as stale, not as a
-// verdict.
-func laneProgress(task store.Task, head int64, driftPassed bool, roster []string, reports []store.ReviewReport, decisions []store.ReviewDecision) (steps []stepView, chips []checkerChip, revise *reviseView) {
+// verdict. The consolidator seat gets the last chip: pending until its
+// proposal lands at the current head, then the proposal itself (ship|revise),
+// stale when the code moved since.
+func laneProgress(task store.Task, head int64, driftPassed bool, roster []string, reports []store.ReviewReport, consolidations []store.ReviewConsolidation, decisions []store.ReviewDecision) (steps []stepView, chips []checkerChip, revise *reviseView) {
 	round := len(decisions) + 1
 
 	shipped := false
@@ -97,6 +99,27 @@ func laneProgress(task store.Task, head int64, driftPassed bool, roster []string
 			}
 			chips = append(chips, checkerChip{Name: c, State: state})
 		}
+
+		// The pile watermark an operative consolidation must have signed:
+		// the newest current-head report of the round.
+		var reportsHead int64
+		for _, r := range reports {
+			if r.Round == round && r.StageLogID == head && r.ID > reportsHead {
+				reportsHead = r.ID
+			}
+		}
+		state := "pending"
+		for _, c := range consolidations {
+			if c.Round != round {
+				continue
+			}
+			if c.StageLogID == head && c.ReportsHead == reportsHead {
+				state = c.Proposal // the newest operative proposal wins
+			} else if state == "pending" {
+				state = "stale" // the code moved, or a report landed after it
+			}
+		}
+		chips = append(chips, checkerChip{Name: "consolidator", State: state})
 	}
 	return steps, chips, revise
 }

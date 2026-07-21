@@ -31,7 +31,7 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		return reply.Emit(reply.Fail("invalid-argument", "keep notes under 64KB — summarize", "notes exceeds the 64KB limit"))
 	}
 
-	round, missing, err := h.store.CloseReview(ctx, in.TaskID, decision, notes)
+	round, missing, proposal, err := h.store.CloseReview(ctx, in.TaskID, decision, notes)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.NotFound(in.TaskID))
@@ -41,6 +41,8 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		return reply.Emit(reply.Fail("not-green", "finish the TDD cycle first — review starts once task_advance reaches 'green'", err.Error()))
 	case errors.Is(err, store.ErrReviewIncomplete):
 		return reply.Emit(reply.Fail("incomplete-review", "record reports from: "+strings.Join(missing, ", ")+" with review_report, then review_close", err.Error()))
+	case errors.Is(err, store.ErrNoConsolidation):
+		return reply.Emit(reply.Fail("no-consolidation", "spawn the consolidator over the round's reports (task_read returns them) and record its proposal with review_consolidate, then review_close — a report landing after a consolidation voids it, so the seat re-runs", err.Error()))
 	case errors.Is(err, store.ErrUnacknowledgedFail):
 		return reply.Emit(reply.Fail("unacknowledged-fail", "the round has fail verdicts — ship only with notes acknowledging them, or decide revise", err.Error()))
 	case err != nil:
@@ -51,9 +53,16 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 	if decision == "revise" {
 		next = "make the changes (task_advance green→red for a new TDD cycle if code changes), then run a fresh review round"
 	}
-	return reply.Emit(reply.OK(next, reply.Envelope{
+	env := reply.OK(next, reply.Envelope{
 		"task_id":  in.TaskID,
 		"round":    round,
 		"decision": decision,
-	}))
+		"proposal": proposal,
+	})
+	// The closing step owns the decision, but overruling the consolidator
+	// goes on the record — surfaced, not gated.
+	if decision != proposal {
+		env["issues"] = []string{"the decision diverges from the consolidator's proposal (" + proposal + ")"}
+	}
+	return reply.Emit(env)
 }

@@ -34,8 +34,9 @@ func driftPass(t *testing.T, cs *mcp.ClientSession, id float64) {
 	}
 }
 
-// reviewAndShip records a passing report from every checker and closes the
-// round with ship — the happy close protocol other tests reuse.
+// reviewAndShip records a passing report from every checker, the
+// consolidator's proposal, and closes the round with ship — the happy close
+// protocol other tests reuse.
 func reviewAndShip(t *testing.T, cs *mcp.ClientSession, id float64) {
 	t.Helper()
 	driftPass(t, cs, id)
@@ -46,7 +47,12 @@ func reviewAndShip(t *testing.T, cs *mcp.ClientSession, id float64) {
 			t.Fatalf("review_report %s not ok: %v", checker, env)
 		}
 	}
-	env := callEnvelope(t, cs, "review_close", map[string]any{
+	env := callEnvelope(t, cs, "review_consolidate", map[string]any{
+		"task_id": id, "proposal": "ship", "report": "no findings across the roster; nothing to screen"})
+	if env["ok"] != true {
+		t.Fatalf("review_consolidate not ok: %v", env)
+	}
+	env = callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": id, "decision": "ship", "notes": "all three checkers pass"})
 	if env["ok"] != true {
 		t.Fatalf("review_close not ok: %v", env)
@@ -159,6 +165,8 @@ func TestReviseBlocksThenFreshRoundShips(t *testing.T) {
 	}
 	callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "coverage", "verdict": "fail", "report": "edge case from brief not covered"})
+	callEnvelope(t, cs, "review_consolidate", map[string]any{
+		"task_id": 1, "proposal": "revise", "report": "coverage's finding survives the FP screen"})
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "revise", "notes": "coverage gap"})
 	if closed["ok"] != true {
@@ -225,6 +233,8 @@ func TestShipOverFailNeedsNotes(t *testing.T) {
 		callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": c, "verdict": "pass", "report": "no findings"})
 	}
+	callEnvelope(t, cs, "review_consolidate", map[string]any{
+		"task_id": 1, "proposal": "ship", "report": "security's X triaged as a non-issue in this threat model"})
 
 	env := callEnvelope(t, cs, "review_close", map[string]any{"task_id": 1, "decision": "ship"})
 	if env["ok"] != false || env["reason"] != "unacknowledged-fail" {
@@ -304,6 +314,8 @@ func TestStaleReportsBlockClose(t *testing.T) {
 			t.Fatalf("re-report %s on current code should succeed: %v", c, env)
 		}
 	}
+	callEnvelope(t, cs, "review_consolidate", map[string]any{
+		"task_id": 1, "proposal": "ship", "report": "v2 reports clean"})
 	env = callEnvelope(t, cs, "review_close", map[string]any{"task_id": 1, "decision": "ship"})
 	if env["ok"] != true {
 		t.Fatalf("close on fresh reports should succeed: %v", env)
