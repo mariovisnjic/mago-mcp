@@ -6,7 +6,6 @@ package main
 import (
 	"flag"
 	"log"
-	"net/http"
 	"os"
 
 	"github.com/mariovisnjic/mago-mcp/internal/dashboard"
@@ -26,7 +25,9 @@ func main() {
 	defer st.Close()
 
 	log.Printf("mago dashboard: http://%s", *addr)
-	if err := http.ListenAndServe(*addr, dashboard.New(st)); err != nil {
+	// ListenAndServe refuses a non-loopback addr and claims the port-holder
+	// nonce so an embedded mago can safely adopt this standalone.
+	if err := dashboard.ListenAndServe(st, *addr); err != nil {
 		log.Fatalf("dashboard: %v", err)
 	}
 }

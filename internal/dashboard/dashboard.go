@@ -124,10 +124,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// statusline.go and scripts/mago-statusline.sh.
 		s.serveStatusline(w, r)
 	case healthPath:
-		// The marker the Ensurer probes for to recognize a mago dashboard
-		// already holding the port.
+		// Prove possession of the claimed nonce WITHOUT disclosing it: answer
+		// the caller's challenge with HMAC(nonce, challenge). A poller can't
+		// learn the nonce, so it can't replay us after a port-swap.
+		nonce, _ := s.store.DashboardNonce(r.Context())
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprintln(w, healthBody)
+		if nonce != "" {
+			fmt.Fprintln(w, healthResponse(nonce, r.URL.Query().Get("c")))
+		}
 	default:
 		http.NotFound(w, r)
 	}

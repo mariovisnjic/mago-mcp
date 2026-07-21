@@ -183,8 +183,16 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("locate home dir: %w", err)
 		}
 		dir := filepath.Join(home, ".mago-mcp")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		// 0700: the store carries the dashboard nonce (migration 0014) that
+		// authenticates the local dashboard port-holder — a different local
+		// user must not be able to read it and impersonate the dashboard.
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("create %s: %w", dir, err)
+		}
+		// MkdirAll only sets the mode on dirs it CREATES; chmod so an existing
+		// dir from an older 0755 install is tightened on upgrade too.
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("chmod %s: %w", dir, err)
 		}
 		path = filepath.Join(dir, "store.db")
 	}

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,13 +16,13 @@ import (
 // cover the three ways the startup-time answer goes stale: an adopted peer
 // dies, a foreign port-holder frees the port, our own listener dies.
 
-// fakePeer serves the mago health marker like a real dashboard would, on its
-// own port; tests adopt it and then kill it.
-func fakePeer(t *testing.T) (*httptest.Server, string) {
+// fakePeer serves the given health-marker nonce like a real dashboard would,
+// on its own port; tests adopt it and then kill it.
+func fakePeer(t *testing.T, nonce string) (*httptest.Server, string) {
 	t.Helper()
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == healthPath {
-			fmt.Fprintln(w, healthBody)
+			fmt.Fprintln(w, nonce)
 			return
 		}
 		http.NotFound(w, r)
@@ -36,15 +37,22 @@ func ensureLive(t *testing.T, e *Ensurer) string {
 	if err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
-	if !isMagoDashboard(url) {
+	if !isMagoDashboard(e.store, url) {
 		t.Fatalf("Ensure returned a dead link: %s", url)
 	}
 	return url
 }
 
 func TestEnsureRebindsAfterAdoptedPeerDies(t *testing.T) {
-	peer, addr := fakePeer(t)
-	e := NewEnsurer(newStoreWithLane(t), addr)
+	// A real dashboard peer (answers the /healthz challenge) on the shared
+	// store, so it can be adopted.
+	st := newStoreWithLane(t)
+	if err := st.ClaimDashboard(context.Background(), "peer-nonce"); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	peer := httptest.NewServer(New(st))
+	addr := strings.TrimPrefix(peer.URL, "http://")
+	e := NewEnsurer(st, addr)
 
 	if url, started, err := e.Ensure(); err != nil || started {
 		t.Fatalf("adopt peer: url=%q started=%v err=%v", url, started, err)
@@ -89,7 +97,7 @@ func TestEnsureHealsAfterOwnListenerDies(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		url, _, err := e.Ensure()
-		if err == nil && isMagoDashboard(url) {
+		if err == nil && isMagoDashboard(e.store, url) {
 			return // healed
 		}
 		if time.Now().After(deadline) {

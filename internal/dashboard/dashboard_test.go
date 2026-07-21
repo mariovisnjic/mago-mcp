@@ -120,13 +120,23 @@ func TestDashboardShowsGitError(t *testing.T) {
 }
 
 func TestHealthz(t *testing.T) {
+	st := newStoreWithLane(t)
+	// /healthz proves possession of the claimed nonce by HMAC-ing the
+	// caller's challenge — it never serves the nonce itself.
+	if err := st.ClaimDashboard(context.Background(), "health-nonce-xyz"); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
 	rec := httptest.NewRecorder()
-	New(newStoreWithLane(t)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, healthPath, nil))
+	New(st).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, healthPath+"?c=chal", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%s = %d, want 200", healthPath, rec.Code)
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != healthBody {
-		t.Errorf("%s body = %q, want %q", healthPath, got, healthBody)
+	got := strings.TrimSpace(rec.Body.String())
+	if got == "health-nonce-xyz" {
+		t.Fatal("/healthz served the raw nonce")
+	}
+	if got != healthResponse("health-nonce-xyz", "chal") {
+		t.Errorf("%s body = %q, want HMAC(nonce, chal)", healthPath, got)
 	}
 }
 
@@ -136,13 +146,16 @@ func TestHealthz(t *testing.T) {
 // until the test process exits, which is fine — production ties it to mago's
 // life.
 func TestEnsureStartsThenPeerReuses(t *testing.T) {
-	url1, started, err := NewEnsurer(newStoreWithLane(t), "127.0.0.1:0").Ensure()
+	// Two co-located mago instances share the SAME store — the channel the
+	// port-holder's nonce lives in, so the peer can authenticate and adopt.
+	st := newStoreWithLane(t)
+	url1, started, err := NewEnsurer(st, "127.0.0.1:0").Ensure()
 	if err != nil || !started {
 		t.Fatalf("first Ensure: url=%q started=%v err=%v", url1, started, err)
 	}
 
 	addr := strings.TrimPrefix(url1, "http://")
-	url2, started2, err := NewEnsurer(newStoreWithLane(t), addr).Ensure()
+	url2, started2, err := NewEnsurer(st, addr).Ensure()
 	if err != nil {
 		t.Fatalf("peer Ensure: %v", err)
 	}
