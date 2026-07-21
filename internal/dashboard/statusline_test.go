@@ -54,7 +54,9 @@ func TestStatuslineSingleLane(t *testing.T) {
 	noDiff(s)
 
 	body := strings.TrimSpace(getStatusline(t, s).Body.String())
-	for _, want := range []string{"#1", "[plan]", "Dashboard me", "/#lane-1"} {
+	// The deep link's base must derive from the request's Host — a hardcoded
+	// base would keep the /#lane-1 suffix but break this pin.
+	for _, want := range []string{"#1", "[plan]", "Dashboard me", "http://example.com/#lane-1"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("statusline missing %q, got %q", want, body)
 		}
@@ -131,7 +133,7 @@ func TestStatuslineSanitizesControlRunes(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	if _, err := st.CreateTask(ctx, "evil \x1b[2J\x1b]0;pwned\a\nSECOND LINE subject", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "evil \x1b[2J\x1b]0;pwned\a\nSECOND LINE\u202e\u200b\ufeff\u2028\u2029 subject", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	if _, err := st.StartLane(ctx, 1, "mago/1-evil", "/tmp/wt/task-1"); err != nil {
@@ -144,7 +146,10 @@ func TestStatuslineSanitizesControlRunes(t *testing.T) {
 	if strings.Contains(body, "\n") {
 		t.Errorf("interior newline survived — one-line contract broken: %q", body)
 	}
-	for _, bad := range []string{"\x1b", "\a", "\x07"} {
+	// Beyond Cc: bidi/zero-width/separator runes (Cf, Zl, Zp) must not
+	// survive either — an unterminated RLO would visually reverse the
+	// trusted lane link (task 21, the round-2 residual of task 17).
+	for _, bad := range []string{"\x1b", "\a", "\u202e", "\u200b", "\ufeff", "\u2028", "\u2029"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("control byte %q survived into the status line: %q", bad, body)
 		}

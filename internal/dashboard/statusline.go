@@ -37,10 +37,13 @@ func statusLine(lanes []store.Task, host string) string {
 	// The subject renders into the operator's terminal — control runes
 	// (escape sequences, bells, interior newlines) must never survive, or a
 	// hostile subject clears screens, rewrites titles, or breaks the
-	// one-line contract. Sanitize at this compose boundary so every writer
-	// and every pre-existing row is covered.
+	// one-line contract. Format and separator runes (Cf/Zl/Zp — bidi
+	// overrides, zero-widths, line/para separators) go too: an unterminated
+	// RLO would visually reverse the trusted lane link that follows the
+	// subject. Sanitize at this compose boundary so every writer and every
+	// pre-existing row is covered.
 	subject := []rune(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return ' '
 		}
 		return r
