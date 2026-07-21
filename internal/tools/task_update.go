@@ -91,6 +91,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	return reply.Emit(reply.OK("updated", reply.Envelope{
 		"task_id":    task.ID,
 		"subject":    task.Subject,
+		"name":       task.DisplayName(),
 		"status":     task.Status,
 		"stage":      task.Stage,
 		"created_at": task.CreatedAt,
