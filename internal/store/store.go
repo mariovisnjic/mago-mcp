@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -322,10 +323,28 @@ func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status *strin
 	return s.GetTask(ctx, id)
 }
 
+// ErrUnsafeBranch is returned by StartLane for a branch that is not ref-safe.
+// The composed worktree_add_command interpolates the branch unquoted (it is
+// ref-safe by construction today — DeriveName output behind a numeric id) —
+// this write-side guard keeps that true against any future name writer or
+// out-of-band edit, refusing instead of quoting around a hostile value.
+var ErrUnsafeBranch = errors.New("branch is not ref-safe")
+
+// safeBranch matches the branch alphabet StartLane accepts — the same set
+// the tools layer enforces for caller-supplied refs (safeRef in lane.go).
+// The first char must be alphanumeric: a leading '-' would read as a git
+// flag at the unquoted -b position in worktreeAddCommand (e.g. `--force`,
+// a silent ref-reset primitive), so it is refused, not stored.
+var safeBranch = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+
 // StartLane records a task's lane (branch + worktree path) and flips it to
-// 'in_progress'. Returns ErrNotFound if no task has the given id. The caller is
+// 'in_progress'. Returns ErrNotFound if no task has the given id, and
+// ErrUnsafeBranch for a branch outside the ref-safe alphabet. The caller is
 // responsible for not clobbering an already-open lane (task_start checks first).
 func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree string) (Task, error) {
+	if !safeBranch.MatchString(branch) {
+		return Task{}, fmt.Errorf("%w: %q", ErrUnsafeBranch, branch)
+	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE tasks SET branch = ?, worktree_path = ?, status = 'in_progress', updated_at = datetime('now') WHERE id = ?`,
 		branch, worktree, id)

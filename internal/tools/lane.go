@@ -9,8 +9,11 @@ import (
 
 // safeRef matches a git ref we're willing to interpolate into a shell command.
 // base_ref is caller-supplied, so anything outside this set is rejected before
-// it can reach the git command line.
-var safeRef = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+// it can reach the git command line. The first char must be alphanumeric: a
+// leading '-' would read as a git flag at the command's ref position (e.g.
+// `--force`), silently force-resetting a branch even though it is shQuote'd
+// (that is argv-level, not shell-level). Mirrors store.safeBranch.
+var safeRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 
 // composeBranch builds the branch name for a task from its obvious name,
 // e.g. "mago/1-obvious-names". Both parts are controlled — a number and a

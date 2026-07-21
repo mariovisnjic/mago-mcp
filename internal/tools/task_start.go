@@ -78,6 +78,9 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 	worktree := worktreePath(repo, task.ID, name)
 
 	started, err := h.store.StartLane(ctx, task.ID, branch, worktree)
+	if errors.Is(err, store.ErrUnsafeBranch) {
+		return reply.Emit(reply.Fail("unsafe-branch", "the composed branch is not ref-safe — the stored name is corrupt; recreate the task", err.Error()))
+	}
 	if err != nil {
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}

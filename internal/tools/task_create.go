@@ -29,8 +29,12 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	if tooLong(brief) {
 		return reply.Emit(reply.Fail("invalid-argument", "keep the brief under 64KB — the ticket text, not its attachments", "brief exceeds the 64KB limit"))
 	}
+	name := strings.TrimSpace(in.Name)
+	if tooLong(name) {
+		return reply.Emit(reply.Fail("invalid-argument", "keep the name short — it is a slug, capped to 25 chars after derivation", "name exceeds the 64KB limit"))
+	}
 
-	task, err := h.store.CreateTask(ctx, subject, brief, strings.TrimSpace(in.Name))
+	task, err := h.store.CreateTask(ctx, subject, brief, name)
 	if err != nil {
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}

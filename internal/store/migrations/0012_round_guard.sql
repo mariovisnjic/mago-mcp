@@ -10,7 +10,8 @@
 -- non-current round unrepresentable at both round-scoped writers; the
 -- current round is COUNT(closed rounds) + 1, the same derivation
 -- currentRound uses in Go. Reports deliberately keep no guard — a forged
--- report unlocks nothing by itself, and the decision path is sealed here.
+-- report unlocks nothing by itself, and the decision path is sealed against
+-- replayed rounds here.
 
 CREATE TRIGGER review_decisions_current_round
 BEFORE INSERT ON review_decisions
