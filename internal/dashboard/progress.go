@@ -36,7 +36,7 @@ type reviseView struct {
 // ship at the current stage head). Chips render only while the lane sits at
 // review; a report from before the code last moved shows as stale, not as a
 // verdict.
-func laneProgress(task store.Task, head int64, driftPassed bool, reports []store.ReviewReport, decisions []store.ReviewDecision) (steps []stepView, chips []checkerChip, revise *reviseView) {
+func laneProgress(task store.Task, head int64, driftPassed bool, roster []string, reports []store.ReviewReport, decisions []store.ReviewDecision) (steps []stepView, chips []checkerChip, revise *reviseView) {
 	round := len(decisions) + 1
 
 	shipped := false
@@ -83,7 +83,7 @@ func laneProgress(task store.Task, head int64, driftPassed bool, reports []store
 	}
 
 	if task.Stage == "green" && driftPassed && !shipped {
-		for _, c := range store.ValidCheckers {
+		for _, c := range roster {
 			state := "pending"
 			for _, r := range reports {
 				if r.Round != round || r.Checker != c {

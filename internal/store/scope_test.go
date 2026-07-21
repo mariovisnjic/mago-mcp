@@ -1,0 +1,82 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// scopedGreenTask builds a task at green with a lane and a passing drift
+// check — the state every scope scenario starts from.
+func scopedGreenTask(t *testing.T) *Store {
+	t.Helper()
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+
+	if _, err := st.CreateTask(ctx, "scope me", ""); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	if _, err := st.StartLane(ctx, 1, "mago/1-lane", "/tmp/lane-1"); err != nil {
+		t.Fatalf("start lane: %v", err)
+	}
+	for _, stage := range []string{"design", "red", "green"} {
+		if _, err := st.AdvanceStage(ctx, 1, stage, "evidence: "+stage); err != nil {
+			t.Fatalf("advance %s: %v", stage, err)
+		}
+	}
+	if _, err := st.RecordDrift(ctx, 1, "pass", "no drift"); err != nil {
+		t.Fatalf("record drift: %v", err)
+	}
+	return st
+}
+
+// White-box on purpose (the pattern of the other gate backstops): the swapped
+// review_decisions_fresh_reports trigger must honor a recorded reduced
+// roster, so prove it from straight SQL past the app layer.
+func TestScopeTriggerAllowsReducedRoster(t *testing.T) {
+	st := scopedGreenTask(t)
+	ctx := context.Background()
+
+	if _, err := st.RecordScope(ctx, 1, "2\t1\tREADME.md"); err != nil {
+		t.Fatalf("record docs-only scope: %v", err)
+	}
+	if _, _, err := st.RecordReview(ctx, 1, "coverage", "pass", "doc ok"); err != nil {
+		t.Fatalf("record coverage report: %v", err)
+	}
+	head, err := st.StageHead(ctx, 1)
+	if err != nil {
+		t.Fatalf("stage head: %v", err)
+	}
+	// Straight into the table: one coverage report satisfies a docs-only round.
+	if _, err := st.db.ExecContext(ctx,
+		`INSERT INTO review_decisions (task_id, round, decision, stage_log_id) VALUES (1, 1, 'ship', ?)`, head); err != nil {
+		t.Fatalf("decision over a satisfied reduced roster should pass the trigger: %v", err)
+	}
+}
+
+func TestScopeTriggerRefusesMissingRequired(t *testing.T) {
+	st := scopedGreenTask(t)
+	ctx := context.Background()
+
+	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go"); err != nil {
+		t.Fatalf("record small scope: %v", err)
+	}
+	if _, _, err := st.RecordReview(ctx, 1, "security", "pass", "no findings"); err != nil {
+		t.Fatalf("record security report: %v", err)
+	}
+	head, err := st.StageHead(ctx, 1)
+	if err != nil {
+		t.Fatalf("stage head: %v", err)
+	}
+	// validity is required by the small roster and missing — refused.
+	_, err = st.db.ExecContext(ctx,
+		`INSERT INTO review_decisions (task_id, round, decision, stage_log_id) VALUES (1, 1, 'ship', ?)`, head)
+	if err == nil || !strings.Contains(err.Error(), "review gate") {
+		t.Fatalf("decision missing a required checker: err = %v, want the review-gate refusal", err)
+	}
+}

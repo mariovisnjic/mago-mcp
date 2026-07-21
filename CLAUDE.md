@@ -59,17 +59,22 @@ lane tools re-verify (and re-bind if needed) on every call, so a handed-out
 - Every task ends with a review round, enforced by the server (a DB trigger
   refuses completion without a shipped round). The close protocol, run by the
   closing step (the lead session) once the task is green and before merging:
-  1. Run the drift check — a cheap read of the lane's diff against the
+  1. Declare the diff shape with `review_scope` (paste the verbatim
+     `git diff --numstat --no-renames main` of the lane) — the server derives and records
+     the round's roster: docs-only → coverage; small code diff → security +
+     validity; anything else (binary included) → all three. No declaration
+     means all three.
+  2. Run the drift check — a cheap read of the lane's diff against the
      task's `brief` (criteria coverage, scope, test fidelity) — and record it
      with `drift_check`. A pass unlocks `review_report`; a fail means fix
      first (a fresh red→green cycle if code changes), then re-run.
-  2. Spawn three read-only checker agents in parallel over the lane's diff:
+  3. Spawn the round's required checker agents in parallel over the lane's diff:
      **security** (injection, quoting, secrets, resource abuse), **validity**
      (correctness, transactions, migrations, idioms), **coverage** (does the
      implementation cover every case in the task's `brief` — the initial ask
      or ticket text passed to `task_create`).
-  3. Record each report verbatim with `review_report` (verdict pass/fail).
-  4. Decide with `review_close`: `ship` unlocks completion; `revise` means
+  4. Record each report verbatim with `review_report` (verdict pass/fail).
+  5. Decide with `review_close`: `ship` unlocks completion; `revise` means
      apply the fixes (a fresh red→green cycle if code changes) and run a new
      review round from scratch. Any `task_advance` after a ship voids it —
      the server only honors a ship made at the current stage head. Shipping

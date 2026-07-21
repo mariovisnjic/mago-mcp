@@ -71,10 +71,17 @@ func stageHead(ctx context.Context, tx *sql.Tx, id int64) (int64, error) {
 	return head, err
 }
 
-// missingCheckers returns the checkers (in roster order) without a report in
-// the given round AT the given stage head — a report on since-changed code
-// counts as missing, which is what forces re-review.
+// missingCheckers returns the REQUIRED checkers (in roster order) without a
+// report in the given round AT the given stage head — a report on
+// since-changed code counts as missing, which is what forces re-review. The
+// required roster is the newest review_scope declaration at the head, or all
+// of ValidCheckers when none was declared (the fail-safe).
 func missingCheckers(ctx context.Context, tx *sql.Tx, id int64, round int, head int64) ([]string, error) {
+	roster, err := requiredRoster(ctx, tx, id, head)
+	if err != nil {
+		return nil, err
+	}
+
 	rows, err := tx.QueryContext(ctx,
 		`SELECT DISTINCT checker FROM review_reports WHERE task_id = ? AND round = ? AND stage_log_id = ?`, id, round, head)
 	if err != nil {
@@ -95,7 +102,7 @@ func missingCheckers(ctx context.Context, tx *sql.Tx, id int64, round int, head 
 	}
 
 	missing := []string{}
-	for _, c := range ValidCheckers {
+	for _, c := range roster {
 		if !reported[c] {
 			missing = append(missing, c)
 		}

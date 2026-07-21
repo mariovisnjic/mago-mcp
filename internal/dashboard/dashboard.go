@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"strings"
 
 	"github.com/mariovisnjic/mago-mcp/internal/store"
 )
@@ -76,8 +77,12 @@ func (s *Server) snapshot() (pageData, error) {
 		if err != nil {
 			return pageData{}, err
 		}
-		v.Steps, v.Chips, v.Revise = laneProgress(t, head, driftPassed, reports, decisions)
-		fmt.Fprintf(h, "H%d|DR%v\n", head, driftPassed)
+		roster, err := s.store.RequiredRosterCurrent(context.Background(), t.ID)
+		if err != nil {
+			return pageData{}, err
+		}
+		v.Steps, v.Chips, v.Revise = laneProgress(t, head, driftPassed, roster, reports, decisions)
+		fmt.Fprintf(h, "H%d|DR%v|RO%s\n", head, driftPassed, strings.Join(roster, ","))
 		for _, r := range reports {
 			fmt.Fprintf(h, "R%d|%s|%s|%d\n", r.Round, r.Checker, r.Verdict, r.StageLogID)
 		}

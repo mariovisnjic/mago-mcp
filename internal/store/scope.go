@@ -1,0 +1,292 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path"
+	"strconv"
+	"strings"
+)
+
+// ReviewScope is one recorded diff-shape declaration and the checker roster
+// derived from it. Declared is the verbatim `git diff --numstat` text the
+// closing step pasted — the audit trail behind the derivation. StageLogID is
+// the stage head it was declared at: only the newest declaration at the
+// task's CURRENT head scales the roster; a stage move makes it stale and the
+// round falls back to the full roster.
+type ReviewScope struct {
+	Class      string   `json:"class"`
+	Roster     []string `json:"roster"`
+	Why        string   `json:"why"`
+	Declared   string   `json:"declared"`
+	StageLogID int64    `json:"stage_log_id"`
+	CreatedAt  string   `json:"created_at"`
+}
+
+// ErrBadNumstat is returned by RecordScope when the declared text does not
+// parse as `git diff --numstat` output.
+var ErrBadNumstat = errors.New("numstat did not parse")
+
+// The small-diff thresholds: at most this many files and changed lines
+// (insertions + deletions) for a code diff to drop the coverage seat. The
+// derived roster is RECORDED per round, so changing these later never
+// rewrites what an old round required.
+const (
+	smallMaxFiles = 3
+	smallMaxLines = 50
+)
+
+// isDocsPath reports whether a changed path carries no executable surface.
+// It keys on the FILE itself — markdown, plain text, LICENSE — and NEVER on
+// the directory holding it: code under a docs/ tree (generators, tooling) is
+// still code, and a directory rule would let it silently shed the security
+// and validity seats (the round-1 finding on this very feature). A docs
+// suffix only counts when the stem carries no further extension: exploit.go.md
+// is disguised code, not docs (the round-2 finding); the cost is over-review
+// of names like CHANGELOG.v2.md. When in doubt the answer is "not docs" —
+// the fail-safe direction is more review.
+func isDocsPath(p string) bool {
+	if path.Base(p) == "LICENSE" {
+		return true
+	}
+	for _, suffix := range []string{".md", ".txt"} {
+		if strings.HasSuffix(p, suffix) && path.Ext(strings.TrimSuffix(p, suffix)) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// DeriveScope turns verbatim `git diff --numstat` output into a risk class
+// and the checker roster that class requires:
+//
+//	docs-only — every path is docs: {coverage}; there is no code surface, and
+//	            what remains to judge is the text against the ask.
+//	small     — code, but ≤ smallMaxFiles files and ≤ smallMaxLines changed
+//	            lines: {security, validity}; the drift check (step 10) already
+//	            screened criteria coverage for a diff this size, and security
+//	            is never dropped when code changes.
+//	full      — everything else, binary files included (their size is
+//	            unknowable from numstat, so the conservative class wins):
+//	            all three checkers.
+//
+// The derivation is pure and deterministic — same declaration, same roster.
+func DeriveScope(numstat string) (class string, roster []string, why string, err error) {
+	files, lines, binaries := 0, 0, 0
+	allDocs := true
+	for _, line := range strings.Split(strings.TrimSpace(numstat), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) != 3 || strings.TrimSpace(parts[2]) == "" {
+			return "", nil, "", fmt.Errorf("%w: %q is not an added\\tremoved\\tpath line", ErrBadNumstat, line)
+		}
+		// Git's rename syntax ("old => new", "dir/{old => new}/file") is not
+		// a path, and classifying it would let the old prefix speak for the
+		// new file (the round-1 finding). Declare with --no-renames instead,
+		// which lists a rename as a plain delete + add.
+		if strings.Contains(parts[2], " => ") {
+			return "", nil, "", fmt.Errorf("%w: %q is a rename line — re-run as 'git diff --numstat --no-renames'", ErrBadNumstat, line)
+		}
+		files++
+		if !isDocsPath(parts[2]) {
+			allDocs = false
+		}
+		if parts[0] == "-" || parts[1] == "-" {
+			binaries++ // git's marker for binary files
+			continue
+		}
+		added, err1 := strconv.Atoi(parts[0])
+		removed, err2 := strconv.Atoi(parts[1])
+		if err1 != nil || err2 != nil || added < 0 || removed < 0 {
+			return "", nil, "", fmt.Errorf("%w: %q has non-numeric counts", ErrBadNumstat, line)
+		}
+		lines += added + removed
+	}
+	if files == 0 {
+		return "", nil, "", fmt.Errorf("%w: no files declared", ErrBadNumstat)
+	}
+
+	switch {
+	case allDocs && binaries == 0:
+		return "docs-only", []string{"coverage"},
+			fmt.Sprintf("all %d path(s) are docs — no code surface; coverage judges the text against the brief", files), nil
+	case binaries > 0:
+		return "full", append([]string{}, ValidCheckers...),
+			fmt.Sprintf("%d binary file(s) in the diff — size unknowable from numstat, conservative full roster", binaries), nil
+	case files <= smallMaxFiles && lines <= smallMaxLines:
+		return "small", []string{"security", "validity"},
+			fmt.Sprintf("%d file(s), %d changed line(s) — coverage was already screened by the drift check; security never drops for code", files, lines), nil
+	default:
+		return "full", append([]string{}, ValidCheckers...),
+			fmt.Sprintf("%d file(s), %d changed line(s) — full roster", files, lines), nil
+	}
+}
+
+// RecordScope derives the roster from the declared numstat and records both
+// at the task's current stage head. Refused when the task is missing
+// (ErrNotFound), closed (ErrTaskClosed), not yet green (ErrNotGreen) or the
+// declaration doesn't parse (ErrBadNumstat). A re-declaration at the same
+// head supersedes — the newest one is what gates, like the drift check.
+func (s *Store) RecordScope(ctx context.Context, id int64, numstat string) (ReviewScope, error) {
+	class, roster, why, err := DeriveScope(numstat)
+	if err != nil {
+		return ReviewScope{}, err
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ReviewScope{}, err
+	}
+	defer tx.Rollback() // no-op once Commit has succeeded
+
+	if err := reviewOpenTask(ctx, tx, id); err != nil {
+		return ReviewScope{}, err
+	}
+	head, err := stageHead(ctx, tx, id)
+	if err != nil {
+		return ReviewScope{}, err
+	}
+
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO review_scopes (task_id, stage_log_id, class, why, declared) VALUES (?, ?, ?, ?, ?)`,
+		id, head, class, why, numstat)
+	if err != nil {
+		return ReviewScope{}, err
+	}
+	scopeID, err := res.LastInsertId()
+	if err != nil {
+		return ReviewScope{}, err
+	}
+	for _, c := range roster {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO review_scope_checkers (scope_id, checker) VALUES (?, ?)`, scopeID, c); err != nil {
+			return ReviewScope{}, err
+		}
+	}
+
+	sc := ReviewScope{Class: class, Roster: roster, Why: why, Declared: numstat, StageLogID: head}
+	if err := tx.QueryRowContext(ctx,
+		`SELECT created_at FROM review_scopes WHERE id = ?`, scopeID).Scan(&sc.CreatedAt); err != nil {
+		return ReviewScope{}, err
+	}
+	return sc, tx.Commit()
+}
+
+// requiredRoster returns the checkers the current round must hear from at the
+// given head: the newest scope declaration's roster, or — fail-safe, and for
+// any head the declaration has gone stale on — the full ValidCheckers. Order
+// always follows ValidCheckers. The swapped review_decisions_fresh_reports
+// trigger enforces the same rule at the decision write.
+func requiredRoster(ctx context.Context, tx *sql.Tx, id int64, head int64) ([]string, error) {
+	var scopeID int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT id FROM review_scopes WHERE task_id = ? AND stage_log_id = ? ORDER BY id DESC LIMIT 1`,
+		id, head).Scan(&scopeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return append([]string{}, ValidCheckers...), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := tx.QueryContext(ctx,
+		`SELECT checker FROM review_scope_checkers WHERE scope_id = ?`, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	member := map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		member[c] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	roster := []string{}
+	for _, c := range ValidCheckers {
+		if member[c] {
+			roster = append(roster, c)
+		}
+	}
+	return roster, nil
+}
+
+// RequiredRosterCurrent returns the roster the task's current head requires —
+// the dashboard's view of the same derivation the review writers use.
+func (s *Store) RequiredRosterCurrent(ctx context.Context, id int64) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() // read-only; rollback is the cheap close
+
+	head, err := stageHead(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	return requiredRoster(ctx, tx, id, head)
+}
+
+// ScopeLog returns a task's scope declarations in the order they were made.
+func (s *Store) ScopeLog(ctx context.Context, id int64) ([]ReviewScope, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT s.id, s.class, s.why, s.declared, s.stage_log_id, s.created_at
+		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	scopes := []ReviewScope{}
+	ids := []int64{}
+	for rows.Next() {
+		var sc ReviewScope
+		var scopeID int64
+		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &sc.Declared, &sc.StageLogID, &sc.CreatedAt); err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, sc)
+		ids = append(ids, scopeID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for i, scopeID := range ids {
+		crows, err := s.db.QueryContext(ctx,
+			`SELECT checker FROM review_scope_checkers WHERE scope_id = ?`, scopeID)
+		if err != nil {
+			return nil, err
+		}
+		member := map[string]bool{}
+		for crows.Next() {
+			var c string
+			if err := crows.Scan(&c); err != nil {
+				crows.Close()
+				return nil, err
+			}
+			member[c] = true
+		}
+		if err := crows.Err(); err != nil {
+			crows.Close()
+			return nil, err
+		}
+		crows.Close()
+		for _, c := range ValidCheckers {
+			if member[c] {
+				scopes[i].Roster = append(scopes[i].Roster, c)
+			}
+		}
+	}
+	return scopes, nil
+}

@@ -95,13 +95,18 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.driftCheck)
 
 	mcp.AddTool(server, &mcp.Tool{
+		Name:        "review_scope",
+		Description: "Declare the lane diff's shape (verbatim `git diff --numstat --no-renames` output) and get back the derived checker roster for the round: docs-only → coverage; small code diff → security + validity; else all three. Recorded at the current stage head; no declaration means the full roster.",
+	}, h.reviewScope)
+
+	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_report",
 		Description: "Record one checker's review report (verbatim) for the task's current review round: security, validity, or coverage (vs the task's brief). Review starts once the task is green and the current code has a passing drift_check.",
 	}, h.reviewReport)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_close",
-		Description: "Close the current review round with a decision once all three checkers reported: 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after).",
+		Description: "Close the current review round with a decision once every required checker reported (the review_scope roster; all three when none was declared): 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after).",
 	}, h.reviewClose)
 
 	mcp.AddTool(server, &mcp.Tool{
