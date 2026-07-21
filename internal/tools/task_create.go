@@ -44,9 +44,15 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		env["brief"] = task.Brief
 	}
 	// The dashboard link rides along from the very first call; task_start
-	// (the enforced first step) then adds the lane's deep link.
+	// (the enforced first step) then adds the lane's deep link. When the
+	// dashboard cannot be ensured the reply says so — a silently missing
+	// link is exactly the failure mode this field exists to prevent.
+	next := "show the user the dashboard_url link, then open a lane with task_start — the enforced first step; it returns the worktree command and the lane's own link. Then task_advance to 'design' with the investigation"
 	if base := h.dashBase(); base != "" {
 		env["dashboard_url"] = base
+	} else {
+		env["issues"] = []string{"dashboard unavailable — dashboard_url omitted; check the mago server logs"}
+		next = "open a lane with task_start — the enforced first step (the dashboard link is unavailable right now). Then task_advance to 'design' with the investigation"
 	}
-	return reply.Emit(reply.OK("open a lane with task_start — the enforced first step; it returns the worktree command and the clickable dashboard link. Then task_advance to 'design' with the investigation", env))
+	return reply.Emit(reply.OK(next, env))
 }

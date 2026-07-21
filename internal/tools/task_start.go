@@ -62,10 +62,12 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 			"worktree_path": task.WorktreePath,
 			"watch_command": watchCommand(task.WorktreePath),
 		}
-		next := "lane already open — run watch_command to track it"
+		next := "lane already open — run watch_command to track it (the dashboard link is unavailable right now)"
 		if u := laneURL(h.dashBase(), task.ID); u != "" {
 			env["dashboard_url"] = u
-			next = "lane already open — open dashboard_url to watch its diff live"
+			next = "lane already open — show the user the dashboard_url link; it watches the diff live"
+		} else {
+			env["issues"] = []string{"dashboard unavailable — dashboard_url omitted; check the mago server logs"}
 		}
 		return reply.Emit(reply.OK(next, env))
 	}
@@ -89,10 +91,12 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 		"worktree_add_command": worktreeAddCommand(repo, branch, worktree, base),
 		"watch_command":        watchCommand(worktree),
 	}
-	next := "run worktree_add_command to create the worktree, write failing tests, and task_advance to 'red' before implementing"
+	next := "run worktree_add_command to create the worktree (the dashboard link is unavailable right now), then task_advance to 'design' with the investigation"
 	if u := laneURL(h.dashBase(), started.ID); u != "" {
 		env["dashboard_url"] = u
-		next = "run worktree_add_command to create the worktree, open dashboard_url to watch its diff live, then write failing tests and task_advance to 'red' before implementing"
+		next = "show the user the dashboard_url link, run worktree_add_command to create the worktree, then task_advance to 'design' with the investigation"
+	} else {
+		env["issues"] = []string{"dashboard unavailable — dashboard_url omitted; check the mago server logs"}
 	}
 	return reply.Emit(reply.OK(next, env))
 }

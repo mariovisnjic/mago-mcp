@@ -48,7 +48,8 @@ lane tools re-verify (and re-bind if needed) on every call, so a handed-out
   (`no-lane`) until `task_start` opened its lane — the reply that carries the
   worktree command and the clickable `dashboard_url`. Hand that link to the
   user immediately, every time; `task_create` and every `task_advance` carry
-  a live link too.
+  a live link too, and when the dashboard cannot be ensured the first-step
+  replies say so in `issues` instead of silently omitting the link.
 - Tasks follow TDD order, enforced by the server: investigate and
   `task_advance` to `design` (the investigation as evidence: root cause with
   file:line facts, alternatives considered, chosen approach, class sweep),
