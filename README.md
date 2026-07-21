@@ -52,3 +52,24 @@ http://127.0.0.1:8787 itself (`MAGO_DASH_ADDR` overrides), and the lane tools
 return a clickable `dashboard_url` per lane. `./mago-dash` remains for a
 dashboard that outlives the session; whichever process binds the port first
 serves it, and the others reuse it.
+
+## Status line (the sticky lane link)
+
+The dashboard serves `/statusline`: one plain-text line with the active lane's
+deep link, task id, stage and subject (`mago #17 [red] Status-line surface …
+http://127.0.0.1:8787/#lane-17 +1`), picking the most recently updated lane and
+counting the rest — and nothing at all when no lane is open. Wire it into
+Claude Code so the link sits under the input box instead of depending on chat,
+via `~/.claude/settings.json`:
+
+```json
+"statusLine": {
+  "type": "command",
+  "command": "/path/to/mago-mcp/scripts/mago-statusline.sh",
+  "refreshInterval": 5
+}
+```
+
+The script (`scripts/mago-statusline.sh`) curls the endpoint with a 300ms cap
+and prints nothing when no dashboard is running — the status line never shows
+garbage and never blocks. It honors `MAGO_DASH_ADDR` like the server does.

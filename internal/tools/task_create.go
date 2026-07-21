@@ -43,11 +43,12 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	if task.Brief != "" {
 		env["brief"] = task.Brief
 	}
-	// The dashboard link rides along from the very first call; task_start
-	// (the enforced first step) then adds the lane's deep link. When the
+	// The dashboard link rides along from the very first call as the
+	// machine-readable fallback — its human home is the status line
+	// (/statusline), so the hint must not steer it into chat. When the
 	// dashboard cannot be ensured the reply says so — a silently missing
 	// link is exactly the failure mode this field exists to prevent.
-	next := "show the user the dashboard_url link, then open a lane with task_start — the enforced first step; it returns the worktree command and the lane's own link. Then task_advance to 'design' with the investigation"
+	next := "open a lane with task_start — the enforced first step; it returns the worktree command, and the lane link appears in the status line (dashboard_url is the fallback — don't repeat it in chat). Then task_advance to 'design' with the investigation"
 	if base := h.dashBase(); base != "" {
 		env["dashboard_url"] = base
 	} else {

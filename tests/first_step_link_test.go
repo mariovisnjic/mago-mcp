@@ -8,32 +8,39 @@ import (
 // These tests define the first-step link guarantee: task_create and
 // task_start always come back with the dashboard link — and when the
 // dashboard truly cannot be ensured, the reply SAYS so in issues instead of
-// silently dropping the field. Their next hints instruct the model to show
-// the user the link before anything else, so a context-free session follows
-// the envelope, not remembered preferences.
+// silently dropping the field. Since the status line became the link's home
+// (user decision 2026-07-21), the next hints must NOT instruct chat mentions
+// of it — the field stays as the machine-readable fallback, the chat stays
+// clean.
 
-func TestFirstStepHintsInstructShowingLink(t *testing.T) {
+func TestFirstStepHintsDontMentionLinkInChat(t *testing.T) {
 	cs := newTestClient(t)
 
 	created := callEnvelope(t, cs, "task_create", map[string]any{"subject": "link me"})
-	if next, _ := created["next"].(string); !strings.Contains(next, "show the user") || !strings.Contains(next, "dashboard_url") {
-		t.Errorf("task_create next should instruct showing the user the link, got %q", next)
+	if _, present := created["dashboard_url"]; !present {
+		t.Errorf("task_create should still carry dashboard_url as the fallback, got %v", created)
+	}
+	if next, _ := created["next"].(string); strings.Contains(next, "show the user") {
+		t.Errorf("task_create next must not instruct chat mentions of the link, got %q", next)
 	}
 
 	started := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": t.TempDir()})
+	if _, present := started["dashboard_url"]; !present {
+		t.Errorf("task_start should still carry dashboard_url as the fallback, got %v", started)
+	}
 	next, _ := started["next"].(string)
-	if !strings.Contains(next, "show the user") || !strings.Contains(next, "dashboard_url") {
-		t.Errorf("task_start next should instruct showing the user the link, got %q", next)
+	if strings.Contains(next, "show the user") {
+		t.Errorf("task_start next must not instruct chat mentions of the link, got %q", next)
 	}
 	// Stale steering fixed: the first move after a lane opens is design.
 	if !strings.Contains(next, "design") || strings.Contains(next, "'red'") {
 		t.Errorf("task_start next should steer to design, not red, got %q", next)
 	}
 
-	// The idempotent already-open path carries the same instruction.
+	// The idempotent already-open path follows the same contract.
 	again := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": t.TempDir()})
-	if next, _ := again["next"].(string); !strings.Contains(next, "show the user") || !strings.Contains(next, "dashboard_url") {
-		t.Errorf("repeat task_start next should still instruct showing the link, got %q", next)
+	if next, _ := again["next"].(string); strings.Contains(next, "show the user") {
+		t.Errorf("repeat task_start next must not instruct chat mentions of the link, got %q", next)
 	}
 }
 

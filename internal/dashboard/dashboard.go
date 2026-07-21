@@ -115,6 +115,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "page", "")
 	case "/fragment":
 		s.render(w, "lanes", r.Header.Get("If-None-Match"))
+	case "/statusline":
+		// One plain-text line for the Claude Code status line — see
+		// statusline.go and scripts/mago-statusline.sh.
+		s.serveStatusline(w, r)
 	case healthPath:
 		// The marker the Ensurer probes for to recognize a mago dashboard
 		// already holding the port.

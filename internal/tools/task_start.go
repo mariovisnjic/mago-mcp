@@ -65,7 +65,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 		next := "lane already open — run watch_command to track it (the dashboard link is unavailable right now)"
 		if u := laneURL(h.dashBase(), task.ID); u != "" {
 			env["dashboard_url"] = u
-			next = "lane already open — show the user the dashboard_url link; it watches the diff live"
+			next = "lane already open — its link is in the status line (dashboard_url is the fallback — don't repeat it in chat)"
 		} else {
 			env["issues"] = []string{"dashboard unavailable — dashboard_url omitted; check the mago server logs"}
 		}
@@ -94,7 +94,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 	next := "run worktree_add_command to create the worktree (the dashboard link is unavailable right now), then task_advance to 'design' with the investigation"
 	if u := laneURL(h.dashBase(), started.ID); u != "" {
 		env["dashboard_url"] = u
-		next = "show the user the dashboard_url link, run worktree_add_command to create the worktree, then task_advance to 'design' with the investigation"
+		next = "run worktree_add_command to create the worktree, then task_advance to 'design' with the investigation — the lane link is in the status line (dashboard_url is the fallback — don't repeat it in chat)"
 	} else {
 		env["issues"] = []string{"dashboard unavailable — dashboard_url omitted; check the mago server logs"}
 	}

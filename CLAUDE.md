@@ -37,7 +37,10 @@ dashboard at http://127.0.0.1:8787 (`MAGO_DASH_ADDR` overrides); `./mago-dash`
 is the optional standalone that outlives the session. Whichever process binds
 the port first serves; the rest detect it via `/healthz` and reuse it. The
 lane tools re-verify (and re-bind if needed) on every call, so a handed-out
-`dashboard_url` is always live.
+`dashboard_url` is always live. The dashboard also serves `/statusline` — one
+plain-text line for the Claude Code status line (see README "Status line";
+`scripts/mago-statusline.sh` is the command it wires in), which is the primary
+always-visible home for the lane link; chat replies stay the fallback.
 
 ## Conventions
 
@@ -46,10 +49,11 @@ lane tools re-verify (and re-bind if needed) on every call, so a handed-out
 - Grow the tool surface one piece at a time; keep each step small and tested.
 - Lane first, enforced by the server: a task's stage moves are refused
   (`no-lane`) until `task_start` opened its lane — the reply that carries the
-  worktree command and the clickable `dashboard_url`. Hand that link to the
-  user immediately, every time; `task_create` and every `task_advance` carry
-  a live link too, and when the dashboard cannot be ensured the first-step
-  replies say so in `issues` instead of silently omitting the link.
+  worktree command and the clickable `dashboard_url`. The link's home is the
+  status line (`/statusline` + `scripts/mago-statusline.sh`) — do NOT repeat
+  it in chat; the `dashboard_url` field stays in replies as the
+  machine-readable fallback, and when the dashboard cannot be ensured the
+  first-step replies say so in `issues` instead of silently omitting it.
 - Tasks follow TDD order, enforced by the server: investigate and
   `task_advance` to `design` (the investigation as evidence: root cause with
   file:line facts, alternatives considered, chosen approach, class sweep),
