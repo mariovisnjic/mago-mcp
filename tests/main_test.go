@@ -6,6 +6,7 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -18,6 +19,16 @@ import (
 // deliberately fake host: tests only assert on the composed links, no HTTP
 // request ever goes to it.
 const testDashURL = "http://dash.test"
+
+// fixedDash is a stub DashEnsurer: a constant base URL ("" = unavailable).
+type fixedDash string
+
+func (f fixedDash) Ensure() (string, bool, error) {
+	if f == "" {
+		return "", false, errors.New("no dashboard")
+	}
+	return string(f), false, nil
+}
 
 // newTestClient spins up the real server backed by a fresh temp-dir SQLite store
 // and returns a connected client session. Everything is torn down via t.Cleanup.
@@ -41,7 +52,7 @@ func newTestClientDash(t *testing.T, dashURL string) *mcp.ClientSession {
 	// Two ends of one pipe. Server connects before the client, because the
 	// client initializes the MCP session during its own connect.
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	serverSession, err := tools.NewServer(st, dashURL).Connect(ctx, serverTransport, nil)
+	serverSession, err := tools.NewServer(st, fixedDash(dashURL)).Connect(ctx, serverTransport, nil)
 	if err != nil {
 		t.Fatalf("server connect: %v", err)
 	}

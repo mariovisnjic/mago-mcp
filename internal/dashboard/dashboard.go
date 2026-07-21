@@ -100,7 +100,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/fragment":
 		s.render(w, "lanes", r.Header.Get("If-None-Match"))
 	case healthPath:
-		// The marker StartBackground probes for when the port is already taken.
+		// The marker the Ensurer probes for to recognize a mago dashboard
+		// already holding the port.
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintln(w, healthBody)
 	default:

@@ -23,7 +23,7 @@ A personal, self-owned task/orchestration harness for Claude Code.
 - [x] 2. SQLite store + self-applying migrations on startup
 - [x] 3. A tiny owned task store: create / read / update, with self-describing `{ok, next, issues}` returns
 - [x] 4. Lane / worktree tracking + a live git-diff dashboard
-- [x] 5. Dashboard embedded in the MCP server + clickable `dashboard_url` per lane
+- [x] 5. Dashboard embedded in the MCP server + clickable `dashboard_url` per lane — self-healing: lane tools re-verify (and re-bind if needed) on every call, so a handed-out link is never dead
 - [x] 6. TDD stage gate: plan → red → green via `task_advance` with test-output evidence; completion requires green
 - [x] 7. Review gate: three checkers (security, validity, coverage vs the task's brief) report via `review_report`, a closing step decides ship/revise via `review_close`; completion requires a ship made at the current stage head
 - [x] 8. Dashboard timeline: per-lane step tracker (plan → red → green → review → done) above the diff, checker chips for the current round (pass/fail/pending/stale), and a revise banner naming which checker denied and why  ← you are here

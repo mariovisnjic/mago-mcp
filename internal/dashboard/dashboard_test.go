@@ -130,40 +130,41 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
-// TestStartBackgroundAndReuse covers both sides of the embed contract: a free
-// port is served by this process, and a second caller on the same port reuses
-// the first dashboard instead of failing. The listener goroutine leaks until
-// the test process exits, which is fine — production ties it to mago's life.
-func TestStartBackgroundAndReuse(t *testing.T) {
-	url1, started, err := StartBackground(newStoreWithLane(t), "127.0.0.1:0")
+// TestEnsureStartsThenPeerReuses covers both sides of the embed contract: a
+// free port is served by this process, and a second Ensurer on the same port
+// adopts the first dashboard instead of failing. The listener goroutine leaks
+// until the test process exits, which is fine — production ties it to mago's
+// life.
+func TestEnsureStartsThenPeerReuses(t *testing.T) {
+	url1, started, err := NewEnsurer(newStoreWithLane(t), "127.0.0.1:0").Ensure()
 	if err != nil || !started {
-		t.Fatalf("first StartBackground: url=%q started=%v err=%v", url1, started, err)
+		t.Fatalf("first Ensure: url=%q started=%v err=%v", url1, started, err)
 	}
 
 	addr := strings.TrimPrefix(url1, "http://")
-	url2, started2, err := StartBackground(newStoreWithLane(t), addr)
+	url2, started2, err := NewEnsurer(newStoreWithLane(t), addr).Ensure()
 	if err != nil {
-		t.Fatalf("second StartBackground: %v", err)
+		t.Fatalf("peer Ensure: %v", err)
 	}
 	if started2 {
-		t.Error("second StartBackground claims to have started a new listener")
+		t.Error("peer Ensure claims to have started a new listener")
 	}
 	if url2 != url1 {
 		t.Errorf("reused url = %q, want %q", url2, url1)
 	}
 }
 
-// TestStartBackgroundRefusesForeignPort: a busy port that is NOT a mago
-// dashboard must surface an error, never a link to someone else's server.
-func TestStartBackgroundRefusesForeignPort(t *testing.T) {
+// TestEnsureRefusesForeignPort: a busy port that is NOT a mago dashboard must
+// surface an error, never a link to someone else's server.
+func TestEnsureRefusesForeignPort(t *testing.T) {
 	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("hello"))
 	}))
 	t.Cleanup(foreign.Close)
 
 	addr := strings.TrimPrefix(foreign.URL, "http://")
-	if url, _, err := StartBackground(newStoreWithLane(t), addr); err == nil {
-		t.Errorf("StartBackground reused a non-mago server at %q", url)
+	if url, _, err := NewEnsurer(newStoreWithLane(t), addr).Ensure(); err == nil {
+		t.Errorf("Ensure reused a non-mago server at %q", url)
 	}
 }
 

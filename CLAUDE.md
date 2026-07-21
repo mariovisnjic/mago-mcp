@@ -35,7 +35,9 @@ After an MCP-server code change, rebuild `mago-mcp` and reconnect in Claude Code
 (`/mcp`) — the installed launcher runs the compiled binary. The server embeds the
 dashboard at http://127.0.0.1:8787 (`MAGO_DASH_ADDR` overrides); `./mago-dash`
 is the optional standalone that outlives the session. Whichever process binds
-the port first serves; the rest detect it via `/healthz` and reuse it.
+the port first serves; the rest detect it via `/healthz` and reuse it. The
+lane tools re-verify (and re-bind if needed) on every call, so a handed-out
+`dashboard_url` is always live.
 
 ## Conventions
 

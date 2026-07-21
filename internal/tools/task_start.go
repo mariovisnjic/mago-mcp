@@ -63,7 +63,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 			"watch_command": watchCommand(task.WorktreePath),
 		}
 		next := "lane already open — run watch_command to track it"
-		if u := laneURL(h.dashURL, task.ID); u != "" {
+		if u := laneURL(h.dashBase(), task.ID); u != "" {
 			env["dashboard_url"] = u
 			next = "lane already open — open dashboard_url to watch its diff live"
 		}
@@ -90,7 +90,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 		"watch_command":        watchCommand(worktree),
 	}
 	next := "run worktree_add_command to create the worktree, write failing tests, and task_advance to 'red' before implementing"
-	if u := laneURL(h.dashURL, started.ID); u != "" {
+	if u := laneURL(h.dashBase(), started.ID); u != "" {
 		env["dashboard_url"] = u
 		next = "run worktree_add_command to create the worktree, open dashboard_url to watch its diff live, then write failing tests and task_advance to 'red' before implementing"
 	}

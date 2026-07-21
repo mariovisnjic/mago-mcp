@@ -36,7 +36,7 @@ func (h *handlers) laneWatch(ctx context.Context, _ *mcp.CallToolRequest, in lan
 		"watch_command": watchCommand(task.WorktreePath),
 	}
 	next := "run watch_command in a spare terminal to track changes live"
-	if u := laneURL(h.dashURL, task.ID); u != "" {
+	if u := laneURL(h.dashBase(), task.ID); u != "" {
 		env["dashboard_url"] = u
 		next = "open dashboard_url to watch changes live"
 	}

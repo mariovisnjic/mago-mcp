@@ -32,7 +32,8 @@ func main() {
 	if dashAddr == "" {
 		dashAddr = "127.0.0.1:8787"
 	}
-	dashURL, startedDash, err := dashboard.StartBackground(st, dashAddr)
+	dash := dashboard.NewEnsurer(st, dashAddr)
+	dashURL, startedDash, err := dash.Ensure()
 	switch {
 	case err != nil:
 		log.Printf("mago-mcp: dashboard unavailable: %v", err)
@@ -46,7 +47,7 @@ func main() {
 	// newline-delimited JSON-RPC over stdin/stdout. Blocks until the client
 	// disconnects (EOF on stdin) or the context is cancelled. A disconnect is a
 	// normal shutdown, so log it but don't exit non-zero.
-	if err := tools.NewServer(st, dashURL).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+	if err := tools.NewServer(st, dash).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		log.Printf("mago-mcp: %v", err)
 	}
 }

@@ -32,7 +32,9 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 	}
 
 	// Project each task to a compact summary for the list view; include lane
-	// info + a watch command for any task that has an open lane.
+	// info + a watch command for any task that has an open lane. One dashboard
+	// check covers the whole list — not one probe per row.
+	dashBase := h.dashBase()
 	items := make([]reply.Envelope, 0, len(tasks))
 	for _, t := range tasks {
 		item := reply.Envelope{
@@ -45,7 +47,7 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 			item["branch"] = t.Branch
 			item["worktree_path"] = t.WorktreePath
 			item["watch_command"] = watchCommand(t.WorktreePath)
-			if u := laneURL(h.dashURL, t.ID); u != "" {
+			if u := laneURL(dashBase, t.ID); u != "" {
 				item["dashboard_url"] = u
 			}
 		}

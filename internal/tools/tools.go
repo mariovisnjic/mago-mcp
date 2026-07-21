@@ -8,12 +8,32 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// handlers carries the dependencies every tool method needs. dashURL is the
-// base URL of the running dashboard ("" when it's unavailable); the lane tools
-// use it to compose clickable deep links.
+// DashEnsurer is the seam through which the lane tools obtain the dashboard
+// base URL at the moment they hand out a link — implemented by
+// dashboard.Ensurer, which re-verifies (and if needed restarts) the dashboard
+// per call, so an envelope never carries a dead link.
+type DashEnsurer interface {
+	Ensure() (url string, started bool, err error)
+}
+
+// handlers carries the dependencies every tool method needs.
 type handlers struct {
-	store   *store.Store
-	dashURL string
+	store *store.Store
+	dash  DashEnsurer
+}
+
+// dashBase returns the live dashboard base URL, or "" when the dashboard is
+// unavailable — callers then omit dashboard_url rather than hand out a dead
+// link.
+func (h *handlers) dashBase() string {
+	if h.dash == nil {
+		return ""
+	}
+	url, _, err := h.dash.Ensure()
+	if err != nil {
+		return ""
+	}
+	return url
 }
 
 // maxTextBytes caps free-text tool inputs (brief, evidence, report, notes) so
@@ -25,19 +45,19 @@ const maxTextBytes = 64 * 1024
 func tooLong(s string) bool { return len(s) > maxTextBytes }
 
 // NewServer builds the MCP server with every tool registered. main and the
-// tests both call this, so they exercise the exact same wiring. dashURL is the
-// dashboard's base URL (e.g. "http://127.0.0.1:8787"), or "" if no dashboard
-// is running — lane tools then omit their dashboard_url field.
+// tests both call this, so they exercise the exact same wiring. dash yields
+// the dashboard base URL per call (nil means no dashboard) — lane tools omit
+// their dashboard_url field when it is unavailable.
 //
 // To add a tool: create a new file with its method on *handlers, then add one
 // AddTool line here.
-func NewServer(st *store.Store, dashURL string) *mcp.Server {
+func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "mago-mcp",
-		Version: "0.5.0",
+		Version: "0.6.0",
 	}, nil)
 
-	h := &handlers{store: st, dashURL: dashURL}
+	h := &handlers{store: st, dash: dash}
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "ping",
