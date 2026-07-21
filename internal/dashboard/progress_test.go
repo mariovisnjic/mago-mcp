@@ -11,9 +11,9 @@ import (
 )
 
 // These tests define the lane timeline: a step tracker rendered above the
-// diff (plan → red → green → review → done), checker chips for the current
-// review round, and a revise banner naming which checker denied and why —
-// written before the implementation, per the workflow.
+// diff (plan → design → red → green → review → done), checker chips for the
+// current review round, and a revise banner naming which checker denied and
+// why — written before the implementation, per the workflow.
 
 // noDiff stubs git so progress tests exercise only the timeline rendering.
 func noDiff(s *Server) { s.diff = func(string) (string, error) { return "", nil } }
@@ -49,12 +49,13 @@ func report(t *testing.T, st *store.Store, checker, verdict, text string) {
 
 func TestTimelineAtRed(t *testing.T) {
 	st := newStoreWithLane(t)
-	advance(t, st, "red")
+	advance(t, st, "design", "red")
 	s := New(st)
 	noDiff(s)
 	body := getBody(t, s)
 	for _, want := range []string{
 		`<span class="step done">plan</span>`,
+		`<span class="step done">design</span>`,
 		`<span class="step current">red</span>`,
 		`<span class="step todo">green</span>`,
 		`<span class="step todo">review</span>`,
@@ -68,7 +69,7 @@ func TestTimelineAtRed(t *testing.T) {
 
 func TestCheckerChipsOnGreen(t *testing.T) {
 	st := newStoreWithLane(t)
-	advance(t, st, "red", "green")
+	advance(t, st, "design", "red", "green")
 	report(t, st, "security", "pass", "no findings")
 	report(t, st, "validity", "fail", "tx leak in review.go")
 	s := New(st)
@@ -89,7 +90,7 @@ func TestCheckerChipsOnGreen(t *testing.T) {
 func TestReviseBannerNamesDenierAndWhy(t *testing.T) {
 	st := newStoreWithLane(t)
 	ctx := context.Background()
-	advance(t, st, "red", "green")
+	advance(t, st, "design", "red", "green")
 	report(t, st, "security", "fail", "concrete injection hole in lane.go")
 	report(t, st, "validity", "pass", "no findings")
 	report(t, st, "coverage", "pass", "all cases covered")
@@ -120,7 +121,7 @@ func TestReviseBannerNamesDenierAndWhy(t *testing.T) {
 
 func TestStaleChipAfterCodeMoved(t *testing.T) {
 	st := newStoreWithLane(t)
-	advance(t, st, "red", "green")
+	advance(t, st, "design", "red", "green")
 	report(t, st, "security", "pass", "reviewed v1")
 	advance(t, st, "red", "green") // code moved; the report is stale now
 	s := New(st)
@@ -137,7 +138,7 @@ func TestStaleChipAfterCodeMoved(t *testing.T) {
 func TestShippedShowsDone(t *testing.T) {
 	st := newStoreWithLane(t)
 	ctx := context.Background()
-	advance(t, st, "red", "green")
+	advance(t, st, "design", "red", "green")
 	for _, c := range []string{"security", "validity", "coverage"} {
 		report(t, st, c, "pass", "no findings")
 	}
@@ -161,7 +162,7 @@ func TestShippedShowsDone(t *testing.T) {
 // must bust the no-flicker fingerprint like any diff change.
 func TestFragmentETagChangesOnReview(t *testing.T) {
 	st := newStoreWithLane(t)
-	advance(t, st, "red", "green")
+	advance(t, st, "design", "red", "green")
 	s := New(st)
 	noDiff(s)
 

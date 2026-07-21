@@ -40,16 +40,18 @@ var ValidStatuses = []string{"pending", "in_progress", "completed", "abandoned"}
 func IsValidStatus(s string) bool { return slices.Contains(ValidStatuses, s) }
 
 // ValidStages is the set of legal TDD stages, mirroring the CHECK constraint in
-// migrations/0003_stage.sql the same way ValidStatuses mirrors its own.
-var ValidStages = []string{"plan", "red", "green"}
+// migrations/0005_design.sql the same way ValidStatuses mirrors its own.
+var ValidStages = []string{"plan", "design", "red", "green"}
 
 // IsValidStage reports whether s is a legal task stage.
 func IsValidStage(s string) bool { return slices.Contains(ValidStages, s) }
 
 // stageAfter maps each stage to the single stage that may legally follow it:
-// failing tests first (plan→red), make them pass (red→green), then new failing
-// tests open the next cycle (green→red). Anything else is an illegal move.
-var stageAfter = map[string]string{"plan": "red", "red": "green", "green": "red"}
+// investigation first (plan→design), then failing tests (design→red), make
+// them pass (red→green), and new failing tests open the next cycle (green→red
+// — the design holds for the whole task, so later cycles skip it). Anything
+// else is an illegal move.
+var stageAfter = map[string]string{"plan": "design", "design": "red", "red": "green", "green": "red"}
 
 // ErrIllegalTransition is returned by AdvanceStage for a stage move that skips
 // the TDD order.
@@ -146,22 +148,36 @@ func Open(path string) (*Store, error) {
 	// DSN pragmas apply to every connection the pool opens:
 	//   journal_mode(WAL) — readers don't block the writer (persisted in the file)
 	//   busy_timeout(5000) — wait up to 5s for a lock instead of erroring instantly
-	//   foreign_keys(ON)  — enforce FK constraints (off by default in SQLite)
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
-	db, err := sql.Open("sqlite", dsn)
+	base := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+
+	// Migrations run on their own handle with foreign_keys OFF — SQLite's
+	// procedure for table rebuilds, where DROP TABLE on the old copy would
+	// otherwise trip the references pointing at it. (The pragma can't just be
+	// flipped inside migrate: it is a no-op within a transaction.) The handle
+	// is closed before the real one opens, so no connection with enforcement
+	// off outlives the migrations; foreign_key_check inside each migration's
+	// transaction backstops what enforcement would have caught.
+	mdb, err := sql.Open("sqlite", base+"&_pragma=foreign_keys(OFF)")
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	if err := (&Store{db: mdb}).migrate(); err != nil {
+		mdb.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	if err := mdb.Close(); err != nil {
+		return nil, fmt.Errorf("close migration handle: %w", err)
+	}
+
+	// foreign_keys(ON) — enforce FK constraints (off by default in SQLite).
+	db, err := sql.Open("sqlite", base+"&_pragma=foreign_keys(ON)")
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	if err := db.Ping(); err != nil {
 		return nil, fmt.Errorf("ping %s: %w", path, err)
 	}
-
-	s := &Store{db: db}
-	if err := s.migrate(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-	return s, nil
+	return &Store{db: db}, nil
 }
 
 // Close releases the database handle.
@@ -287,7 +303,7 @@ type StageEvent struct {
 
 // AdvanceStage moves a task to its next TDD stage and records the evidence in
 // stage_log, both in one transaction. It refuses to move a closed task
-// (ErrTaskClosed) and to skip the plan→red→green(→red) order
+// (ErrTaskClosed) and to skip the plan→design→red→green(→red) order
 // (ErrIllegalTransition). Callers validate the stage NAME (IsValidStage);
 // this enforces the ORDER.
 func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string) (Task, error) {
@@ -424,6 +440,17 @@ func (s *Store) migrate() error {
 		if _, err := tx.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, name); err != nil {
 			tx.Rollback()
 			return fmt.Errorf("record %s: %w", name, err)
+		}
+		// Enforcement is off on this handle (see Open), so verify the
+		// migration left every reference intact before committing it.
+		var bad int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_foreign_key_check`).Scan(&bad); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("foreign_key_check %s: %w", name, err)
+		}
+		if bad != 0 {
+			tx.Rollback()
+			return fmt.Errorf("apply %s: %d rows violate foreign keys", name, bad)
 		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit %s: %w", name, err)

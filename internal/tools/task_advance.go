@@ -13,23 +13,23 @@ import (
 // taskAdvanceInput is the argument schema for task_advance.
 type taskAdvanceInput struct {
 	TaskID   int64  `json:"task_id" jsonschema:"id of the task to advance"`
-	ToStage  string `json:"to_stage" jsonschema:"stage to advance to: 'red' (failing tests written and run) or 'green' (the tests pass)"`
-	Evidence string `json:"evidence" jsonschema:"the test output that proves the stage: failing output for red, passing output for green"`
+	ToStage  string `json:"to_stage" jsonschema:"stage to advance to: 'design' (investigation done), 'red' (failing tests written and run) or 'green' (the tests pass)"`
+	Evidence string `json:"evidence" jsonschema:"what proves the stage: for design the investigation (root cause with file:line facts, alternatives considered, chosen approach, class sweep); for red the failing test output; for green the passing output"`
 }
 
-// taskAdvance moves a task through the TDD stages — plan → red → green, with
-// green → red opening the next cycle — recording the evidence in the stage
-// log. The order is enforced in the store and the completed-requires-green
-// rule by the database, so a skipped stage is refused at the write, not left
-// to convention.
+// taskAdvance moves a task through the TDD stages — plan → design → red →
+// green, with green → red opening the next cycle — recording the evidence in
+// the stage log. The order is enforced in the store and the
+// completed-requires-green rule by the database, so a skipped stage is
+// refused at the write, not left to convention.
 func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in taskAdvanceInput) (*mcp.CallToolResult, any, error) {
 	stage := strings.TrimSpace(in.ToStage)
 	if !store.IsValidStage(stage) {
-		return reply.Emit(reply.Fail("invalid-argument", "use to_stage 'red' or 'green'", "unknown stage: "+stage))
+		return reply.Emit(reply.Fail("invalid-argument", "use to_stage 'design', 'red' or 'green'", "unknown stage: "+stage))
 	}
 	evidence := strings.TrimSpace(in.Evidence)
 	if evidence == "" {
-		return reply.Emit(reply.Fail("invalid-argument", "run the tests and pass their output as evidence", "evidence is required — a stage claim without test output is just a claim"))
+		return reply.Emit(reply.Fail("invalid-argument", "pass the evidence: the investigation for 'design', the test output for 'red'/'green'", "evidence is required — a stage claim without evidence is just a claim"))
 	}
 	if tooLong(evidence) {
 		return reply.Emit(reply.Fail("invalid-argument", "keep evidence under 64KB — the failure/pass summary lines, not the whole log", "evidence exceeds the 64KB limit"))
@@ -42,13 +42,18 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 	case errors.Is(err, store.ErrTaskClosed):
 		return reply.Emit(reply.Fail("task-closed", "closed tasks don't advance — reopen with task_update status=in_progress if this is deliberate", err.Error()))
 	case errors.Is(err, store.ErrIllegalTransition):
-		return reply.Emit(reply.Fail("illegal-transition", "the order is plan → red (failing tests) → green (passing tests) → red (next cycle)", err.Error()))
+		return reply.Emit(reply.Fail("illegal-transition", "the order is plan → design (investigation) → red (failing tests) → green (passing tests) → red (next cycle)", err.Error()))
 	case err != nil:
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 
-	next := "implement the minimum code to make the tests pass, then task_advance to 'green' with the passing output"
-	if stage == "green" {
+	var next string
+	switch stage {
+	case "design":
+		next = "write failing tests, run them, and task_advance to 'red' with the failing output"
+	case "red":
+		next = "implement the minimum code to make the tests pass, then task_advance to 'green' with the passing output"
+	case "green":
 		next = "complete the task with task_update status=completed, or task_advance back to 'red' with new failing tests for another cycle"
 	}
 	return reply.Emit(reply.OK(next, reply.Envelope{

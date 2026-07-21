@@ -21,6 +21,9 @@ func TestReviewReportsUniqueBackstop(t *testing.T) {
 	if _, err := st.CreateTask(ctx, "unique me", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
+	if _, err := st.AdvanceStage(ctx, 1, "design", "investigated"); err != nil {
+		t.Fatalf("advance design: %v", err)
+	}
 	if _, err := st.AdvanceStage(ctx, 1, "red", "failing"); err != nil {
 		t.Fatalf("advance red: %v", err)
 	}

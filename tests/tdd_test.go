@@ -6,9 +6,9 @@ import (
 )
 
 // These tests define the TDD stage gate: every task carries a stage
-// (plan -> red -> green), task_advance is the only way to move it (with
-// evidence), and completion is gated on green. They are written before the
-// implementation — red first, like the workflow they specify.
+// (plan -> design -> red -> green), task_advance is the only way to move it
+// (with evidence), and completion is gated on green. They are written before
+// the implementation — red first, like the workflow they specify.
 
 func TestTaskCreateStartsAtPlan(t *testing.T) {
 	cs := newTestClient(t)
@@ -25,6 +25,8 @@ func TestTaskCreateStartsAtPlan(t *testing.T) {
 func TestTaskAdvanceHappyPath(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "tdd me"})
+	callEnvelope(t, cs, "task_advance", map[string]any{
+		"task_id": 1, "to_stage": "design", "evidence": "root cause at x.go:1; chosen approach"})
 
 	red := callEnvelope(t, cs, "task_advance", map[string]any{
 		"task_id": 1, "to_stage": "red", "evidence": "FAIL: TestNewThing (0.01s) — undefined: NewThing"})
@@ -69,7 +71,7 @@ func TestTaskAdvanceRequiresEvidence(t *testing.T) {
 func TestTaskAdvanceIllegalTransition(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
-	// plan -> green skips red: the whole point of the gate.
+	// plan -> green skips design and red: the whole point of the gate.
 	env := callEnvelope(t, cs, "task_advance", map[string]any{
 		"task_id": 1, "to_stage": "green", "evidence": "all passing, honest"})
 	if env["ok"] != false || env["reason"] != "illegal-transition" {
@@ -99,6 +101,7 @@ func TestTaskAdvanceNotFound(t *testing.T) {
 func TestGreenBackToRedForNextCycle(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "design", "evidence": "investigated"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "red", "evidence": "fail 1"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "green", "evidence": "pass 1"})
 	env := callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "red", "evidence": "fail 2"})
@@ -118,6 +121,7 @@ func TestCompleteGatedOnGreen(t *testing.T) {
 	}
 
 	// From red: still refused.
+	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "design", "evidence": "investigated"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "red", "evidence": "failing"})
 	env = callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "completed"})
 	if env["ok"] != false || env["reason"] != "tdd-gate" {
@@ -145,20 +149,25 @@ func TestTaskAdvanceRefusedOnClosedTask(t *testing.T) {
 func TestTaskReadShowsStageLog(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "design", "evidence": "investigated"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "red", "evidence": "FAIL: boom"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "green", "evidence": "ok all pass"})
 
 	read := callEnvelope(t, cs, "task_read", map[string]any{"task_id": 1})
 	log, ok := read["stage_log"].([]any)
-	if !ok || len(log) != 2 {
-		t.Fatalf("stage_log = %v, want 2 entries", read["stage_log"])
+	if !ok || len(log) != 3 {
+		t.Fatalf("stage_log = %v, want 3 entries", read["stage_log"])
 	}
 	first := log[0].(map[string]any)
-	if first["from_stage"] != "plan" || first["to_stage"] != "red" || first["evidence"] != "FAIL: boom" {
-		t.Errorf("first log entry = %v, want plan->red with evidence", first)
+	if first["from_stage"] != "plan" || first["to_stage"] != "design" || first["evidence"] != "investigated" {
+		t.Errorf("first log entry = %v, want plan->design with evidence", first)
 	}
 	second := log[1].(map[string]any)
-	if second["from_stage"] != "red" || second["to_stage"] != "green" {
-		t.Errorf("second log entry = %v, want red->green", second)
+	if second["from_stage"] != "design" || second["to_stage"] != "red" || second["evidence"] != "FAIL: boom" {
+		t.Errorf("second log entry = %v, want design->red with evidence", second)
+	}
+	third := log[2].(map[string]any)
+	if third["from_stage"] != "red" || third["to_stage"] != "green" {
+		t.Errorf("third log entry = %v, want red->green", third)
 	}
 }

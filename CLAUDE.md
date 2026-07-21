@@ -44,10 +44,13 @@ lane tools re-verify (and re-bind if needed) on every call, so a handed-out
 - Never write to stdout from server code — stdout is the MCP JSON-RPC channel. Log
   to stderr (`log`) only.
 - Grow the tool surface one piece at a time; keep each step small and tested.
-- Tasks follow TDD order, enforced by the server: write failing tests and
-  `task_advance` to `red` (with the failing output as evidence), implement,
-  `task_advance` to `green` (passing output), only then complete. Build mago
-  itself the same way — red run before implementation, green run after.
+- Tasks follow TDD order, enforced by the server: investigate and
+  `task_advance` to `design` (the investigation as evidence: root cause with
+  file:line facts, alternatives considered, chosen approach, class sweep),
+  write failing tests and `task_advance` to `red` (with the failing output as
+  evidence), implement, `task_advance` to `green` (passing output), only then
+  complete. Build mago itself the same way — design first, red run before
+  implementation, green run after.
 - Every task ends with a review round, enforced by the server (a DB trigger
   refuses completion without a shipped round). The close protocol, run by the
   closing step (the lead session) once the task is green and before merging:

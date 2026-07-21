@@ -16,6 +16,7 @@ import (
 // toGreen walks a fresh task through the TDD stages so review can start.
 func toGreen(t *testing.T, cs *mcp.ClientSession, id float64) {
 	t.Helper()
+	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": id, "to_stage": "design", "evidence": "investigated"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": id, "to_stage": "red", "evidence": "failing"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": id, "to_stage": "green", "evidence": "passing"})
 }

@@ -86,7 +86,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_advance",
-		Description: "Advance a task's TDD stage with test output as evidence: plan → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green.",
+		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green.",
 	}, h.taskAdvance)
 
 	mcp.AddTool(server, &mcp.Tool{
