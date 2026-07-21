@@ -94,15 +94,19 @@ func (s *Server) snapshot() (pageData, error) {
 			fmt.Fprintf(h, "C%d|%s|%d|%d\n", c.Round, c.Proposal, c.StageLogID, c.ReportsHead)
 		}
 		for _, d := range decisions {
-			fmt.Fprintf(h, "D%d|%s|%d|%s\n", d.Round, d.Decision, d.StageLogID, d.Notes)
+			// %q every free-text field (Notes here, the L-line fields below)
+			// so a value carrying the pipe/newline delimiter can't alias a
+			// field boundary or forge a line in the hash input — closing the
+			// delimiter-aliasing class, not just the named instances.
+			fmt.Fprintf(h, "D%d|%s|%d|%q\n", d.Round, d.Decision, d.StageLogID, d.Notes)
 		}
 
 		if raw, derr := s.diff(t.WorktreePath); derr != nil {
 			v.Err = derr.Error()
-			fmt.Fprintf(h, "L%d|%s|%s|ERR:%s\n", t.ID, t.Status, t.Stage, v.Err)
+			fmt.Fprintf(h, "L%d|%s|%s|ERR:%q\n", t.ID, t.Status, t.Stage, v.Err)
 		} else {
 			v.Files = parseUnifiedDiff(raw)
-			fmt.Fprintf(h, "L%d|%s|%s|%s|%s|%s\n", t.ID, t.Status, t.Stage, t.DisplayName(), t.Subject, raw)
+			fmt.Fprintf(h, "L%d|%s|%s|%q|%q|%q\n", t.ID, t.Status, t.Stage, t.DisplayName(), t.Subject, raw)
 		}
 		views = append(views, v)
 	}

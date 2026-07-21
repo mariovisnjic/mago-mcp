@@ -50,7 +50,10 @@ func laneProgress(task store.Task, head int64, driftPassed bool, roster []string
 		case last.Decision == "revise":
 			revise = &reviseView{Round: last.Round, Notes: last.Notes}
 			for _, r := range reports {
-				if r.Round == last.Round && r.Verdict == "fail" {
+				// Only the fails at the decision's own head are what the
+				// revise rested on — a fail superseded by a same-round
+				// re-report after the code moved is stale, not a denial.
+				if r.Round == last.Round && r.Verdict == "fail" && r.StageLogID == last.StageLogID {
 					revise.Fails = append(revise.Fails, failView{Checker: r.Checker, Report: r.Report})
 				}
 			}
