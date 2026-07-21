@@ -2,7 +2,7 @@
 
 A minimal Model Context Protocol server in Go + SQLite, built from scratch as a
 learning project — one deliberate piece at a time, understanding every line. See
-`README.md` for the roadmap.
+`README.md` for what it is and how it runs.
 
 ## Commit rules
 
@@ -61,6 +61,29 @@ always-visible home for the lane link; chat replies stay the fallback.
   evidence), implement, `task_advance` to `green` (passing output), only then
   complete. Build mago itself the same way — design first, red run before
   implementation, green run after.
+- Dispatch model — the lead orchestrates, it does not do the work: each build
+  stage runs as a BACKGROUND subagent so the main (lead) session stays free to
+  talk while the work runs. mago is a stdio MCP server and CANNOT spawn agents
+  — the lead spawns them with the Agent tool (`run_in_background`); mago only
+  holds state, gates at the write, and shows the dashboard. So for each stage
+  — investigate (→ `design`), write the failing tests (→ `red`), implement
+  (→ `green`), and each review seat — the lead dispatches a subagent to do it,
+  stays conversational, and on the completion wake-up records the result and
+  `task_advance`-s (or, for a review seat, `review_report` / `review_consolidate`).
+  The review seats already work this way; the model now extends to the build
+  stages too. This changes WHO runs a stage, never the gates — every rule
+  (lane-first, TDD order, the close protocol) still holds; the lead is just a
+  thin, always-resumable orchestrator, and all state lives in the store so a
+  wake-up or a compaction can resume from it.
+- The dashboard while a subagent runs: the live git-diff is the in-flight
+  signal — a background subagent's edits land in the lane worktree and the
+  dashboard diff updates in real time, so you watch the work appear. The
+  step-tracker, though, reflects the last COMPLETED stage: `task_advance`
+  records a transition at completion (it carries the stage's evidence), so
+  while a subagent works toward the next stage the tracker still shows the
+  previous one — a one-step lag the live diff covers. An explicit
+  "agent running" chip would close that lag but is deliberately deferred (it
+  needs a store-backed dispatch record; add it only if the lag proves worth it).
 - Every task ends with a review round, enforced by the server (a DB trigger
   refuses completion without a shipped round). The close protocol, run by the
   closing step (the lead session) once the task is green and before merging:

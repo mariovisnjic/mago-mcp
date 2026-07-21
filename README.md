@@ -16,29 +16,28 @@ A personal, self-owned task/orchestration harness for Claude Code.
 - **stdio transport** — Claude Code launches the binary and talks to it over
   stdin/stdout (no port).
 
-## Roadmap (step by step)
-
-- [x] 0. Project skeleton + GitHub repo
-- [x] 1. Barebones MCP server: one `ping` tool over stdio — install and call it from Claude Code
-- [x] 2. SQLite store + self-applying migrations on startup
-- [x] 3. A tiny owned task store: create / read / update, with self-describing `{ok, next, issues}` returns
-- [x] 4. Lane / worktree tracking + a live git-diff dashboard
-- [x] 5. Dashboard embedded in the MCP server + clickable `dashboard_url` per lane — self-healing: lane tools re-verify (and re-bind if needed) on every call, so a handed-out link is never dead
-- [x] 6. TDD stage gate: plan → red → green via `task_advance` with test-output evidence; completion requires green
-- [x] 7. Review gate: three checkers (security, validity, coverage vs the task's brief) report via `review_report`, a closing step decides ship/revise via `review_close`; completion requires a ship made at the current stage head
-- [x] 8. Dashboard timeline: per-lane step tracker (plan → red → green → review → done) above the diff, checker chips for the current round (pass/fail/pending/stale), and a revise banner naming which checker denied and why
-- [x] 9. Design stage: plan → design → red — `task_advance` to `design` carries the investigation as evidence (root cause with file:line facts, alternatives considered, chosen approach, class sweep) before any TDD red
-- [x] 10. Drift check: after green, before the verifiers — a cheap pass (criteria coverage, scope, test fidelity vs the brief) that catches implementation drift before review effort is spent, recorded with `drift_check`; review reports are refused until the current code has a passing one
-- [x] 11. Risk-scaled checker roster: small/docs-only diffs run fewer checkers — `review_scope` takes the lane's verbatim `git diff --numstat --no-renames`, derives and records the round's roster (docs-only → coverage; small → security + validity; else all three), and `review_close` requires exactly that roster; no declaration means all three
-- [x] 12. Consolidator seat: a fourth agent that reads the round's reports (via `task_read`), applies the FP screen, and records a proposed decision with `review_consolidate` — `review_close` is refused until the consolidation is the round's last word (a stage move or any later report voids it), and the close reply carries the proposal (overruling it lands in `issues`)  ← you are here
-- [ ] 13. … richer harness functionality, added as real needs arise
-
-## Design principles (borrowed from studying team-harness)
+## Design principles
 
 - **Server-side gates** — rules live at the write, not in the prompt.
 - **Self-describing returns** — every tool says what happened and what to do next.
 - **Derive, don't store** — compute what you can instead of persisting it.
 - **Keep the server git-blind** — it stores worktree paths; git runs outside it.
+
+## How it runs (the dispatch model)
+
+mago is the store and the gates; the **lead** — the main Claude Code session —
+is the orchestrator, and it does not do the work itself. Each step of a task's
+lifecycle (investigate, write the failing tests, implement, and each review
+seat) runs as a **background subagent**, so the lead stays free to talk with
+you while the work runs. mago never spawns agents — it can't, it's a stdio MCP
+server; the lead spawns them with the Agent tool and, on each completion,
+records the result through mago's gated tools and advances the stage.
+
+Watch it happen on the dashboard: the live git-diff updates in real time as a
+subagent writes code in the lane's worktree. (The step-tracker reflects the
+last *completed* stage — a stage is recorded when it finishes, with its
+evidence — so it trails the in-flight work by one step; the diff is the live
+signal.)
 
 ## Build & run
 
