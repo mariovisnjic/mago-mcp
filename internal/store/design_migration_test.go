@@ -107,9 +107,15 @@ func TestDesignMigrationGrandfathersExistingData(t *testing.T) {
 	}
 
 	// The review gate survived the rebuild: completing the in-flight task
-	// (green but never shipped) must still be refused by the trigger.
+	// (green but never shipped) must still be refused by the trigger. Give
+	// it a passing drift check first so the newer completion drift gate
+	// (task 24) isn't the operative refusal — the review gate is what this
+	// asserts.
 	if _, err := st.AdvanceStage(ctx, 2, "green", "ok now"); err != nil {
 		t.Fatalf("red -> green on migrated task: %v", err)
+	}
+	if _, err := st.RecordDrift(ctx, 2, "pass", "no drift"); err != nil {
+		t.Fatalf("record drift on migrated task: %v", err)
 	}
 	status := "completed"
 	if _, err := st.UpdateTask(ctx, 2, nil, &status); err == nil || !strings.Contains(err.Error(), "review gate") {

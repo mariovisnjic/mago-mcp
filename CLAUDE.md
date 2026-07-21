@@ -88,7 +88,10 @@ always-visible home for the lane link; chat replies stay the fallback.
      `review_consolidate` (proposal ship/revise). The server refuses
      `review_close` until the consolidation is the round's last word: a
      stage move or any report recorded after it voids it (re-run the seat).
-  6. Decide with `review_close`: `ship` unlocks completion; `revise` means
+  6. Decide with `review_close`: `ship` unlocks completion (the drift pass
+     stays required through completion too — a drift fail re-run after the
+     ship blocks `task_update status=completed` until a re-run passes);
+     `revise` means
      apply the fixes (a fresh red→green cycle if code changes) and run a new
      review round from scratch. The close reply carries the consolidator's
      proposal; overruling it is allowed but lands in `issues` on the record.

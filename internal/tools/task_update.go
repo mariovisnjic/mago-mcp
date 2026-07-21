@@ -78,6 +78,22 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 				fmt.Sprintf("task %d has no ship decision on its current code", in.TaskID),
 			))
 		}
+
+		// The drift gate extends to completion (task 24, the
+		// tasks_completion_drift_gate trigger is the backstop): a drift fail
+		// re-recorded after the ship voids completion until a re-run passes —
+		// a task never completes while its current-head drift verdict is fail.
+		driftPassed, err := h.store.DriftPassCurrent(ctx, in.TaskID)
+		if err != nil {
+			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		}
+		if !driftPassed {
+			return reply.Emit(reply.Fail(
+				"no-drift-pass",
+				"the newest drift check on the current code is not a pass — re-run drift_check (fix the drift first if the code changed), then complete",
+				fmt.Sprintf("task %d has a failing drift check on its current code", in.TaskID),
+			))
+		}
 	}
 
 	task, err := h.store.UpdateTask(ctx, in.TaskID, subject, in.Status)

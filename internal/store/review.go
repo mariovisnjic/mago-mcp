@@ -175,12 +175,14 @@ func (s *Store) RecordReview(ctx context.Context, id int64, checker, verdict, re
 
 // CloseReview records the closing step's decision for the current round.
 // Refused while checker reports are missing (ErrReviewIncomplete; the missing
-// roster is returned so the caller can act on it) or while the round has no
+// roster is returned so the caller can act on it), while the round has no
 // consolidation at the current head (ErrNoConsolidation — the decision rests
-// on the consolidator's synthesis, not on the raw reports). On success it
-// returns the consolidator's proposal so the close reply carries it. A 'ship'
-// decision is what the completion gate in the DB looks for; 'revise' leaves
-// the task open and the next report starts a fresh round.
+// on the consolidator's synthesis, not on the raw reports), or while the
+// current head has no passing drift check (ErrNoDriftPass — the drift gate
+// stays required through the close). On success it returns the consolidator's
+// proposal so the close reply carries it. A 'ship' decision is what the
+// completion gate in the DB looks for; 'revise' leaves the task open and the
+// next report starts a fresh round.
 func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes string) (round int, missing []string, proposal string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

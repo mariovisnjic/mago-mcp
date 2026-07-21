@@ -17,8 +17,11 @@ type DriftCheck struct {
 	CreatedAt  string `json:"created_at"`
 }
 
-// ErrNoDriftPass is returned by RecordReview while the current stage head has
-// no passing drift check — the cheap pass runs before the checkers do.
+// ErrNoDriftPass is returned by the round writers — RecordReview,
+// RecordConsolidation, and CloseReview — while the current stage head has no
+// passing drift check. The cheap pass runs before the checkers and stays
+// required through the round; the tasks_completion_drift_gate trigger extends
+// the same rule to task completion.
 var ErrNoDriftPass = errors.New("no passing drift check at the current stage head")
 
 // RecordDrift stores one drift-check run at the task's current stage head.

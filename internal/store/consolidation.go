@@ -31,10 +31,12 @@ var ErrNoConsolidation = errors.New("no consolidation over the round's current r
 
 // RecordConsolidation stores the consolidator's proposal for the current
 // round. Refused when the task is missing (ErrNotFound), closed
-// (ErrTaskClosed), not yet green (ErrNotGreen), or while required checker
+// (ErrTaskClosed), not yet green (ErrNotGreen), while required checker
 // reports are missing at the current head (ErrReviewIncomplete; the missing
 // roster is returned) — the consolidator reads the reports, so they must all
-// exist first. A re-run at the same head supersedes: the newest proposal is
+// exist first — or while the current head has no passing drift check
+// (ErrNoDriftPass; the drift gate stays required through the seat). A re-run
+// at the same head supersedes: the newest proposal is
 // what the close carries.
 func (s *Store) RecordConsolidation(ctx context.Context, id int64, proposal, report string) (rc ReviewConsolidation, missing []string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
