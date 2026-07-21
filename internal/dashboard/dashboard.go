@@ -72,8 +72,12 @@ func (s *Server) snapshot() (pageData, error) {
 		if err != nil {
 			return pageData{}, err
 		}
-		v.Steps, v.Chips, v.Revise = laneProgress(t, head, reports, decisions)
-		fmt.Fprintf(h, "H%d\n", head)
+		driftPassed, err := s.store.DriftPassCurrent(context.Background(), t.ID)
+		if err != nil {
+			return pageData{}, err
+		}
+		v.Steps, v.Chips, v.Revise = laneProgress(t, head, driftPassed, reports, decisions)
+		fmt.Fprintf(h, "H%d|DR%v\n", head, driftPassed)
 		for _, r := range reports {
 			fmt.Fprintf(h, "R%d|%s|%s|%d\n", r.Round, r.Checker, r.Verdict, r.StageLogID)
 		}

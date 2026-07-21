@@ -30,6 +30,9 @@ func TestReviewReportsUniqueBackstop(t *testing.T) {
 	if _, err := st.AdvanceStage(ctx, 1, "green", "passing"); err != nil {
 		t.Fatalf("advance green: %v", err)
 	}
+	if _, err := st.RecordDrift(ctx, 1, "pass", "no drift"); err != nil {
+		t.Fatalf("record drift: %v", err)
+	}
 	if _, _, err := st.RecordReview(ctx, 1, "security", "pass", "no findings"); err != nil {
 		t.Fatalf("record review: %v", err)
 	}

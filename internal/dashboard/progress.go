@@ -30,11 +30,13 @@ type reviseView struct {
 
 // laneProgress derives a lane's timeline from store state — nothing here is
 // persisted. Steps are the TDD stages (in store.ValidStages order, so a new
-// stage joins the tracker automatically) plus two derived ones: "review"
-// (stage green, not yet shipped) and "done" (latest decision is a ship at the
-// current stage head). Chips render only while the lane sits at review; a
-// report from before the code last moved shows as stale, not as a verdict.
-func laneProgress(task store.Task, head int64, reports []store.ReviewReport, decisions []store.ReviewDecision) (steps []stepView, chips []checkerChip, revise *reviseView) {
+// stage joins the tracker automatically) plus three derived ones: "drift"
+// (stage green, awaiting a passing drift check at the current head), "review"
+// (green with a drift pass, not yet shipped) and "done" (latest decision is a
+// ship at the current stage head). Chips render only while the lane sits at
+// review; a report from before the code last moved shows as stale, not as a
+// verdict.
+func laneProgress(task store.Task, head int64, driftPassed bool, reports []store.ReviewReport, decisions []store.ReviewDecision) (steps []stepView, chips []checkerChip, revise *reviseView) {
 	round := len(decisions) + 1
 
 	shipped := false
@@ -53,13 +55,15 @@ func laneProgress(task store.Task, head int64, reports []store.ReviewReport, dec
 		}
 	}
 
-	names := append(append([]string{}, store.ValidStages...), "review", "done")
+	names := append(append([]string{}, store.ValidStages...), "drift", "review", "done")
 	cur := 0
 	switch {
 	case shipped:
 		cur = len(names) - 1
-	case task.Stage == "green":
+	case task.Stage == "green" && driftPassed:
 		cur = len(names) - 2
+	case task.Stage == "green":
+		cur = len(names) - 3
 	default:
 		for i, n := range names {
 			if n == task.Stage {
@@ -78,7 +82,7 @@ func laneProgress(task store.Task, head int64, reports []store.ReviewReport, dec
 		steps = append(steps, stepView{Name: n, Class: cls})
 	}
 
-	if task.Stage == "green" && !shipped {
+	if task.Stage == "green" && driftPassed && !shipped {
 		for _, c := range store.ValidCheckers {
 			state := "pending"
 			for _, r := range reports {

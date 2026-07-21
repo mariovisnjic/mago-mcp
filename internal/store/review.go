@@ -106,6 +106,7 @@ func missingCheckers(ctx context.Context, tx *sql.Tx, id int64, round int, head 
 // RecordReview stores one checker's report for the current round. It returns
 // the round it landed in and which checkers are still missing from that round.
 // Refused when the task is closed (ErrTaskClosed), not yet green (ErrNotGreen),
+// still awaiting a passing drift check at the current head (ErrNoDriftPass),
 // or on a true duplicate — same checker, same round, same stage head
 // (ErrAlreadyReported). After the code moves, the same checker re-reports in
 // the SAME round at the new head (superseding the stale row); a new round
@@ -127,6 +128,17 @@ func (s *Store) RecordReview(ctx context.Context, id int64, checker, verdict, re
 	head, err := stageHead(ctx, tx, id)
 	if err != nil {
 		return 0, nil, err
+	}
+
+	// The drift gate: checker effort is only spent once the cheap pass
+	// (criteria coverage vs the brief, scope, test fidelity) confirmed the
+	// code at THIS head — the review_reports trigger backstops the same rule.
+	passed, err := driftPassAt(ctx, tx, id, head)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !passed {
+		return 0, nil, ErrNoDriftPass
 	}
 
 	// Duplicate = same checker, same round, same head. A prior report at an

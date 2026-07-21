@@ -11,9 +11,9 @@ import (
 )
 
 // These tests define the lane timeline: a step tracker rendered above the
-// diff (plan → design → red → green → review → done), checker chips for the
-// current review round, and a revise banner naming which checker denied and
-// why — written before the implementation, per the workflow.
+// diff (plan → design → red → green → drift → review → done), checker chips
+// for the current review round, and a revise banner naming which checker
+// denied and why — written before the implementation, per the workflow.
 
 // noDiff stubs git so progress tests exercise only the timeline rendering.
 func noDiff(s *Server) { s.diff = func(string) (string, error) { return "", nil } }
@@ -36,6 +36,15 @@ func advance(t *testing.T, st *store.Store, stages ...string) {
 		if _, err := st.AdvanceStage(context.Background(), 1, stage, "evidence: "+stage); err != nil {
 			t.Fatalf("advance to %s: %v", stage, err)
 		}
+	}
+}
+
+// driftPass records a passing drift check for task 1 — the gate between
+// green and the review state the fixtures render.
+func driftPass(t *testing.T, st *store.Store) {
+	t.Helper()
+	if _, err := st.RecordDrift(context.Background(), 1, "pass", "no drift"); err != nil {
+		t.Fatalf("record drift pass: %v", err)
 	}
 }
 
@@ -70,6 +79,7 @@ func TestTimelineAtRed(t *testing.T) {
 func TestCheckerChipsOnGreen(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red", "green")
+	driftPass(t, st)
 	report(t, st, "security", "pass", "no findings")
 	report(t, st, "validity", "fail", "tx leak in review.go")
 	s := New(st)
@@ -91,6 +101,7 @@ func TestReviseBannerNamesDenierAndWhy(t *testing.T) {
 	st := newStoreWithLane(t)
 	ctx := context.Background()
 	advance(t, st, "design", "red", "green")
+	driftPass(t, st)
 	report(t, st, "security", "fail", "concrete injection hole in lane.go")
 	report(t, st, "validity", "pass", "no findings")
 	report(t, st, "coverage", "pass", "all cases covered")
@@ -122,8 +133,11 @@ func TestReviseBannerNamesDenierAndWhy(t *testing.T) {
 func TestStaleChipAfterCodeMoved(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red", "green")
+	driftPass(t, st)
 	report(t, st, "security", "pass", "reviewed v1")
 	advance(t, st, "red", "green") // code moved; the report is stale now
+	driftPass(t, st)
+
 	s := New(st)
 	noDiff(s)
 	body := getBody(t, s)
@@ -139,6 +153,7 @@ func TestShippedShowsDone(t *testing.T) {
 	st := newStoreWithLane(t)
 	ctx := context.Background()
 	advance(t, st, "design", "red", "green")
+	driftPass(t, st)
 	for _, c := range []string{"security", "validity", "coverage"} {
 		report(t, st, c, "pass", "no findings")
 	}
@@ -163,6 +178,7 @@ func TestShippedShowsDone(t *testing.T) {
 func TestFragmentETagChangesOnReview(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red", "green")
+	driftPass(t, st)
 	s := New(st)
 	noDiff(s)
 

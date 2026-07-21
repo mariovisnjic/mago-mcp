@@ -90,8 +90,13 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.taskAdvance)
 
 	mcp.AddTool(server, &mcp.Tool{
+		Name:        "drift_check",
+		Description: "Record the cheap post-green drift check (criteria coverage vs the brief, scope, test fidelity) at the current stage head. A pass unlocks review_report; a re-run at the same head supersedes.",
+	}, h.driftCheck)
+
+	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_report",
-		Description: "Record one checker's review report (verbatim) for the task's current review round: security, validity, or coverage (vs the task's brief). Review starts once the task is green.",
+		Description: "Record one checker's review report (verbatim) for the task's current review round: security, validity, or coverage (vs the task's brief). Review starts once the task is green and the current code has a passing drift_check.",
 	}, h.reviewReport)
 
 	mcp.AddTool(server, &mcp.Tool{

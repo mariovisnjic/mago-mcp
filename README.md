@@ -27,8 +27,8 @@ A personal, self-owned task/orchestration harness for Claude Code.
 - [x] 6. TDD stage gate: plan → red → green via `task_advance` with test-output evidence; completion requires green
 - [x] 7. Review gate: three checkers (security, validity, coverage vs the task's brief) report via `review_report`, a closing step decides ship/revise via `review_close`; completion requires a ship made at the current stage head
 - [x] 8. Dashboard timeline: per-lane step tracker (plan → red → green → review → done) above the diff, checker chips for the current round (pass/fail/pending/stale), and a revise banner naming which checker denied and why
-- [x] 9. Design stage: plan → design → red — `task_advance` to `design` carries the investigation as evidence (root cause with file:line facts, alternatives considered, chosen approach, class sweep) before any TDD red  ← you are here
-- [ ] 10. Drift check: after green, before the verifiers — a cheap pass (criteria coverage, scope, test fidelity vs the brief) that catches implementation drift before review effort is spent
+- [x] 9. Design stage: plan → design → red — `task_advance` to `design` carries the investigation as evidence (root cause with file:line facts, alternatives considered, chosen approach, class sweep) before any TDD red
+- [x] 10. Drift check: after green, before the verifiers — a cheap pass (criteria coverage, scope, test fidelity vs the brief) that catches implementation drift before review effort is spent, recorded with `drift_check`; review reports are refused until the current code has a passing one  ← you are here
 - [ ] 11. Risk-scaled checker roster: small/docs-only diffs run fewer checkers (a `compute_stage_plan`-like derivation)
 - [ ] 12. Consolidator seat: a fourth agent that reads the three reports, applies the FP screen, and proposes the decision
 - [ ] 13. … richer harness functionality, added as real needs arise

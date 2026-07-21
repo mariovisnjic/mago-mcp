@@ -48,6 +48,13 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 	}
 	out["stage_log"] = log
 
+	// The drift history: every cheap-pass run between green and review.
+	drifts, err := h.store.DriftLog(ctx, task.ID)
+	if err != nil {
+		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+	}
+	out["drift_checks"] = drifts
+
 	// And the review history: every checker report and round decision.
 	reports, decisions, err := h.store.ReviewLog(ctx, task.ID)
 	if err != nil {

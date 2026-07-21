@@ -21,10 +21,22 @@ func toGreen(t *testing.T, cs *mcp.ClientSession, id float64) {
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": id, "to_stage": "green", "evidence": "passing"})
 }
 
+// driftPass records the passing drift check that unlocks review reports at
+// the current head — the cheap pass every close protocol now starts with.
+func driftPass(t *testing.T, cs *mcp.ClientSession, id float64) {
+	t.Helper()
+	env := callEnvelope(t, cs, "drift_check", map[string]any{
+		"task_id": id, "verdict": "pass", "report": "no drift"})
+	if env["ok"] != true {
+		t.Fatalf("drift_check not ok: %v", env)
+	}
+}
+
 // reviewAndShip records a passing report from every checker and closes the
 // round with ship — the happy close protocol other tests reuse.
 func reviewAndShip(t *testing.T, cs *mcp.ClientSession, id float64) {
 	t.Helper()
+	driftPass(t, cs, id)
 	for _, checker := range []string{"security", "validity", "coverage"} {
 		env := callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": id, "checker": checker, "verdict": "pass", "report": "no findings"})
@@ -83,6 +95,7 @@ func TestReviewReportDuplicateChecker(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
 	callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "security", "verdict": "pass", "report": "r1"})
 	env := callEnvelope(t, cs, "review_report", map[string]any{
@@ -96,6 +109,7 @@ func TestReviewCloseIncomplete(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
 	callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "security", "verdict": "pass", "report": "r"})
 
@@ -134,6 +148,7 @@ func TestReviseBlocksThenFreshRoundShips(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
 
 	// Round 1: coverage fails, closer decides revise.
 	for _, c := range []string{"security", "validity"} {
@@ -201,6 +216,7 @@ func TestShipOverFailNeedsNotes(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
 	callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "security", "verdict": "fail", "report": "finding: X"})
 	for _, c := range []string{"validity", "coverage"} {
@@ -261,6 +277,7 @@ func TestStaleReportsBlockClose(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
 	for _, c := range []string{"security", "validity", "coverage"} {
 		callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": c, "verdict": "pass", "report": "reviewed v1"})
@@ -274,6 +291,7 @@ func TestStaleReportsBlockClose(t *testing.T) {
 	if env["ok"] != false || env["reason"] != "incomplete-review" {
 		t.Fatalf("close over stale reports: want incomplete-review, got: %v", env)
 	}
+	driftPass(t, cs, 1)
 
 	// The same checkers re-report on the current code — the stale rows don't
 	// block re-recording, they're simply no longer the round's reports.
