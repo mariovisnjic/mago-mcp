@@ -162,8 +162,9 @@ func TestTaskStartOpensLane(t *testing.T) {
 		t.Errorf("branch = %q, want prefix mago/1-", branch)
 	}
 	wt, _ := env["worktree_path"].(string)
-	if !strings.Contains(wt, ".worktrees/task-1") {
-		t.Errorf("worktree_path = %q, want to contain .worktrees/task-1", wt)
+	// Since task 20, lane artifacts lead with the task's obvious name.
+	if !strings.Contains(wt, ".worktrees/1-") {
+		t.Errorf("worktree_path = %q, want to contain .worktrees/1-<name>", wt)
 	}
 	if _, ok := env["worktree_add_command"].(string); !ok {
 		t.Error("missing worktree_add_command")

@@ -102,7 +102,7 @@ func (s *Server) snapshot() (pageData, error) {
 			fmt.Fprintf(h, "L%d|%s|%s|ERR:%s\n", t.ID, t.Status, t.Stage, v.Err)
 		} else {
 			v.Files = parseUnifiedDiff(raw)
-			fmt.Fprintf(h, "L%d|%s|%s|%s|%s\n", t.ID, t.Status, t.Stage, t.Subject, raw)
+			fmt.Fprintf(h, "L%d|%s|%s|%s|%s|%s\n", t.ID, t.Status, t.Stage, t.DisplayName(), t.Subject, raw)
 		}
 		views = append(views, v)
 	}
@@ -235,7 +235,7 @@ const templates = `
 {{if not .Lanes}}<p class="empty">No open lanes. Start one with task_start.</p>{{end}}
 {{range .Lanes}}
 <div class="lane" id="lane-{{.Task.ID}}">
-  <h2>#{{.Task.ID}} — {{.Task.Subject}} <span class="muted">({{.Task.Status}})</span> <span class="stage {{.Task.Stage}}">{{.Task.Stage}}</span></h2>
+  <h2>{{.Task.DisplayName}} <span class="muted">#{{.Task.ID}}</span> — {{.Task.Subject}} <span class="muted">({{.Task.Status}})</span> <span class="stage {{.Task.Stage}}">{{.Task.Stage}}</span></h2>
   <div class="muted"><span class="branch">{{.Task.Branch}}</span> · {{.Task.WorktreePath}}</div>
   <div class="steps">{{range $i, $s := .Steps}}{{if $i}}<span class="arrow">→</span>{{end}}<span class="step {{$s.Class}}">{{$s.Name}}</span>{{end}}</div>
   {{if .Chips}}<div class="chips">{{range .Chips}}<span class="checker {{.State}}">{{.Name}}</span>{{end}}</div>{{end}}

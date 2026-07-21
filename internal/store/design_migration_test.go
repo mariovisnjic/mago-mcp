@@ -95,7 +95,7 @@ func TestDesignMigrationGrandfathersExistingData(t *testing.T) {
 	}
 
 	// The new stage is live: a fresh task moves plan -> design.
-	fresh, err := st.CreateTask(ctx, "post-migration", "")
+	fresh, err := st.CreateTask(ctx, "post-migration", "", "")
 	if err != nil {
 		t.Fatalf("create fresh task: %v", err)
 	}

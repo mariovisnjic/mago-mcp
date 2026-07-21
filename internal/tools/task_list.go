@@ -40,6 +40,7 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 		item := reply.Envelope{
 			"task_id": t.ID,
 			"subject": t.Subject,
+			"name":    t.DisplayName(),
 			"status":  t.Status,
 			"stage":   t.Stage,
 		}

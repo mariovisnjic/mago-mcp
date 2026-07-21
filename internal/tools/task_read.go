@@ -27,6 +27,7 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 	out := reply.Envelope{
 		"task_id":    task.ID,
 		"subject":    task.Subject,
+		"name":       task.DisplayName(),
 		"status":     task.Status,
 		"stage":      task.Stage,
 		"created_at": task.CreatedAt,

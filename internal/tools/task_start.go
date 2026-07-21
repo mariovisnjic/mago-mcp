@@ -55,6 +55,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 	if task.WorktreePath != "" {
 		env := reply.Envelope{
 			"task_id":       task.ID,
+			"name":          task.DisplayName(),
 			"subject":       task.Subject,
 			"status":        task.Status,
 			"stage":         task.Stage,
@@ -72,8 +73,9 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 		return reply.Emit(reply.OK(next, env))
 	}
 
-	branch := composeBranch(task.ID, task.Subject)
-	worktree := worktreePath(repo, task.ID)
+	name := task.DisplayName()
+	branch := composeBranch(task.ID, name)
+	worktree := worktreePath(repo, task.ID, name)
 
 	started, err := h.store.StartLane(ctx, task.ID, branch, worktree)
 	if err != nil {
@@ -83,6 +85,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 	env := reply.Envelope{
 		"task_id":              started.ID,
 		"subject":              started.Subject,
+		"name":                 name,
 		"status":               started.Status,
 		"stage":                started.Stage,
 		"branch":               started.Branch,

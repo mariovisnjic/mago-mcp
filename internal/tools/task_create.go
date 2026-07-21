@@ -13,6 +13,7 @@ import (
 type taskCreateInput struct {
 	Subject string `json:"subject" jsonschema:"one-line description of the task"`
 	Brief   string `json:"brief,omitempty" jsonschema:"the initial ask or ticket text (e.g. the Jira description) — the coverage checker reviews the implementation against this at close"`
+	Name    string `json:"name,omitempty" jsonschema:"optional short obvious name (slug) for the task — derived from the subject when omitted; normalized to lowercase-hyphen either way"`
 }
 
 // taskCreate validates the subject, inserts the task, and returns its id.
@@ -29,7 +30,7 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		return reply.Emit(reply.Fail("invalid-argument", "keep the brief under 64KB — the ticket text, not its attachments", "brief exceeds the 64KB limit"))
 	}
 
-	task, err := h.store.CreateTask(ctx, subject, brief)
+	task, err := h.store.CreateTask(ctx, subject, brief, strings.TrimSpace(in.Name))
 	if err != nil {
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
@@ -37,6 +38,7 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	env := reply.Envelope{
 		"task_id": task.ID,
 		"subject": task.Subject,
+		"name":    task.DisplayName(),
 		"status":  task.Status,
 		"stage":   task.Stage,
 	}

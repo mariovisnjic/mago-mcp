@@ -31,6 +31,7 @@ func (h *handlers) laneWatch(ctx context.Context, _ *mcp.CallToolRequest, in lan
 
 	env := reply.Envelope{
 		"task_id":       task.ID,
+		"name":          task.DisplayName(),
 		"branch":        task.Branch,
 		"worktree_path": task.WorktreePath,
 		"watch_command": watchCommand(task.WorktreePath),

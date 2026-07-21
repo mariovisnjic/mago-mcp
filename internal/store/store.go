@@ -115,6 +115,7 @@ type Store struct {
 type Task struct {
 	ID           int64  `json:"task_id"`
 	Subject      string `json:"subject"`
+	Name         string `json:"-"` // stored slug; readers emit DisplayName instead
 	Brief        string `json:"brief,omitempty"`
 	Status       string `json:"status"`
 	Stage        string `json:"stage"`
@@ -124,14 +125,51 @@ type Task struct {
 	UpdatedAt    string `json:"updated_at"`
 }
 
+// DeriveName is THE slug derivation, shared by every surface: lowercase,
+// alnum runs separated by single hyphens, capped at 25 chars with no
+// trailing hyphen, "task" when nothing survives. Names must stay safe for
+// branch names, paths, and URLs — one derivation, so they always agree.
+func DeriveName(s string) string {
+	var b strings.Builder
+	prevHyphen := true // swallow leading separators
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			prevHyphen = false
+		case !prevHyphen:
+			b.WriteByte('-')
+			prevHyphen = true
+		}
+	}
+	name := strings.Trim(b.String(), "-")
+	if len(name) > 25 {
+		name = strings.Trim(name[:25], "-")
+	}
+	if name == "" {
+		name = "task"
+	}
+	return name
+}
+
+// DisplayName is the task's obvious name: the stored slug when one was set
+// at create, otherwise derived from the subject — which is how rows from
+// before the name column render named without any backfill.
+func (t Task) DisplayName() string {
+	if t.Name != "" {
+		return t.Name
+	}
+	return DeriveName(t.Subject)
+}
+
 // taskColumns is the SELECT list shared by GetTask and ListTasks, kept in one
 // place so the column order always matches the Scan order below.
-const taskColumns = `id, subject, brief, status, stage, branch, worktree_path, created_at, updated_at`
+const taskColumns = `id, subject, name, brief, status, stage, branch, worktree_path, created_at, updated_at`
 
 // scanTask reads one row (in taskColumns order) into a Task.
 func scanTask(row interface{ Scan(...any) error }) (Task, error) {
 	var t Task
-	err := row.Scan(&t.ID, &t.Subject, &t.Brief, &t.Status, &t.Stage, &t.Branch, &t.WorktreePath, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.Subject, &t.Name, &t.Brief, &t.Status, &t.Stage, &t.Branch, &t.WorktreePath, &t.CreatedAt, &t.UpdatedAt)
 	return t, err
 }
 
@@ -191,8 +229,14 @@ func (s *Store) Close() error { return s.db.Close() }
 // CreateTask inserts a new task (status 'pending') and returns the full row,
 // including the DB-assigned id and timestamps. brief is the initial ask or
 // ticket text the coverage checker later reviews against; "" if none given.
-func (s *Store) CreateTask(ctx context.Context, subject, brief string) (Task, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO tasks (subject, brief) VALUES (?, ?)`, subject, brief)
+// name is the optional explicit obvious name — normalized through DeriveName
+// so whatever was passed lands slug-safe; "" stores empty and readers derive
+// from the subject instead.
+func (s *Store) CreateTask(ctx context.Context, subject, brief, name string) (Task, error) {
+	if name != "" {
+		name = DeriveName(name)
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO tasks (subject, brief, name) VALUES (?, ?, ?)`, subject, brief, name)
 	if err != nil {
 		return Task{}, err
 	}

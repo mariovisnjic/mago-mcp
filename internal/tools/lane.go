@@ -12,42 +12,19 @@ import (
 // it can reach the git command line.
 var safeRef = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
-// slugify turns arbitrary text into a lowercase, hyphen-separated token safe for
-// a git branch name (letters/digits only, runs of anything else become one '-').
-func slugify(s string) string {
-	var b strings.Builder
-	prevHyphen := false
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
-			b.WriteRune(r)
-			prevHyphen = false
-		case !prevHyphen:
-			b.WriteByte('-')
-			prevHyphen = true
-		}
-	}
-	slug := strings.Trim(b.String(), "-")
-	if len(slug) > 40 {
-		slug = strings.Trim(slug[:40], "-")
-	}
-	if slug == "" {
-		slug = "task"
-	}
-	return slug
+// composeBranch builds the branch name for a task from its obvious name,
+// e.g. "mago/1-obvious-names". Both parts are controlled — a number and a
+// store.DeriveName slug — so the result is ref-safe.
+func composeBranch(id int64, name string) string {
+	return fmt.Sprintf("mago/%d-%s", id, name)
 }
 
-// composeBranch builds the branch name for a task, e.g. "mago/1-fix-the-thing".
-// Both parts are controlled (a number and a slug), so the result is ref-safe.
-func composeBranch(id int64, subject string) string {
-	return fmt.Sprintf("mago/%d-%s", id, slugify(subject))
-}
-
-// worktreePath is where the task's worktree lives: a sibling of the repo, so it
-// never sits inside the main checkout. e.g. repo /a/b/proj -> /a/b/proj.worktrees/task-1
-func worktreePath(repoPath string, id int64) string {
+// worktreePath is where the task's worktree lives: a sibling of the repo, so
+// it never sits inside the main checkout, led by the task's obvious name.
+// e.g. repo /a/b/proj -> /a/b/proj.worktrees/1-obvious-names
+func worktreePath(repoPath string, id int64, name string) string {
 	repoPath = filepath.Clean(repoPath)
-	return filepath.Join(filepath.Dir(repoPath), filepath.Base(repoPath)+".worktrees", fmt.Sprintf("task-%d", id))
+	return filepath.Join(filepath.Dir(repoPath), filepath.Base(repoPath)+".worktrees", fmt.Sprintf("%d-%s", id, name))
 }
 
 // shQuote wraps s in single quotes for safe use in a POSIX shell, escaping any

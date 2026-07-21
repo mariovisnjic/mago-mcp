@@ -61,6 +61,7 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 	env := reply.Envelope{
 		"task_id": task.ID,
 		"subject": task.Subject,
+		"name":    task.DisplayName(),
 		"status":  task.Status,
 		"stage":   task.Stage,
 	}
