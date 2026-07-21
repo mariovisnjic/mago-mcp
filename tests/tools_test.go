@@ -98,6 +98,7 @@ func TestTaskUpdateStatus(t *testing.T) {
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "finish me"})
 
 	// Completion is gated on green plus a shipped review, so walk both first.
+	startLane(t, cs, 1)
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "design", "evidence": "investigated"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "red", "evidence": "failing"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "green", "evidence": "passing"})

@@ -61,6 +61,11 @@ var ErrIllegalTransition = errors.New("illegal stage transition")
 // abandoned — closed tasks don't move through stages.
 var ErrTaskClosed = errors.New("task is closed")
 
+// ErrNoLane is returned by AdvanceStage when the task has no open lane — the
+// worktree + dashboard link (task_start) are the enforced first step of every
+// task, before any stage moves.
+var ErrNoLane = errors.New("task has no open lane")
+
 // ValidCheckers is the review roster, mirroring the CHECK constraint in
 // migrations/0004_review.sql: security, technical validity, and coverage of
 // the task's brief. Order here is the order missing checkers are reported in.
@@ -302,10 +307,10 @@ type StageEvent struct {
 }
 
 // AdvanceStage moves a task to its next TDD stage and records the evidence in
-// stage_log, both in one transaction. It refuses to move a closed task
-// (ErrTaskClosed) and to skip the plan→design→red→green(→red) order
-// (ErrIllegalTransition). Callers validate the stage NAME (IsValidStage);
-// this enforces the ORDER.
+// stage_log, both in one transaction. It refuses a task with no open lane
+// (ErrNoLane), a closed task (ErrTaskClosed), and any move that skips the
+// plan→design→red→green(→red) order (ErrIllegalTransition). Callers validate
+// the stage NAME (IsValidStage); this enforces the ORDER.
 func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string) (Task, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -313,8 +318,8 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 	}
 	defer tx.Rollback() // no-op once Commit has succeeded
 
-	var status, cur string
-	err = tx.QueryRowContext(ctx, `SELECT status, stage FROM tasks WHERE id = ?`, id).Scan(&status, &cur)
+	var status, cur, worktree string
+	err = tx.QueryRowContext(ctx, `SELECT status, stage, worktree_path FROM tasks WHERE id = ?`, id).Scan(&status, &cur, &worktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -323,6 +328,12 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 	}
 	if status == "completed" || status == "abandoned" {
 		return Task{}, ErrTaskClosed
+	}
+	// The lane gate: stage moves happen in a worktree, and task_start (which
+	// records it) is what hands out the dashboard link — the enforced first
+	// step. The 0007 trigger backstops this at the write itself.
+	if worktree == "" {
+		return Task{}, ErrNoLane
 	}
 	if stageAfter[cur] != to {
 		return Task{}, fmt.Errorf("%w: %s -> %s", ErrIllegalTransition, cur, to)

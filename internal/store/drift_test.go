@@ -21,6 +21,9 @@ func TestReviewInsertNeedsDriftPassBackstop(t *testing.T) {
 	if _, err := st.CreateTask(ctx, "gate me", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
+	if _, err := st.StartLane(ctx, 1, "mago/1-lane", "/tmp/lane-1"); err != nil {
+		t.Fatalf("start lane: %v", err)
+	}
 	for _, stage := range []string{"design", "red", "green"} {
 		if _, err := st.AdvanceStage(ctx, 1, stage, "evidence: "+stage); err != nil {
 			t.Fatalf("advance %s: %v", stage, err)

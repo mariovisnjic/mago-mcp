@@ -43,5 +43,10 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	if task.Brief != "" {
 		env["brief"] = task.Brief
 	}
-	return reply.Emit(reply.OK("open a lane with task_start; TDD order: write failing tests and task_advance to 'red' before any implementation", env))
+	// The dashboard link rides along from the very first call; task_start
+	// (the enforced first step) then adds the lane's deep link.
+	if base := h.dashBase(); base != "" {
+		env["dashboard_url"] = base
+	}
+	return reply.Emit(reply.OK("open a lane with task_start — the enforced first step; it returns the worktree command and the clickable dashboard link. Then task_advance to 'design' with the investigation", env))
 }

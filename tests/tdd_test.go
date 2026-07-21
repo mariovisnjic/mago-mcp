@@ -25,6 +25,7 @@ func TestTaskCreateStartsAtPlan(t *testing.T) {
 func TestTaskAdvanceHappyPath(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "tdd me"})
+	startLane(t, cs, 1)
 	callEnvelope(t, cs, "task_advance", map[string]any{
 		"task_id": 1, "to_stage": "design", "evidence": "root cause at x.go:1; chosen approach"})
 
@@ -71,6 +72,7 @@ func TestTaskAdvanceRequiresEvidence(t *testing.T) {
 func TestTaskAdvanceIllegalTransition(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	startLane(t, cs, 1)
 	// plan -> green skips design and red: the whole point of the gate.
 	env := callEnvelope(t, cs, "task_advance", map[string]any{
 		"task_id": 1, "to_stage": "green", "evidence": "all passing, honest"})
@@ -101,6 +103,7 @@ func TestTaskAdvanceNotFound(t *testing.T) {
 func TestGreenBackToRedForNextCycle(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	startLane(t, cs, 1)
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "design", "evidence": "investigated"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "red", "evidence": "fail 1"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "green", "evidence": "pass 1"})
@@ -113,6 +116,7 @@ func TestGreenBackToRedForNextCycle(t *testing.T) {
 func TestCompleteGatedOnGreen(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	startLane(t, cs, 1)
 
 	// From plan: refused.
 	env := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "completed"})
@@ -149,6 +153,7 @@ func TestTaskAdvanceRefusedOnClosedTask(t *testing.T) {
 func TestTaskReadShowsStageLog(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	startLane(t, cs, 1)
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "design", "evidence": "investigated"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "red", "evidence": "FAIL: boom"})
 	callEnvelope(t, cs, "task_advance", map[string]any{"task_id": 1, "to_stage": "green", "evidence": "ok all pass"})

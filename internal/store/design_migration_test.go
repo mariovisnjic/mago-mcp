@@ -71,7 +71,7 @@ func TestDesignMigrationGrandfathersExistingData(t *testing.T) {
 		mustExec(`INSERT INTO review_reports (task_id, round, checker, verdict, report, stage_log_id) VALUES (1, 1, ?, 'pass', 'no findings', 2)`, c)
 	}
 	mustExec(`INSERT INTO review_decisions (task_id, round, decision, stage_log_id) VALUES (1, 1, 'ship', 2)`)
-	mustExec(`INSERT INTO tasks (subject, status, stage) VALUES ('in flight', 'in_progress', 'red')`)
+	mustExec(`INSERT INTO tasks (subject, status, stage, branch, worktree_path) VALUES ('in flight', 'in_progress', 'red', 'mago/2-in-flight', '/tmp/lane-2')`)
 	mustExec(`INSERT INTO stage_log (task_id, from_stage, to_stage, evidence) VALUES (2, 'plan', 'red', 'FAIL: current')`)
 	if err := db.Close(); err != nil {
 		t.Fatalf("close raw db: %v", err)
@@ -98,6 +98,9 @@ func TestDesignMigrationGrandfathersExistingData(t *testing.T) {
 	fresh, err := st.CreateTask(ctx, "post-migration", "")
 	if err != nil {
 		t.Fatalf("create fresh task: %v", err)
+	}
+	if _, err := st.StartLane(ctx, fresh.ID, "mago/fresh-lane", "/tmp/lane-fresh"); err != nil {
+		t.Fatalf("start fresh lane: %v", err)
 	}
 	if _, err := st.AdvanceStage(ctx, fresh.ID, "design", "investigation"); err != nil {
 		t.Errorf("plan -> design on migrated db: %v", err)

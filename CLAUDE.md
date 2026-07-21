@@ -44,6 +44,11 @@ lane tools re-verify (and re-bind if needed) on every call, so a handed-out
 - Never write to stdout from server code — stdout is the MCP JSON-RPC channel. Log
   to stderr (`log`) only.
 - Grow the tool surface one piece at a time; keep each step small and tested.
+- Lane first, enforced by the server: a task's stage moves are refused
+  (`no-lane`) until `task_start` opened its lane — the reply that carries the
+  worktree command and the clickable `dashboard_url`. Hand that link to the
+  user immediately, every time; `task_create` and every `task_advance` carry
+  a live link too.
 - Tasks follow TDD order, enforced by the server: investigate and
   `task_advance` to `design` (the investigation as evidence: root cause with
   file:line facts, alternatives considered, chosen approach, class sweep),

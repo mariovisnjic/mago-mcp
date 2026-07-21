@@ -20,6 +20,7 @@ class sweep: task_advance hints, dashboard tracker (derives from ValidStages)`
 func TestTaskAdvanceToDesign(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "design me"})
+	startLane(t, cs, 1)
 
 	design := callEnvelope(t, cs, "task_advance", map[string]any{
 		"task_id": 1, "to_stage": "design", "evidence": investigation})
@@ -38,6 +39,7 @@ func TestTaskAdvanceToDesign(t *testing.T) {
 func TestPlanToRedRequiresDesign(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	startLane(t, cs, 1)
 	// plan -> red skips design: refused, and the hint names the missing stage.
 	env := callEnvelope(t, cs, "task_advance", map[string]any{
 		"task_id": 1, "to_stage": "red", "evidence": "FAIL: TestX"})
@@ -52,6 +54,7 @@ func TestPlanToRedRequiresDesign(t *testing.T) {
 func TestDesignToGreenIllegal(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	startLane(t, cs, 1)
 	callEnvelope(t, cs, "task_advance", map[string]any{
 		"task_id": 1, "to_stage": "design", "evidence": investigation})
 	env := callEnvelope(t, cs, "task_advance", map[string]any{
@@ -64,6 +67,7 @@ func TestDesignToGreenIllegal(t *testing.T) {
 func TestFullCycleWithDesign(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	startLane(t, cs, 1)
 	for _, move := range []struct{ stage, evidence string }{
 		{"design", investigation},
 		{"red", "FAIL: TestNewThing — undefined: NewThing"},
@@ -81,6 +85,7 @@ func TestFullCycleWithDesign(t *testing.T) {
 func TestStageLogRecordsDesign(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	startLane(t, cs, 1)
 	callEnvelope(t, cs, "task_advance", map[string]any{
 		"task_id": 1, "to_stage": "design", "evidence": investigation})
 

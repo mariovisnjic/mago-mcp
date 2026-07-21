@@ -41,6 +41,8 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 		return reply.Emit(reply.NotFound(in.TaskID))
 	case errors.Is(err, store.ErrTaskClosed):
 		return reply.Emit(reply.Fail("task-closed", "closed tasks don't advance — reopen with task_update status=in_progress if this is deliberate", err.Error()))
+	case errors.Is(err, store.ErrNoLane):
+		return reply.Emit(reply.Fail("no-lane", "open a lane with task_start first — it returns the worktree command and the clickable dashboard link, the enforced first step of every task", err.Error()))
 	case errors.Is(err, store.ErrIllegalTransition):
 		return reply.Emit(reply.Fail("illegal-transition", "the order is plan → design (investigation) → red (failing tests) → green (passing tests) → red (next cycle)", err.Error()))
 	case err != nil:
@@ -56,10 +58,16 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 	case "green":
 		next = "complete the task with task_update status=completed, or task_advance back to 'red' with new failing tests for another cycle"
 	}
-	return reply.Emit(reply.OK(next, reply.Envelope{
+	env := reply.Envelope{
 		"task_id": task.ID,
 		"subject": task.Subject,
 		"status":  task.Status,
 		"stage":   task.Stage,
-	}))
+	}
+	// The lane's live view travels with every stage move, so the clickable
+	// link is never more than one reply away.
+	if u := laneURL(h.dashBase(), task.ID); u != "" {
+		env["dashboard_url"] = u
+	}
+	return reply.Emit(reply.OK(next, env))
 }
