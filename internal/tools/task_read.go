@@ -33,9 +33,22 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 		"created_at": task.CreatedAt,
 		"updated_at": task.UpdatedAt,
 	}
-	if task.Brief != "" {
-		out["brief"] = task.Brief
+	// The composed brief: the original plus every appended addendum, in order
+	// (task_amend_brief). brief_addenda is always present ([] when none) so a
+	// reader never distinguishes "no addenda" from "field absent".
+	brief, err := h.store.ComposedBrief(ctx, task.ID)
+	if err != nil {
+		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
+	if brief != "" {
+		out["brief"] = brief
+	}
+	addenda, err := h.store.BriefAddenda(ctx, task.ID)
+	if err != nil {
+		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+	}
+	out["brief_addenda"] = addenda
+
 	if task.WorktreePath != "" {
 		out["branch"] = task.Branch
 		out["worktree_path"] = task.WorktreePath

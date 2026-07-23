@@ -100,12 +100,16 @@ always-visible home for the lane link; chat replies stay the fallback.
      through `review_consolidate` and `review_close`: a drift fail re-run at
      the current head blocks the rest of the round until a re-run passes. A
      fail means fix first (a fresh red→green cycle if code changes), then
-     re-run.
+     re-run. The brief can grow mid-task — when the ask gains scope (the AoC
+     part-2 case, or acceptance criteria added after `task_create`), append it
+     with `task_amend_brief`; the drift check reads the composed brief, so the
+     new clauses are covered like any other.
   3. Spawn the round's required checker agents in parallel over the lane's diff:
      **security** (injection, quoting, secrets, resource abuse), **validity**
      (correctness, transactions, migrations, idioms), **coverage** (does the
      implementation cover every case in the task's `brief` — the initial ask
-     or ticket text passed to `task_create`).
+     or ticket text passed to `task_create`, plus any `task_amend_brief`
+     addenda; `task_read` returns the composed brief).
   4. Record each report verbatim with `review_report` (verdict pass/fail).
   5. Spawn the consolidator — a fourth agent that reads the round's verbatim
      reports (`task_read` returns them), applies the false-positive screen,

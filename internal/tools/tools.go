@@ -85,6 +85,11 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.taskUpdate)
 
 	mcp.AddTool(server, &mcp.Tool{
+		Name:        "task_amend_brief",
+		Description: "Append an addendum to a task's brief — the original stays verbatim; the brief grows additively (e.g. AoC part 2, or acceptance criteria added mid-task). task_read returns the composed brief.",
+	}, h.taskAmendBrief)
+
+	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_advance",
 		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round.",
 	}, h.taskAdvance)
