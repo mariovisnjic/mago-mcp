@@ -520,6 +520,71 @@ func TestReviewScopeLeafBinaryStaysFull(t *testing.T) {
 	}
 }
 
+func TestReviewScopeDuplicateNumstatPathRefused(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// Revise-round security finding: a duplicate path in the numstat collapses
+	// last-wins in the parser map, so a garbled double-paste whose LAST line
+	// removes nothing defeats the "an A file removed nothing" cross-check and
+	// silently classes leaf — dropping the security seat over a hidden
+	// modification. A duplicate is a garbled paste; refuse it, never classify.
+	env := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id":     1,
+		"numstat":     "5\t3\tx.go\n100\t0\tx.go",
+		"name_status": "A\tx.go"})
+	if env["ok"] != false || env["reason"] != "invalid-argument" {
+		t.Fatalf("duplicate numstat path: want invalid-argument, got: %v", env)
+	}
+	mention := strings.ToLower(fmt.Sprintf("%v %v", env["next"], env["issues"]))
+	if !strings.Contains(mention, "twice") && !strings.Contains(mention, "duplicate") {
+		t.Errorf("refusal should name the duplicate path, got %q", mention)
+	}
+}
+
+func TestReviewScopeDuplicateNumstatPathRefusedWithoutNameStatus(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// A duplicate path is a garbled paste per se — refused even without a
+	// name_status declaration and any leaf claim, never silently classified
+	// by the summed sizes.
+	env := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id": 1, "numstat": "5\t3\tx.go\n100\t0\tx.go"})
+	if env["ok"] != false || env["reason"] != "invalid-argument" {
+		t.Fatalf("duplicate numstat path without name_status: want invalid-argument, got: %v", env)
+	}
+	mention := strings.ToLower(fmt.Sprintf("%v %v", env["next"], env["issues"]))
+	if !strings.Contains(mention, "twice") && !strings.Contains(mention, "duplicate") {
+		t.Errorf("refusal should name the duplicate path, got %q", mention)
+	}
+}
+
+func TestReviewScopeDuplicateNameStatusPathRefused(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// The same last-wins collapse lives in the name_status parser — a path
+	// declared twice there is the same garbled paste, refused the same way.
+	env := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id":     1,
+		"numstat":     "10\t0\tx.go",
+		"name_status": "A\tx.go\nA\tx.go"})
+	if env["ok"] != false || env["reason"] != "invalid-argument" {
+		t.Fatalf("duplicate name_status path: want invalid-argument, got: %v", env)
+	}
+	mention := strings.ToLower(fmt.Sprintf("%v %v", env["next"], env["issues"]))
+	if !strings.Contains(mention, "twice") && !strings.Contains(mention, "duplicate") {
+		t.Errorf("refusal should name the duplicate path, got %q", mention)
+	}
+}
+
 func TestTaskReadShowsReviewScopes(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})

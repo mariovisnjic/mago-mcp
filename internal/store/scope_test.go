@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,5 +125,31 @@ func TestScopeTriggerHonorsLeafRoster(t *testing.T) {
 	if _, err := st.db.ExecContext(ctx,
 		`INSERT INTO review_decisions (task_id, round, decision, stage_log_id) VALUES (1, 1, 'ship', ?)`, head); err != nil {
 		t.Fatalf("decision over a satisfied leaf roster should pass the trigger: %v", err)
+	}
+}
+
+// Revise-round security finding: duplicate paths collapse last-wins in the
+// parser maps, so a garbled double-paste whose LAST numstat line removes
+// nothing defeats the A-implies-no-removals cross-check and classes leaf over
+// a hidden modification. Both parsers must refuse a path declared twice; a
+// clean single-path pair still derives leaf (guard against over-refusal).
+func TestDeriveScopeRefusesDuplicatePaths(t *testing.T) {
+	// The reproduced bypass pair: the collapsed removedByPath["x.go"] = 0
+	// hides the first line's 3 removed lines from the cross-check.
+	_, _, _, err := DeriveScope("5\t3\tx.go\n100\t0\tx.go", "A\tx.go")
+	if !errors.Is(err, ErrBadNumstat) {
+		t.Errorf("duplicate numstat path: err = %v, want ErrBadNumstat", err)
+	}
+
+	// The same collapse in the name_status parser.
+	_, _, _, err = DeriveScope("10\t0\tx.go", "A\tx.go\nA\tx.go")
+	if !errors.Is(err, ErrBadNameStatus) {
+		t.Errorf("duplicate name_status path: err = %v, want ErrBadNameStatus", err)
+	}
+
+	// A clean single-path pair still derives leaf.
+	class, _, _, err := DeriveScope("112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go")
+	if err != nil || class != "leaf" {
+		t.Errorf("clean pair: class = %q, err = %v, want leaf with no error", class, err)
 	}
 }

@@ -91,14 +91,21 @@ func isDocsPath(p string) bool {
 //	            unknowable from numstat, so the conservative class wins):
 //	            all three checkers.
 //
-// Security is never dropped when code changes — with one proven exception,
-// the leaf class: an additions-only diff touches no existing file, so it
-// cannot rewire what exists (any wiring must touch an existing file and
-// would defeat the class), validity still judges what the new code does
-// (migrations included — new SQL is still an A file that validity owns), and
-// the leaf caps bound the exposure of what a small pile of new code can
-// carry. The proof is the cross-checked name_status declaration, never an
-// inference from the numstat alone.
+// Security is never dropped when code changes — with one deliberate
+// exception, the leaf class. Additions-only removes the edited-existing-code
+// surface, not every surface: convention-loaded new files still change
+// behavior with no M line — a glob-embedded migration (this repo's
+// go:embed migrations/*.sql auto-executes any new .sql) or an init-bearing
+// Go file runs on arrival. That residual is deliberately carried by the
+// retained seats — validity (the charter owner of migrations and new-code
+// correctness) and coverage (every added line judged against the brief) —
+// plus the drift gate and the 3-file/200-line leaf caps bounding what a pile
+// of new code can carry. The proof is the cross-checked name_status
+// declaration, never an inference from the numstat alone — with one known
+// residual: a name_status mistakenly taken against a different ref can
+// misread an append-only modification as A, and path-set equality catches
+// most such mistakes, not that one. Both declarations are stored verbatim
+// for audit.
 //
 // The derivation is pure and deterministic — same declaration, same roster.
 func DeriveScope(numstat, nameStatus string) (class string, roster []string, why string, err error) {
@@ -125,6 +132,13 @@ func DeriveScope(numstat, nameStatus string) (class string, roster []string, why
 		// which lists a rename as a plain delete + add.
 		if strings.Contains(parts[2], " => ") {
 			return "", nil, "", fmt.Errorf("%w: %q is a rename line — re-run as 'git diff --numstat --no-renames'", ErrBadNumstat, line)
+		}
+		// A path declared twice is a garbled paste (a double-paste, a
+		// concatenation of two runs) — refuse, never classify: the maps
+		// collapse last-wins, and a last line that removes nothing would
+		// defeat the "an A file removed nothing" cross-check below.
+		if _, dup := removedByPath[parts[2]]; dup || binaryByPath[parts[2]] {
+			return "", nil, "", fmt.Errorf("%w: %q declared twice — re-paste a single 'git diff --numstat --no-renames' run", ErrBadNumstat, parts[2])
 		}
 		files++
 		if !isDocsPath(parts[2]) {
@@ -202,6 +216,11 @@ func crossCheckNameStatus(nameStatus string, removedByPath map[string]int, binar
 		}
 		if (status != "A" && status != "M" && status != "D") || len(parts) != 2 || strings.TrimSpace(parts[1]) == "" {
 			return false, false, fmt.Errorf("%w: %q is not a status\\tpath line with status A, M or D", ErrBadNameStatus, line)
+		}
+		// The same last-wins collapse as the numstat map — a duplicate path
+		// is the same garbled paste, refused the same way.
+		if _, dup := statusByPath[parts[1]]; dup {
+			return false, false, fmt.Errorf("%w: %q declared twice — re-paste a single 'git diff --name-status --no-renames' run", ErrBadNameStatus, parts[1])
 		}
 		statusByPath[parts[1]] = status
 		if status != "A" {
