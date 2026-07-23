@@ -12,7 +12,9 @@ import (
 
 // ReviewScope is one recorded diff-shape declaration and the checker roster
 // derived from it. Declared is the verbatim `git diff --numstat` text the
-// closing step pasted — the audit trail behind the derivation. StageLogID is
+// closing step pasted — the audit trail behind the derivation — and
+// NameStatus is the optional companion `git diff --name-status` text ("" when
+// none was declared) that can prove an additions-only diff. StageLogID is
 // the stage head it was declared at: only the newest declaration at the
 // task's CURRENT head scales the roster; a stage move makes it stale and the
 // round falls back to the full roster.
@@ -21,6 +23,7 @@ type ReviewScope struct {
 	Roster     []string `json:"roster"`
 	Why        string   `json:"why"`
 	Declared   string   `json:"declared"`
+	NameStatus string   `json:"name_status"`
 	StageLogID int64    `json:"stage_log_id"`
 	CreatedAt  string   `json:"created_at"`
 }
@@ -29,6 +32,11 @@ type ReviewScope struct {
 // parse as `git diff --numstat` output.
 var ErrBadNumstat = errors.New("numstat did not parse")
 
+// ErrBadNameStatus is returned by RecordScope when the optional name_status
+// declaration does not parse as `git diff --name-status --no-renames` output
+// or does not describe the same diff as the numstat.
+var ErrBadNameStatus = errors.New("name_status did not parse")
+
 // The small-diff thresholds: at most this many files and changed lines
 // (insertions + deletions) for a code diff to drop the coverage seat. The
 // derived roster is RECORDED per round, so changing these later never
@@ -36,6 +44,14 @@ var ErrBadNumstat = errors.New("numstat did not parse")
 const (
 	smallMaxFiles = 3
 	smallMaxLines = 50
+)
+
+// The leaf thresholds: at most this many files and added lines for a proven
+// additions-only code diff to drop the security seat. Same recording rule as
+// the small thresholds: the roster is stored per round, never recomputed.
+const (
+	leafMaxFiles = 3
+	leafMaxLines = 200
 )
 
 // isDocsPath reports whether a changed path carries no executable surface.
@@ -59,23 +75,41 @@ func isDocsPath(p string) bool {
 	return false
 }
 
-// DeriveScope turns verbatim `git diff --numstat` output into a risk class
-// and the checker roster that class requires:
+// DeriveScope turns verbatim `git diff --numstat` output — plus an optional
+// companion `git diff --name-status --no-renames` declaration ("" means none)
+// — into a risk class and the checker roster that class requires:
 //
 //	docs-only — every path is docs: {coverage}; there is no code surface, and
 //	            what remains to judge is the text against the ask.
 //	small     — code, but ≤ smallMaxFiles files and ≤ smallMaxLines changed
 //	            lines: {security, validity}; the drift check (step 10) already
-//	            screened criteria coverage for a diff this size, and security
-//	            is never dropped when code changes.
+//	            screened criteria coverage for a diff this size.
+//	leaf      — code, additions-only: every name_status entry is A, no
+//	            binaries, ≤ leafMaxFiles files and ≤ leafMaxLines added
+//	            lines: {validity, coverage}.
 //	full      — everything else, binary files included (their size is
 //	            unknowable from numstat, so the conservative class wins):
 //	            all three checkers.
 //
+// Security is never dropped when code changes — with one proven exception,
+// the leaf class: an additions-only diff touches no existing file, so it
+// cannot rewire what exists (any wiring must touch an existing file and
+// would defeat the class), validity still judges what the new code does
+// (migrations included — new SQL is still an A file that validity owns), and
+// the leaf caps bound the exposure of what a small pile of new code can
+// carry. The proof is the cross-checked name_status declaration, never an
+// inference from the numstat alone.
+//
 // The derivation is pure and deterministic — same declaration, same roster.
-func DeriveScope(numstat string) (class string, roster []string, why string, err error) {
-	files, lines, binaries := 0, 0, 0
+func DeriveScope(numstat, nameStatus string) (class string, roster []string, why string, err error) {
+	files, lines, added := 0, 0, 0
+	binaries := 0
 	allDocs := true
+	// Per-path facts for the name_status cross-check: removed counts for the
+	// "an A file removed nothing" rule (binaries are skipped — their counts
+	// are unknowable, and the binary class outranks leaf anyway).
+	removedByPath := map[string]int{}
+	binaryByPath := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(numstat), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -98,17 +132,25 @@ func DeriveScope(numstat string) (class string, roster []string, why string, err
 		}
 		if parts[0] == "-" || parts[1] == "-" {
 			binaries++ // git's marker for binary files
+			binaryByPath[parts[2]] = true
 			continue
 		}
-		added, err1 := strconv.Atoi(parts[0])
+		a, err1 := strconv.Atoi(parts[0])
 		removed, err2 := strconv.Atoi(parts[1])
-		if err1 != nil || err2 != nil || added < 0 || removed < 0 {
+		if err1 != nil || err2 != nil || a < 0 || removed < 0 {
 			return "", nil, "", fmt.Errorf("%w: %q has non-numeric counts", ErrBadNumstat, line)
 		}
-		lines += added + removed
+		lines += a + removed
+		added += a
+		removedByPath[parts[2]] = removed
 	}
 	if files == 0 {
 		return "", nil, "", fmt.Errorf("%w: no files declared", ErrBadNumstat)
+	}
+
+	declared, allAdds, err := crossCheckNameStatus(nameStatus, removedByPath, binaryByPath)
+	if err != nil {
+		return "", nil, "", err
 	}
 
 	switch {
@@ -121,19 +163,87 @@ func DeriveScope(numstat string) (class string, roster []string, why string, err
 	case files <= smallMaxFiles && lines <= smallMaxLines:
 		return "small", []string{"security", "validity"},
 			fmt.Sprintf("%d file(s), %d changed line(s) — coverage was already screened by the drift check; security never drops for code", files, lines), nil
+	case declared && allAdds && files <= leafMaxFiles && added <= leafMaxLines:
+		return "leaf", []string{"validity", "coverage"},
+			fmt.Sprintf("%d added file(s), %d added line(s), additions-only — leaf roster: no existing file touched, validity judges the new code, coverage matches it to the brief", files, added), nil
 	default:
 		return "full", append([]string{}, ValidCheckers...),
 			fmt.Sprintf("%d file(s), %d changed line(s) — full roster", files, lines), nil
 	}
 }
 
-// RecordScope derives the roster from the declared numstat and records both
-// at the task's current stage head. Refused when the task is missing
-// (ErrNotFound), closed (ErrTaskClosed), not yet green (ErrNotGreen) or the
-// declaration doesn't parse (ErrBadNumstat). A re-declaration at the same
-// head supersedes — the newest one is what gates, like the drift check.
-func (s *Store) RecordScope(ctx context.Context, id int64, numstat string) (ReviewScope, error) {
-	class, roster, why, err := DeriveScope(numstat)
+// crossCheckNameStatus parses an optional `git diff --name-status
+// --no-renames` declaration and verifies it describes the same diff as the
+// numstat it accompanies: the same path set in both directions, and no A
+// (added) path with removed lines in the numstat. It reports whether a
+// declaration was made at all and, if so, whether every entry is an addition
+// — the leaf class's proof. "" means no declaration: (false, false, nil),
+// and the numstat-only classes stand untouched.
+func crossCheckNameStatus(nameStatus string, removedByPath map[string]int, binaryByPath map[string]bool) (declared, allAdds bool, err error) {
+	nameStatus = strings.TrimSpace(nameStatus)
+	if nameStatus == "" {
+		return false, false, nil
+	}
+
+	statusByPath := map[string]string{}
+	allAdds = true
+	for _, line := range strings.Split(nameStatus, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		status := parts[0]
+		// R### (rename) and C### (copy) statuses mean the declaration was
+		// made without --no-renames — the same refusal, and for the same
+		// reason, as the numstat's " => " lines.
+		if strings.HasPrefix(status, "R") || strings.HasPrefix(status, "C") {
+			return false, false, fmt.Errorf("%w: %q is a rename/copy line — re-run as 'git diff --name-status --no-renames'", ErrBadNameStatus, line)
+		}
+		if (status != "A" && status != "M" && status != "D") || len(parts) != 2 || strings.TrimSpace(parts[1]) == "" {
+			return false, false, fmt.Errorf("%w: %q is not a status\\tpath line with status A, M or D", ErrBadNameStatus, line)
+		}
+		statusByPath[parts[1]] = status
+		if status != "A" {
+			allAdds = false
+		}
+	}
+	if len(statusByPath) == 0 {
+		return false, false, fmt.Errorf("%w: no files declared", ErrBadNameStatus)
+	}
+
+	// Both declarations must describe the same diff — path-set equality in
+	// both directions, and an A (added) file cannot have removed lines.
+	for p, status := range statusByPath {
+		if _, ok := removedByPath[p]; !ok && !binaryByPath[p] {
+			return false, false, fmt.Errorf("%w: the declarations must describe the same diff — %q is in the name_status but not the numstat", ErrBadNameStatus, p)
+		}
+		if status == "A" && !binaryByPath[p] && removedByPath[p] != 0 {
+			return false, false, fmt.Errorf("%w: the declarations must describe the same diff — added file %q has removed lines in the numstat", ErrBadNameStatus, p)
+		}
+	}
+	for p := range removedByPath {
+		if _, ok := statusByPath[p]; !ok {
+			return false, false, fmt.Errorf("%w: the declarations must describe the same diff — %q is in the numstat but not the name_status", ErrBadNameStatus, p)
+		}
+	}
+	for p := range binaryByPath {
+		if _, ok := statusByPath[p]; !ok {
+			return false, false, fmt.Errorf("%w: the declarations must describe the same diff — %q is in the numstat but not the name_status", ErrBadNameStatus, p)
+		}
+	}
+	return true, allAdds, nil
+}
+
+// RecordScope derives the roster from the declared numstat — plus the
+// optional name_status companion ("" means none) — and records all of it at
+// the task's current stage head. Refused when the task is missing
+// (ErrNotFound), closed (ErrTaskClosed), not yet green (ErrNotGreen) or a
+// declaration doesn't parse (ErrBadNumstat, ErrBadNameStatus). A
+// re-declaration at the same head supersedes — the newest one is what gates,
+// like the drift check.
+func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus string) (ReviewScope, error) {
+	class, roster, why, err := DeriveScope(numstat, nameStatus)
 	if err != nil {
 		return ReviewScope{}, err
 	}
@@ -153,8 +263,8 @@ func (s *Store) RecordScope(ctx context.Context, id int64, numstat string) (Revi
 	}
 
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO review_scopes (task_id, stage_log_id, class, why, declared) VALUES (?, ?, ?, ?, ?)`,
-		id, head, class, why, numstat)
+		`INSERT INTO review_scopes (task_id, stage_log_id, class, why, declared, name_status) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, head, class, why, numstat, nameStatus)
 	if err != nil {
 		return ReviewScope{}, err
 	}
@@ -169,7 +279,7 @@ func (s *Store) RecordScope(ctx context.Context, id int64, numstat string) (Revi
 		}
 	}
 
-	sc := ReviewScope{Class: class, Roster: roster, Why: why, Declared: numstat, StageLogID: head}
+	sc := ReviewScope{Class: class, Roster: roster, Why: why, Declared: numstat, NameStatus: nameStatus, StageLogID: head}
 	if err := tx.QueryRowContext(ctx,
 		`SELECT created_at FROM review_scopes WHERE id = ?`, scopeID).Scan(&sc.CreatedAt); err != nil {
 		return ReviewScope{}, err
@@ -240,7 +350,7 @@ func (s *Store) RequiredRosterCurrent(ctx context.Context, id int64) ([]string, 
 // ScopeLog returns a task's scope declarations in the order they were made.
 func (s *Store) ScopeLog(ctx context.Context, id int64) ([]ReviewScope, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT s.id, s.class, s.why, s.declared, s.stage_log_id, s.created_at
+		SELECT s.id, s.class, s.why, s.declared, s.name_status, s.stage_log_id, s.created_at
 		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, id)
 	if err != nil {
 		return nil, err
@@ -252,7 +362,7 @@ func (s *Store) ScopeLog(ctx context.Context, id int64) ([]ReviewScope, error) {
 	for rows.Next() {
 		var sc ReviewScope
 		var scopeID int64
-		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &sc.Declared, &sc.StageLogID, &sc.CreatedAt); err != nil {
+		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &sc.Declared, &sc.NameStatus, &sc.StageLogID, &sc.CreatedAt); err != nil {
 			return nil, err
 		}
 		scopes = append(scopes, sc)

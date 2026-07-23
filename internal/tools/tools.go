@@ -96,7 +96,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_scope",
-		Description: "Declare the lane diff's shape (verbatim `git diff --numstat --no-renames` output) and get back the derived checker roster for the round: docs-only → coverage; small code diff → security + validity; else all three. Recorded at the current stage head; no declaration means the full roster.",
+		Description: "Declare the lane diff's shape (verbatim `git diff --numstat --no-renames` output; optionally the matching `git diff --name-status --no-renames` as name_status) and get back the derived checker roster for the round: docs-only → coverage; small code diff → security + validity; additions-only code diff proven by name_status → validity + coverage (leaf); else all three. Recorded at the current stage head; no declaration means the full roster.",
 	}, h.reviewScope)
 
 	mcp.AddTool(server, &mcp.Tool{

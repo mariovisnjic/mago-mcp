@@ -90,8 +90,10 @@ always-visible home for the lane link; chat replies stay the fallback.
   1. Declare the diff shape with `review_scope` (paste the verbatim
      `git diff --numstat --no-renames main` of the lane) — the server derives and records
      the round's roster: docs-only → coverage; small code diff → security +
-     validity; anything else (binary included) → all three. No declaration
-     means all three.
+     validity; additions-only code diff (declare
+     `git diff --name-status --no-renames main` too; ≤ 3 new files, ≤ 200
+     added lines) → validity + coverage; anything else (binary included) →
+     all three. No declaration means all three.
   2. Run the drift check — a cheap read of the lane's diff against the
      task's `brief` (criteria coverage, scope, test fidelity) — and record it
      with `drift_check`. A pass unlocks `review_report` — and stays required

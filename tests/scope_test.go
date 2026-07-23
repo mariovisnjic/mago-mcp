@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -12,7 +13,14 @@ import (
 // validity (drift already screened criteria coverage); anything else, binary
 // included, → all three — and review_close requires exactly that roster at
 // the current head. Fail-safe: no declaration means the full roster; a stage
-// move makes a declaration stale.
+// move makes a declaration stale. Roadmap step 34 adds the leaf class: an
+// optional second declaration, name_status (verbatim `git diff --name-status
+// --no-renames`), cross-checked against the numstat (same path set both
+// directions, every A path's removed count 0), proves an additions-only code
+// diff — every entry status A, no binaries, ≤ 3 files, ≤ 200 added lines —
+// and drops the security seat: class "leaf", roster validity + coverage.
+// Precedence: docs-only > binary (full) > small > leaf > full; without
+// name_status today's classes stay byte-identical.
 
 func TestReviewScopeRequiresGreen(t *testing.T) {
 	cs := newTestClient(t)
@@ -283,6 +291,232 @@ func TestReviewScopeValidation(t *testing.T) {
 		if env["ok"] != false || env["reason"] != "invalid-argument" {
 			t.Errorf("%s: want invalid-argument, got: %v", name, env)
 		}
+	}
+}
+
+func TestReviewScopeLeafAdditionsOnly(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+
+	scope := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id":     1,
+		"numstat":     "112\t0\tpuzzles/day7.go",
+		"name_status": "A\tpuzzles/day7.go"})
+	if scope["ok"] != true || scope["class"] != "leaf" {
+		t.Fatalf("additions-only scope: want class leaf, got %v", scope)
+	}
+	roster, _ := scope["roster"].([]any)
+	if len(roster) != 2 || roster[0] != "validity" || roster[1] != "coverage" {
+		t.Fatalf("leaf roster = %v, want [validity coverage]", scope["roster"])
+	}
+	if why, _ := scope["why"].(string); !strings.Contains(why, "additions-only") {
+		t.Errorf("leaf why should say additions-only, got %q", scope["why"])
+	}
+
+	// The reduced round completes without security.
+	driftPass(t, cs, 1)
+	for _, c := range []string{"validity", "coverage"} {
+		env := callEnvelope(t, cs, "review_report", map[string]any{
+			"task_id": 1, "checker": c, "verdict": "pass", "report": "no findings"})
+		if env["ok"] != true {
+			t.Fatalf("review_report %s not ok: %v", c, env)
+		}
+	}
+	callEnvelope(t, cs, "review_consolidate", map[string]any{
+		"task_id": 1, "proposal": "ship", "report": "leaf round; both reports clean"})
+	closed := callEnvelope(t, cs, "review_close", map[string]any{
+		"task_id": 1, "decision": "ship", "notes": "leaf round"})
+	if closed["ok"] != true {
+		t.Fatalf("leaf close with validity+coverage should succeed: %v", closed)
+	}
+	done := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "completed"})
+	if done["ok"] != true {
+		t.Fatalf("complete after leaf ship should succeed: %v", done)
+	}
+}
+
+func TestReviewScopeLeafIncompleteWithoutCoverage(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	scope := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id":     1,
+		"numstat":     "112\t0\tpuzzles/day7.go",
+		"name_status": "A\tpuzzles/day7.go"})
+	if scope["ok"] != true || scope["class"] != "leaf" {
+		t.Fatalf("leaf scope: got %v", scope)
+	}
+	callEnvelope(t, cs, "review_report", map[string]any{
+		"task_id": 1, "checker": "validity", "verdict": "pass", "report": "no findings"})
+
+	env := callEnvelope(t, cs, "review_close", map[string]any{"task_id": 1, "decision": "ship"})
+	if env["ok"] != false || env["reason"] != "incomplete-review" {
+		t.Fatalf("leaf close with validity alone: want incomplete-review, got: %v", env)
+	}
+	next, _ := env["next"].(string)
+	if !strings.Contains(next, "coverage") {
+		t.Errorf("refusal should name the missing coverage seat, got %q", next)
+	}
+	if strings.Contains(next, "security") {
+		t.Errorf("security is not in the leaf roster — the refusal must not demand it, got %q", next)
+	}
+}
+
+func TestReviewScopeLeafRequiresNameStatus(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// The same additions-only numstat WITHOUT the name_status declaration
+	// cannot prove additions-only — today's size rules stand: 112 changed
+	// lines is over the small cap, so the class is full.
+	scope := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id": 1, "numstat": "112\t0\tpuzzles/day7.go"})
+	if scope["ok"] != true || scope["class"] != "full" {
+		t.Fatalf("no name_status: want class full, got %v", scope)
+	}
+	roster, _ := scope["roster"].([]any)
+	if len(roster) != 3 {
+		t.Fatalf("no-name_status roster = %v, want the full trio", scope["roster"])
+	}
+	if why, _ := scope["why"].(string); !strings.Contains(why, "file(s)") || !strings.Contains(why, "full roster") {
+		t.Errorf("why should keep today's size shape, got %q", scope["why"])
+	}
+}
+
+func TestReviewScopeLeafCap(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// All additions, but 250 added lines is over the 200 leaf cap → full.
+	scope := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id":     1,
+		"numstat":     "90\t0\ta.go\n90\t0\tb.go\n70\t0\tc.go",
+		"name_status": "A\ta.go\nA\tb.go\nA\tc.go"})
+	if scope["ok"] != true || scope["class"] != "full" {
+		t.Fatalf("250 added lines is over the leaf cap: want class full, got %v", scope)
+	}
+}
+
+func TestReviewScopeLeafDefeatedByModification(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// One modified file poisons the additions-only claim — the size rules
+	// stand (80 changed lines across 2 files → full) and security stays.
+	scope := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id":     1,
+		"numstat":     "77\t0\tinternal/tools/newtool.go\n3\t0\tinternal/tools/tools.go",
+		"name_status": "A\tinternal/tools/newtool.go\nM\tinternal/tools/tools.go"})
+	if scope["ok"] != true || scope["class"] != "full" {
+		t.Fatalf("an M entry must defeat leaf: want class full, got %v", scope)
+	}
+	if roster := fmt.Sprintf("%v", scope["roster"]); !strings.Contains(roster, "security") {
+		t.Errorf("roster = %v, want security kept", scope["roster"])
+	}
+}
+
+func TestReviewScopeLeafDocsStayDocs(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// An all-A docs diff is still docs-only — the docs class outranks leaf.
+	scope := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id":     1,
+		"numstat":     "10\t0\tnotes/readme.md",
+		"name_status": "A\tnotes/readme.md"})
+	if scope["ok"] != true || scope["class"] != "docs-only" {
+		t.Fatalf("all-A docs diff: want class docs-only, got %v", scope)
+	}
+	roster, _ := scope["roster"].([]any)
+	if len(roster) != 1 || roster[0] != "coverage" {
+		t.Fatalf("docs-only roster = %v, want [coverage]", scope["roster"])
+	}
+}
+
+func TestReviewScopeLeafSmallStaysSmall(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// Within the small thresholds the small class outranks leaf — security
+	// never drops for a diff small already covers.
+	scope := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id":     1,
+		"numstat":     "30\t0\tx/y.go",
+		"name_status": "A\tx/y.go"})
+	if scope["ok"] != true || scope["class"] != "small" {
+		t.Fatalf("30-line all-A code diff: want class small, got %v", scope)
+	}
+	roster, _ := scope["roster"].([]any)
+	if len(roster) != 2 || roster[0] != "security" || roster[1] != "validity" {
+		t.Fatalf("small roster = %v, want [security validity]", scope["roster"])
+	}
+}
+
+func TestReviewScopeNameStatusMismatch(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// The two declarations must describe the same diff — a path-set mismatch
+	// is refused, never classified.
+	env := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id": 1, "numstat": "5\t0\ta.go", "name_status": "A\tb.go"})
+	if env["ok"] != false || env["reason"] != "invalid-argument" {
+		t.Fatalf("path-set mismatch: want invalid-argument, got: %v", env)
+	}
+	if mention := fmt.Sprintf("%v %v", env["next"], env["issues"]); !strings.Contains(mention, "same diff") {
+		t.Errorf("refusal should say both declarations must describe the same diff, got %q", mention)
+	}
+}
+
+func TestReviewScopeNameStatusRenameRefused(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// Rename statuses (R100, C75) mean the declaration wasn't made with
+	// --no-renames — refused and steered, never classified.
+	env := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id":     1,
+		"numstat":     "1\t1\tnew.go",
+		"name_status": "R100\told.go\tnew.go"})
+	if env["ok"] != false || env["reason"] != "invalid-argument" {
+		t.Fatalf("rename status line: want invalid-argument, got: %v", env)
+	}
+	if next, _ := env["next"].(string); !strings.Contains(next, "--no-renames") {
+		t.Errorf("rename refusal should steer to --no-renames, got %q", next)
+	}
+}
+
+func TestReviewScopeLeafBinaryStaysFull(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	toGreen(t, cs, 1)
+	driftPass(t, cs, 1)
+
+	// A binary's size is unknowable from numstat — the conservative full
+	// class wins even when the file is a pure addition.
+	scope := callEnvelope(t, cs, "review_scope", map[string]any{
+		"task_id":     1,
+		"numstat":     "-\t-\tassets/img.png",
+		"name_status": "A\tassets/img.png"})
+	if scope["ok"] != true || scope["class"] != "full" {
+		t.Fatalf("binary addition: want class full, got %v", scope)
 	}
 }
 

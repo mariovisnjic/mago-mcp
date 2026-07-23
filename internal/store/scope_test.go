@@ -42,7 +42,7 @@ func TestScopeTriggerAllowsReducedRoster(t *testing.T) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()
 
-	if _, err := st.RecordScope(ctx, 1, "2\t1\tREADME.md"); err != nil {
+	if _, err := st.RecordScope(ctx, 1, "2\t1\tREADME.md", ""); err != nil {
 		t.Fatalf("record docs-only scope: %v", err)
 	}
 	if _, _, err := st.RecordReview(ctx, 1, "coverage", "pass", "doc ok"); err != nil {
@@ -68,7 +68,7 @@ func TestScopeTriggerRefusesMissingRequired(t *testing.T) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()
 
-	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go"); err != nil {
+	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", ""); err != nil {
 		t.Fatalf("record small scope: %v", err)
 	}
 	if _, _, err := st.RecordReview(ctx, 1, "security", "pass", "no findings"); err != nil {
@@ -83,5 +83,46 @@ func TestScopeTriggerRefusesMissingRequired(t *testing.T) {
 		`INSERT INTO review_decisions (task_id, round, decision, stage_log_id) VALUES (1, 1, 'ship', ?)`, head)
 	if err == nil || !strings.Contains(err.Error(), "review gate") {
 		t.Fatalf("decision missing a required checker: err = %v, want the review-gate refusal", err)
+	}
+}
+
+// The leaf class (roadmap step 34: additions-only, proven by a name_status
+// declaration cross-checked against the numstat) drops the security seat —
+// the same swapped trigger must honor its recorded validity + coverage
+// roster: refuse the decision while coverage is missing, pass it once both
+// reports are in.
+func TestScopeTriggerHonorsLeafRoster(t *testing.T) {
+	st := scopedGreenTask(t)
+	ctx := context.Background()
+
+	if _, err := st.RecordScope(ctx, 1, "112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go"); err != nil {
+		t.Fatalf("record leaf scope: %v", err)
+	}
+	if _, _, err := st.RecordReview(ctx, 1, "validity", "pass", "no findings"); err != nil {
+		t.Fatalf("record validity report: %v", err)
+	}
+	head, err := st.StageHead(ctx, 1)
+	if err != nil {
+		t.Fatalf("stage head: %v", err)
+	}
+	// coverage is required by the leaf roster and missing — refused.
+	_, err = st.db.ExecContext(ctx,
+		`INSERT INTO review_decisions (task_id, round, decision, stage_log_id) VALUES (1, 1, 'ship', ?)`, head)
+	if err == nil || !strings.Contains(err.Error(), "review gate") {
+		t.Fatalf("decision missing coverage: err = %v, want the review-gate refusal", err)
+	}
+
+	// validity + coverage satisfy a leaf round — no security seat needed —
+	// for the consolidation (whose trigger walks the same reduced roster)
+	// and then, straight into the table, for the decision.
+	if _, _, err := st.RecordReview(ctx, 1, "coverage", "pass", "brief covered"); err != nil {
+		t.Fatalf("record coverage report: %v", err)
+	}
+	if _, _, err := st.RecordConsolidation(ctx, 1, "ship", "leaf roster clean"); err != nil {
+		t.Fatalf("consolidation over a satisfied leaf roster should land: %v", err)
+	}
+	if _, err := st.db.ExecContext(ctx,
+		`INSERT INTO review_decisions (task_id, round, decision, stage_log_id) VALUES (1, 1, 'ship', ?)`, head); err != nil {
+		t.Fatalf("decision over a satisfied leaf roster should pass the trigger: %v", err)
 	}
 }
