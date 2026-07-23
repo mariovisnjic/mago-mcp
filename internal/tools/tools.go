@@ -81,12 +81,12 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_update",
-		Description: "Update a task's subject and/or status by id. Omitted fields are left unchanged. Completing a task requires stage 'green' — see task_advance.",
+		Description: "Update a task's subject and/or status by id. Omitted fields are left unchanged. Completing a task requires stage 'green' plus a shipped review round — see task_advance and review_close.",
 	}, h.taskUpdate)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_advance",
-		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green.",
+		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round.",
 	}, h.taskAdvance)
 
 	mcp.AddTool(server, &mcp.Tool{

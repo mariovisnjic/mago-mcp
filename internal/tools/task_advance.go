@@ -50,13 +50,25 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 	}
 
 	var next string
+	var issues []string
 	switch stage {
 	case "design":
 		next = "write failing tests, run them, and task_advance to 'red' with the failing output"
 	case "red":
 		next = "implement the minimum code to make the tests pass, then task_advance to 'green' with the passing output"
 	case "green":
-		next = "complete the task with task_update status=completed, or task_advance back to 'red' with new failing tests for another cycle"
+		// The hint is derived from the store, not remembered: mechanically
+		// ShipCurrent is false right after an advance (the advance itself
+		// voids any prior ship), but deriving it means the hint can never
+		// lie. A derivation error degrades the reply — the advance already
+		// landed, so the hint falls back to the protocol walk and the error
+		// surfaces in issues.
+		shipped, shipErr := h.store.ShipCurrent(ctx, task.ID)
+		if shipErr != nil {
+			shipped = false
+			issues = append(issues, shipErr.Error())
+		}
+		next = greenNext(shipped)
 	}
 	env := reply.Envelope{
 		"task_id": task.ID,
@@ -64,6 +76,9 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 		"name":    task.DisplayName(),
 		"status":  task.Status,
 		"stage":   task.Stage,
+	}
+	if len(issues) > 0 {
+		env["issues"] = issues
 	}
 	// The lane's live view travels with every stage move, so the clickable
 	// link is never more than one reply away.

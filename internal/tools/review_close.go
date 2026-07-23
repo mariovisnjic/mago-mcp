@@ -51,7 +51,10 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 
-	next := "review shipped — complete the task with task_update status=completed"
+	// A recorded ship IS a current-head ship — CloseReview lands at the
+	// current stage head — so the shipped reply is the one place the
+	// completion-unlocked wording is true.
+	next := greenNext(true)
 	if decision == "revise" {
 		next = "make the changes (task_advance green→red for a new TDD cycle if code changes), then run a fresh review round"
 	}

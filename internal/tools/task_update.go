@@ -74,7 +74,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		if !shipped {
 			return reply.Emit(reply.Fail(
 				"review-gate",
-				"run the close protocol on the current code: record security, validity, and coverage reports with review_report, then review_close — a 'ship' decision made after the last stage change unlocks completion",
+				greenCloseProtocol,
 				fmt.Sprintf("task %d has no ship decision on its current code", in.TaskID),
 			))
 		}
