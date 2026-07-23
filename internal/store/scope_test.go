@@ -147,6 +147,15 @@ func TestDeriveScopeRefusesDuplicatePaths(t *testing.T) {
 		t.Errorf("duplicate name_status path: err = %v, want ErrBadNameStatus", err)
 	}
 
+	// A binary-first duplicate is caught only by the guard's binaryByPath
+	// arm: removedByPath is populated for text lines, so the second (text)
+	// line's path is already in binaryByPath but not removedByPath. Without
+	// that arm the pair silently classes 'full' instead of refusing.
+	_, _, _, err = DeriveScope("-\t-\tx.go\n10\t0\tx.go", "")
+	if !errors.Is(err, ErrBadNumstat) {
+		t.Errorf("binary-first duplicate numstat path: err = %v, want ErrBadNumstat", err)
+	}
+
 	// A clean single-path pair still derives leaf.
 	class, _, _, err := DeriveScope("112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go")
 	if err != nil || class != "leaf" {
