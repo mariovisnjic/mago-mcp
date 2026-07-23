@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -69,5 +70,17 @@ func TestDispatchCloseNotFound(t *testing.T) {
 	env := callEnvelope(t, cs, "dispatch_close", map[string]any{"dispatch_id": 999})
 	if env["ok"] != false || env["reason"] != "not-found" {
 		t.Fatalf("dispatch_close on a missing dispatch: want not-found, got: %v", env)
+	}
+}
+
+// TestDispatchOpenRejectsLongLabel: the label is a chip caption, not a report,
+// so it is capped far tighter than the shared 64KB free-text limit.
+func TestDispatchOpenRejectsLongLabel(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+	long := strings.Repeat("a", 201)
+	env := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": long})
+	if env["ok"] != false || env["reason"] != "invalid-argument" {
+		t.Fatalf("dispatch_open with a 201-byte label: want invalid-argument, got: %v", env)
 	}
 }

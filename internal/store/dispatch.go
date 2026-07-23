@@ -15,6 +15,19 @@ type Dispatch struct {
 	StartedAt string `json:"started_at"`
 }
 
+// maxOpenDispatches bounds a task's simultaneously-open dispatches. It sits far
+// above the ~7-9 a real task ever spawns (investigate, tdd-red, green, the
+// three review seats, the consolidator), so it never trips legitimate parallel
+// work — it is a runaway backstop: without it a buggy open-without-close loop
+// would grow the dashboard chips and the ETag hash input unboundedly on every
+// poll. Each open row's chip/ETag line is already bounded by the tool's label
+// cap; this bounds their count.
+const maxOpenDispatches = 64
+
+// ErrTooManyDispatches is returned by OpenDispatch when a task already has
+// maxOpenDispatches open — close finished ones with CloseDispatch first.
+var ErrTooManyDispatches = errors.New("too many open dispatches for the task")
+
 // OpenDispatch records a running build subagent for a task and returns the new
 // dispatch id, all in one transaction. It refuses a missing task (ErrNotFound)
 // and a closed task (ErrTaskClosed — completed OR abandoned): a dispatch tracks
@@ -37,6 +50,15 @@ func (s *Store) OpenDispatch(ctx context.Context, taskID int64, label string) (i
 	}
 	if status == "completed" || status == "abandoned" {
 		return 0, ErrTaskClosed
+	}
+
+	var open int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM dispatches WHERE task_id = ? AND ended_at IS NULL`, taskID).Scan(&open); err != nil {
+		return 0, err
+	}
+	if open >= maxOpenDispatches {
+		return 0, ErrTooManyDispatches
 	}
 
 	res, err := tx.ExecContext(ctx,

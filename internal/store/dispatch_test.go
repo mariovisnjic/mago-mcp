@@ -97,3 +97,40 @@ func TestDispatchStore(t *testing.T) {
 		t.Errorf("close missing dispatch: err = %v, want ErrNotFound", err)
 	}
 }
+
+// TestOpenDispatchCeiling: a task's open dispatches are bounded — a runaway
+// loop of opens without closes is refused past the ceiling, and closing one
+// frees a slot again (the ceiling counts only OPEN rows).
+func TestOpenDispatchCeiling(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	if _, err := st.CreateTask(ctx, "x", "", ""); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	var firstID int64
+	for i := 0; i < maxOpenDispatches; i++ {
+		id, err := st.OpenDispatch(ctx, 1, "seat")
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		if i == 0 {
+			firstID = id
+		}
+	}
+	// The ceiling-plus-one open is refused.
+	if _, err := st.OpenDispatch(ctx, 1, "one too many"); !errors.Is(err, ErrTooManyDispatches) {
+		t.Fatalf("open past the ceiling: err = %v, want ErrTooManyDispatches", err)
+	}
+	// Closing one frees a slot.
+	if err := st.CloseDispatch(ctx, firstID); err != nil {
+		t.Fatalf("close one: %v", err)
+	}
+	if _, err := st.OpenDispatch(ctx, 1, "now there is room"); err != nil {
+		t.Fatalf("open after freeing a slot: %v", err)
+	}
+}

@@ -10,10 +10,15 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// maxLabelBytes caps the dispatch label. It is a chip caption, not a report,
+// so it is bounded far tighter than the shared maxTextBytes free-text limit —
+// a caption keeps the dashboard chip and the ETag hash input small.
+const maxLabelBytes = 200
+
 // dispatchOpenInput is the argument schema for dispatch_open.
 type dispatchOpenInput struct {
 	TaskID int64  `json:"task_id" jsonschema:"id of the task the subagent works on"`
-	Label  string `json:"label" jsonschema:"a short label for the dispatched subagent — e.g. investigate, tdd-red, green, review:security, review:validity, review:coverage, consolidator"`
+	Label  string `json:"label" jsonschema:"a short label (max 200 bytes) for the dispatched subagent — e.g. investigate, tdd-red, green, review:security, review:validity, review:coverage, consolidator"`
 }
 
 // dispatchOpen records a running build subagent for a task and returns its id.
@@ -26,8 +31,8 @@ func (h *handlers) dispatchOpen(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if label == "" {
 		return reply.Emit(reply.Fail("invalid-argument", "include a label — it names the running subagent on the dashboard chip", "label is required"))
 	}
-	if tooLong(label) {
-		return reply.Emit(reply.Fail("invalid-argument", "keep the label short — it's a chip caption, not a report", "label exceeds the 64KB limit"))
+	if len(label) > maxLabelBytes {
+		return reply.Emit(reply.Fail("invalid-argument", "keep the label short — it's a chip caption, not a report", "label exceeds 200 bytes"))
 	}
 
 	id, err := h.store.OpenDispatch(ctx, in.TaskID, label)
@@ -36,6 +41,8 @@ func (h *handlers) dispatchOpen(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return reply.Emit(reply.NotFound(in.TaskID))
 	case errors.Is(err, store.ErrTaskClosed):
 		return reply.Emit(reply.Fail("task-closed", "a closed task has no in-flight work — reopen with task_update status=in_progress if this is deliberate", err.Error()))
+	case errors.Is(err, store.ErrTooManyDispatches):
+		return reply.Emit(reply.Fail("too-many-dispatches", "close finished dispatches with dispatch_close — a task shouldn't have this many agents open at once", err.Error()))
 	case err != nil:
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
