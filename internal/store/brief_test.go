@@ -72,3 +72,36 @@ func TestAmendBriefStore(t *testing.T) {
 		t.Errorf("amend missing task: err = %v, want ErrNotFound", err)
 	}
 }
+
+// TestBriefAddendaUniqueSeq proves the (task_id, seq) invariant AmendBrief
+// assumes is enforced by the SCHEMA, not just by the single-writer topology:
+// a duplicate (task_id, seq) row is refused at the DB level even on a
+// straight-SQL insert that bypasses AmendBrief's MAX(seq)+1 computation.
+func TestBriefAddendaUniqueSeq(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+
+	if _, err := st.CreateTask(ctx, "x", "seed", ""); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	// AmendBrief's normal path still works: seq 1 then 2, no regression.
+	if seq, err := st.AmendBrief(ctx, 1, "add one"); err != nil || seq != 1 {
+		t.Fatalf("amend one: seq=%d err=%v, want 1/nil", seq, err)
+	}
+	if seq, err := st.AmendBrief(ctx, 1, "add two"); err != nil || seq != 2 {
+		t.Fatalf("amend two: seq=%d err=%v, want 2/nil", seq, err)
+	}
+
+	// A straight-SQL duplicate (task_id, seq) — the collision a second writer
+	// could produce in the narrow window AmendBrief's tx does not serialize —
+	// must be refused by the schema, not silently stored.
+	_, err = st.db.ExecContext(ctx,
+		`INSERT INTO brief_addenda (task_id, seq, text) VALUES (1, 1, 'dup')`)
+	if err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		t.Fatalf("duplicate (task_id, seq) insert: err = %v, want a UNIQUE constraint failure", err)
+	}
+}
