@@ -141,3 +141,15 @@ always-visible home for the lane link; chat replies stay the fallback.
   paraphrased claims are dropped by the checker itself. Exception: the
   security checker never self-drops — it reports everything ranked and the
   consolidator triages.
+- Worktree hygiene — build and verify in a scratch copy, never the lane: a
+  checker or build agent that runs `go build`, `go test -c`, or
+  revert-verification (`git show main:file > file`; re-run; restore) does it in
+  a THROWAWAY copy (`cp -r` the lane to a scratch dir), NEVER in the shared lane
+  worktree. Stray build artifacts left in the lane are what force
+  `git worktree remove --force` at close, and parallel checkers mutating the
+  lane race each other. Correspondingly, a `git worktree remove` refusal on
+  untracked files at lane close is the debris backstop, not a nuisance: inspect
+  them first — they are a build/checker artifact that escaped scratch isolation
+  — and only `--force` once you've confirmed there is no un-committed real work.
+  The server stays git-blind (it never runs git), so this is discipline the
+  lead and its agents keep, not a gate the server enforces.
