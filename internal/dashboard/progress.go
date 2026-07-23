@@ -14,6 +14,14 @@ type checkerChip struct {
 	State string // pass | fail | pending | stale
 }
 
+// dispatchChip is one running build subagent, rendered as an 'agent running'
+// chip. It carries only the label — the chip renders at any stage (it is not
+// green-gated like the checker chips), so it closes the one-step lag between
+// the step tracker and the live diff.
+type dispatchChip struct {
+	Label string
+}
+
 // failView is one denying checker and its reason, shown in the revise banner.
 type failView struct {
 	Checker string

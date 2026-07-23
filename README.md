@@ -37,7 +37,10 @@ Watch it happen on the dashboard: the live git-diff updates in real time as a
 subagent writes code in the lane's worktree. (The step-tracker reflects the
 last *completed* stage — a stage is recorded when it finishes, with its
 evidence — so it trails the in-flight work by one step; the diff is the live
-signal.)
+signal.) An **agent-running chip** covers the stages the diff doesn't: the lead
+records each spawned subagent (`dispatch_open`) and clears it on the completion
+wake-up (`dispatch_close`), so stage-less work that writes no code — investigate
+and the parallel review seats — is visible while it runs.
 
 ## Build & run
 

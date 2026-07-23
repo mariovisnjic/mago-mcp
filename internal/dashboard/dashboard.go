@@ -37,12 +37,13 @@ func New(st *store.Store) *Server {
 }
 
 type laneView struct {
-	Task   store.Task
-	Steps  []stepView    // the per-lane step tracker, rendered above the diff
-	Chips  []checkerChip // checker states while the lane sits at review
-	Revise *reviseView   // why the lane looped back, when the last round said revise
-	Files  []fileDiff
-	Err    string // non-empty if git failed for this worktree
+	Task       store.Task
+	Steps      []stepView     // the per-lane step tracker, rendered above the diff
+	Chips      []checkerChip  // checker states while the lane sits at review
+	Dispatches []dispatchChip // running build subagents ('agent running' chips), at any stage
+	Revise     *reviseView    // why the lane looped back, when the last round said revise
+	Files      []fileDiff
+	Err        string // non-empty if git failed for this worktree
 }
 
 type pageData struct {
@@ -85,8 +86,24 @@ func (s *Server) snapshot() (pageData, error) {
 		if err != nil {
 			return pageData{}, err
 		}
+		// Active dispatches render as 'agent running' chips at any stage, and
+		// they feed the fingerprint (so a chip appearing/clearing busts the
+		// ETag). Read once here and reuse for both the chips and the ETag line.
+		active, err := s.store.ActiveDispatches(context.Background(), t.ID)
+		if err != nil {
+			return pageData{}, err
+		}
+		v.Dispatches = make([]dispatchChip, 0, len(active))
+		for _, d := range active {
+			v.Dispatches = append(v.Dispatches, dispatchChip{Label: d.Label})
+		}
 		v.Steps, v.Chips, v.Revise = laneProgress(t, head, driftPassed, roster, reports, consolidations, decisions)
 		fmt.Fprintf(h, "H%d|DR%v|RO%s\n", head, driftPassed, strings.Join(roster, ","))
+		for _, d := range active {
+			// %q the label so a value carrying the pipe/newline delimiter can't
+			// alias a field boundary in the hash input.
+			fmt.Fprintf(h, "AD%d|%q\n", d.ID, d.Label)
+		}
 		for _, r := range reports {
 			fmt.Fprintf(h, "R%d|%s|%s|%d\n", r.Round, r.Checker, r.Verdict, r.StageLogID)
 		}
@@ -184,6 +201,7 @@ const templates = `
   .checker.pass, .checker.ship { color: #7ee787; border-color: #7ee787; }
   .checker.fail, .checker.revise { color: #ff7b72; border-color: #ff7b72; }
   .checker.stale { color: #d29922; border-color: #d29922; }
+  .running { padding: .02rem .55rem; border: 1px solid #d29922; border-radius: 999px; color: #d29922; }
   .revise { border: 1px solid #ff7b72; border-radius: 6px; padding: .5rem .75rem; margin: .4rem 0; background: rgba(255,123,114,.08); font-size: .85rem; }
   .revise details { margin: .3rem 0 0; }
   .revise summary { cursor: pointer; color: #ff7b72; }
@@ -246,6 +264,7 @@ const templates = `
   <h2>{{.Task.DisplayName}} <span class="muted">#{{.Task.ID}}</span> — {{.Task.Subject}} <span class="muted">({{.Task.Status}})</span> <span class="stage {{.Task.Stage}}">{{.Task.Stage}}</span></h2>
   <div class="muted"><span class="branch">{{.Task.Branch}}</span> · {{.Task.WorktreePath}}</div>
   <div class="steps">{{range $i, $s := .Steps}}{{if $i}}<span class="arrow">→</span>{{end}}<span class="step {{$s.Class}}">{{$s.Name}}</span>{{end}}</div>
+  {{if .Dispatches}}<div class="chips">{{range .Dispatches}}<span class="running">▶ {{.Label}}</span>{{end}}</div>{{end}}
   {{if .Chips}}<div class="chips">{{range .Chips}}<span class="checker {{.State}}">{{.Name}}</span>{{end}}</div>{{end}}
   {{if .Revise}}
   <div class="revise">

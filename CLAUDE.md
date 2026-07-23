@@ -81,9 +81,16 @@ always-visible home for the lane link; chat replies stay the fallback.
   step-tracker, though, reflects the last COMPLETED stage: `task_advance`
   records a transition at completion (it carries the stage's evidence), so
   while a subagent works toward the next stage the tracker still shows the
-  previous one — a one-step lag the live diff covers. An explicit
-  "agent running" chip would close that lag but is deliberately deferred (it
-  needs a store-backed dispatch record; add it only if the lag proves worth it).
+  previous one — a one-step lag the live diff covers. The agent-running chip
+  now closes that lag: `dispatch_open` records a running subagent (a
+  store-backed dispatch row) and the dashboard renders each open row as an
+  'agent running' chip at any stage, so stage-less work (investigate, the
+  parallel review seats) is visible even before a `task_advance` lands. The
+  lead opens on spawn and closes with `dispatch_close` on the completion
+  wake-up so the chip clears; close works regardless of the task's status, so a
+  late wake-up can clear a dangling chip. A dangling chip (an agent that died
+  without a close) is cosmetic — a completed/abandoned task is off the
+  dashboard anyway (`ListLanes` filters `in_progress`).
 - Every task ends with a review round, enforced by the server (a DB trigger
   refuses completion without a shipped round). The close protocol, run by the
   closing step (the lead session) once the task is green and before merging:

@@ -90,6 +90,16 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.taskAmendBrief)
 
 	mcp.AddTool(server, &mcp.Tool{
+		Name:        "dispatch_open",
+		Description: "Record a running build subagent for a task and return its id — the lead calls it when it spawns a background subagent. While the row is open the dashboard shows an 'agent running' chip, so stage-less work (investigate, the review seats) is visible. Refuses a missing or closed task.",
+	}, h.dispatchOpen)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "dispatch_close",
+		Description: "Close a dispatch (by the id dispatch_open returned) on the completion wake-up, clearing its dashboard 'agent running' chip. Works regardless of the task's status, so a late wake-up can clear a dangling chip. Not-found if already closed or unknown.",
+	}, h.dispatchClose)
+
+	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_advance",
 		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round.",
 	}, h.taskAdvance)
