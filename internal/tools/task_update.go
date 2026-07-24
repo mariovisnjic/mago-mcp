@@ -94,6 +94,23 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 				fmt.Sprintf("task %d has a failing drift check on its current code", in.TaskID),
 			))
 		}
+
+		// The verify gate extends to completion (task 52, the
+		// tasks_completion_verify_gate trigger is the backstop): a shipped
+		// task never completes while its current-head verify run is not a
+		// pass — a post-ship verify fail blocks completion until a
+		// superseding pass.
+		verified, err := h.store.VerifyPassCurrent(ctx, in.TaskID)
+		if err != nil {
+			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		}
+		if !verified {
+			return reply.Emit(reply.Fail(
+				"no-verify-pass",
+				"the newest verify run on the current code is not a pass — re-run the artifact and record it with verify, then complete",
+				fmt.Sprintf("task %d has no passing verify run on its current code", in.TaskID),
+			))
+		}
 	}
 
 	task, err := h.store.UpdateTask(ctx, in.TaskID, subject, in.Status)

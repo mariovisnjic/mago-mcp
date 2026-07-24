@@ -34,6 +34,17 @@ func driftPass(t *testing.T, cs *mcp.ClientSession, id float64) {
 	}
 }
 
+// verifyPass records a passing static-tier verify run at the current head —
+// the observed-evidence gate every successful ship now requires.
+func verifyPass(t *testing.T, cs *mcp.ClientSession, id float64) {
+	t.Helper()
+	env := callEnvelope(t, cs, "verify", map[string]any{
+		"task_id": id, "tier": "static", "evidence": "go test ./... green", "residual": "none", "verdict": "pass"})
+	if env["ok"] != true {
+		t.Fatalf("verify not ok: %v", env)
+	}
+}
+
 // reviewAndShip records a passing report from every checker, the
 // consolidator's proposal, and closes the round with ship — the happy close
 // protocol other tests reuse.
@@ -52,6 +63,7 @@ func reviewAndShip(t *testing.T, cs *mcp.ClientSession, id float64) {
 	if env["ok"] != true {
 		t.Fatalf("review_consolidate not ok: %v", env)
 	}
+	verifyPass(t, cs, id)
 	env = callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": id, "decision": "ship", "notes": "all three checkers pass"})
 	if env["ok"] != true {
@@ -241,6 +253,7 @@ func TestShipOverFailNeedsNotes(t *testing.T) {
 		t.Fatalf("silent ship over a fail verdict: want unacknowledged-fail, got: %v", env)
 	}
 
+	verifyPass(t, cs, 1)
 	env = callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "accepted: X is a non-issue in this threat model because Y"})
 	if env["ok"] != true {
@@ -316,6 +329,7 @@ func TestStaleReportsBlockClose(t *testing.T) {
 	}
 	callEnvelope(t, cs, "review_consolidate", map[string]any{
 		"task_id": 1, "proposal": "ship", "report": "v2 reports clean"})
+	verifyPass(t, cs, 1)
 	env = callEnvelope(t, cs, "review_close", map[string]any{"task_id": 1, "decision": "ship"})
 	if env["ok"] != true {
 		t.Fatalf("close on fresh reports should succeed: %v", env)

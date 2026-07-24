@@ -54,6 +54,7 @@ func TestReviewScopeDocsOnly(t *testing.T) {
 		"task_id": 1, "checker": "coverage", "verdict": "pass", "report": "doc matches the ask"})
 	callEnvelope(t, cs, "review_consolidate", map[string]any{
 		"task_id": 1, "proposal": "ship", "report": "docs-only round; coverage clean"})
+	verifyPass(t, cs, 1)
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "docs-only round"})
 	if closed["ok"] != true {
@@ -93,6 +94,7 @@ func TestReviewScopeSmallDiff(t *testing.T) {
 		"task_id": 1, "checker": "validity", "verdict": "pass", "report": "no findings"})
 	callEnvelope(t, cs, "review_consolidate", map[string]any{
 		"task_id": 1, "proposal": "ship", "report": "small-diff round; both reports clean"})
+	verifyPass(t, cs, 1)
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "small-diff round"})
 	if closed["ok"] != true {
@@ -325,6 +327,7 @@ func TestReviewScopeLeafAdditionsOnly(t *testing.T) {
 	}
 	callEnvelope(t, cs, "review_consolidate", map[string]any{
 		"task_id": 1, "proposal": "ship", "report": "leaf round; both reports clean"})
+	verifyPass(t, cs, 1)
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "leaf round"})
 	if closed["ok"] != true {

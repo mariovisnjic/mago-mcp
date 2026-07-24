@@ -246,6 +246,20 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 		}
 	}
 
+	// The verify gate (task 52): a ship needs a passing verify run on the
+	// current code — the observation, not just the reasoned review. Only 'ship'
+	// is gated; revise means more work, no observation required. The
+	// review_decisions_need_verify trigger backstops this.
+	if decision == "ship" {
+		verified, err := verifyPassAt(ctx, tx, id, head)
+		if err != nil {
+			return round, nil, "", err
+		}
+		if !verified {
+			return round, nil, "", ErrNoVerifyPass
+		}
+	}
+
 	// Pin the decision to the same head; the completion trigger honors a ship
 	// only while this is still the task's latest stage_log row, and the
 	// review_decisions_fresh_reports / review_decisions_need_consolidation

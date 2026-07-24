@@ -52,6 +52,7 @@ func TestCloseRefusedAfterLateDriftFail(t *testing.T) {
 	// A passing re-run supersedes (newest verdict wins) — the report pile
 	// never changed, so the existing consolidation is operative again.
 	driftPass(t, cs, 1)
+	verifyPass(t, cs, 1)
 	env = callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship"})
 	if env["ok"] != true {

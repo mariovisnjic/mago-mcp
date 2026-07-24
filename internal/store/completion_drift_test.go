@@ -23,6 +23,9 @@ func TestCompletionTriggerNeedsDriftPass(t *testing.T) {
 	if _, _, err := st.RecordConsolidation(ctx, 1, "ship", "clean"); err != nil {
 		t.Fatalf("record consolidation: %v", err)
 	}
+	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
+		t.Fatalf("record verify pass: %v", err)
+	}
 	if _, _, _, err := st.CloseReview(ctx, 1, "ship", "all pass"); err != nil {
 		t.Fatalf("close ship: %v", err)
 	}

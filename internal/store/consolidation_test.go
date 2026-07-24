@@ -47,6 +47,12 @@ func TestDecisionTriggerNeedsConsolidation(t *testing.T) {
 		t.Fatalf("stage head: %v", err)
 	}
 
+	// A passing verify so the verify gate (0019) is satisfied and the
+	// consolidation trigger is the one under test.
+	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
+		t.Fatalf("record verify pass: %v", err)
+	}
+
 	if _, err := st.db.ExecContext(ctx,
 		`INSERT INTO review_decisions (task_id, round, decision, stage_log_id) VALUES (1, 1, 'ship', ?)`, head,
 	); err == nil {
@@ -90,6 +96,12 @@ func TestDecisionTriggerRefusesSupersededConsolidation(t *testing.T) {
 		t.Fatalf("stage head: %v", err)
 	}
 
+	// A passing verify so the verify gate (0019) is satisfied and the
+	// superseded-consolidation trigger is the one under test (it covers both
+	// the refusal here and the success after re-consolidation — same head).
+	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
+		t.Fatalf("record verify pass: %v", err)
+	}
 	_, err = st.db.ExecContext(ctx,
 		`INSERT INTO review_decisions (task_id, round, decision, notes, stage_log_id) VALUES (1, 1, 'ship', 'ack', ?)`, head)
 	if err == nil || !strings.Contains(err.Error(), "consolidator") {

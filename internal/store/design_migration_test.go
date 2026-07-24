@@ -117,6 +117,11 @@ func TestDesignMigrationGrandfathersExistingData(t *testing.T) {
 	if _, err := st.RecordDrift(ctx, 2, "pass", "no drift"); err != nil {
 		t.Fatalf("record drift on migrated task: %v", err)
 	}
+	// A passing verify so the verify gate (0019) isn't the operative refusal —
+	// the review gate is what this asserts.
+	if _, err := st.RecordVerify(ctx, 2, "static", "ran the artifact", "none", "pass"); err != nil {
+		t.Fatalf("record verify on migrated task: %v", err)
+	}
 	status := "completed"
 	if _, err := st.UpdateTask(ctx, 2, nil, &status); err == nil || !strings.Contains(err.Error(), "review gate") {
 		t.Errorf("completion without a ship after migration: err = %v, want the review-gate refusal", err)
