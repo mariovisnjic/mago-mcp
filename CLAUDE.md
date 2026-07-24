@@ -118,11 +118,17 @@ always-visible home for the lane link; chat replies stay the fallback.
      or ticket text passed to `task_create`, plus any `task_amend_brief`
      addenda; `task_read` returns the composed brief).
   4. Record each report verbatim with `review_report` (verdict pass/fail).
-  5. Spawn the consolidator — a fourth agent that reads the round's verbatim
-     reports (`task_read` returns them), applies the false-positive screen,
-     and proposes the decision — and record its synthesis with
-     `review_consolidate` (proposal ship/revise). The server refuses
-     `review_close` until the consolidation is the round's last word: a
+  5. Consolidate — a reader applies the false-positive screen over the round's
+     verbatim reports (`task_read` returns them) and proposes the decision,
+     recorded with `review_consolidate` (proposal ship/revise). Spawn a
+     dedicated consolidator AGENT when there is something to triage — a `fail`
+     verdict, a split roster, or any surviving findings — so an independent
+     reader (not the author of the code) weighs them; when the round is a
+     unanimous pass with no findings the lead MAY consolidate inline (the
+     server gates that a consolidation EXISTS, not who authored it), which
+     keeps a trivial leaf round from paying a fourth agent. Either way the
+     `review_consolidate` + `review_close` gates stay mandatory. The server
+     refuses `review_close` until the consolidation is the round's last word: a
      stage move or any report recorded after it voids it (re-run the seat).
   6. Decide with `review_close`: `ship` unlocks completion (the drift pass
      stays required through completion too — a drift fail re-run after the
@@ -141,6 +147,18 @@ always-visible home for the lane link; chat replies stay the fallback.
   paraphrased claims are dropped by the checker itself. Exception: the
   security checker never self-drops — it reports everything ranked and the
   consolidator triages.
+- Latent-finding triage (the consolidator's ship-vs-revise line): once a
+  finding survives the screen (it is a real, verified failure), decide by where
+  it fails. A finding reachable by VALID input — input that honours the task's
+  contract — is a real defect → revise (e.g. a corridor-compression collapse
+  that fires on ordinary single-width mazes, not just a crafted one). A finding
+  that fails ONLY on input CONTRADICTING the contract or trusted-input model is
+  a documented latent NOTE → ship, carried forward in the record (e.g. a
+  square-grid or fixed-input-choice assumption that every real input satisfies,
+  or a feedback-ring / oversized-line DoS on a trusted local file). The
+  distinguishing test: does the failure occur on the delivered/valid input, or
+  only on input that violates the contract? Shipping a latent note still records
+  it; a valid-input defect blocks the ship.
 - Worktree hygiene — build and verify in a scratch copy, never the lane: a
   checker or build agent that runs `go build`, `go test -c`, or
   revert-verification (`git show main:file > file`; re-run; restore) does it in
