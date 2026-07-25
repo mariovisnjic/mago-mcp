@@ -97,10 +97,14 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 		"worktree_add_command": worktreeAddCommand(repo, branch, worktree, base),
 		"watch_command":        watchCommand(worktree),
 	}
-	next := "run worktree_add_command to create the worktree (the dashboard link is unavailable right now), then task_advance to 'design' with the investigation"
+	// The worktree is cut from base HEAD, and the server never runs git — so
+	// remind the operator to land any prerequisite work on base first, or it
+	// won't be in the lane. Named with the actual base, not a literal "main".
+	baseNote := "the worktree is based on " + base + " HEAD, so commit any prerequisite work to " + base + " first or it won't be in the lane"
+	next := "run worktree_add_command to create the worktree (the dashboard link is unavailable right now) — " + baseNote + " — then task_advance to 'design' with the investigation"
 	if u := laneURL(h.dashBase(), started.ID); u != "" {
 		env["dashboard_url"] = u
-		next = "run worktree_add_command to create the worktree, then task_advance to 'design' with the investigation — the lane link is in the status line (dashboard_url is the fallback — don't repeat it in chat)"
+		next = "run worktree_add_command to create the worktree — " + baseNote + " — then task_advance to 'design' with the investigation — the lane link is in the status line (dashboard_url is the fallback — don't repeat it in chat)"
 	} else {
 		env["issues"] = []string{"dashboard unavailable — dashboard_url omitted; check the mago server logs"}
 	}

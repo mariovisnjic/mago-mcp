@@ -222,6 +222,33 @@ func TestTaskStartRejectsRelativeRepoPath(t *testing.T) {
 	}
 }
 
+// TestTaskStartNextWarnsAboutBase pins the operator reminder: the fresh-lane
+// `next` must name the base ref the worktree is cut from and warn that
+// prerequisite work has to be committed to that ref first, or it won't be in
+// the lane. It must use the actual base value, not a hardcoded "main".
+func TestTaskStartNextWarnsAboutBase(t *testing.T) {
+	cs := newTestClient(t)
+
+	// Default base (main).
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "default base"})
+	env := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": t.TempDir()})
+	next, _ := env["next"].(string)
+	if !strings.Contains(next, "main") {
+		t.Errorf("next should name the base ref (main), got %q", next)
+	}
+	if !strings.Contains(next, "commit") {
+		t.Errorf("next should remind to commit prerequisite work, got %q", next)
+	}
+
+	// Explicit non-default base must be named, not the literal "main".
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "custom base"})
+	env2 := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 2, "repo_path": t.TempDir(), "base_ref": "develop"})
+	next2, _ := env2["next"].(string)
+	if !strings.Contains(next2, "develop") {
+		t.Errorf("next should name the actual base ref (develop), got %q", next2)
+	}
+}
+
 func TestLaneWatchBeforeStart(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
