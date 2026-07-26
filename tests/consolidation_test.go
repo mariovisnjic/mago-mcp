@@ -113,6 +113,7 @@ func TestConsolidateThenCloseCarriesProposal(t *testing.T) {
 	allReports(t, cs, 1)
 	consolidate(t, cs, 1, "ship")
 
+	verifyPass(t, cs, 1)
 	env := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship"})
 	if env["ok"] != true {
@@ -135,6 +136,7 @@ func TestCloseDivergenceSurfaced(t *testing.T) {
 	allReports(t, cs, 1)
 	consolidate(t, cs, 1, "revise")
 
+	verifyPass(t, cs, 1)
 	env := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "overriding: the proposed revision is out of scope"})
 	if env["ok"] != true {
@@ -176,6 +178,7 @@ func TestConsolidationVoidedByCodeMove(t *testing.T) {
 	}
 
 	consolidate(t, cs, 1, "ship")
+	verifyPass(t, cs, 1)
 	env = callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship"})
 	if env["ok"] != true {
@@ -192,6 +195,7 @@ func TestConsolidateSupersedesAtSameHead(t *testing.T) {
 	consolidate(t, cs, 1, "revise")
 	consolidate(t, cs, 1, "ship") // re-run at the same head supersedes
 
+	verifyPass(t, cs, 1)
 	env := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship"})
 	if env["ok"] != true {
@@ -222,6 +226,7 @@ func TestConsolidateWithReducedRoster(t *testing.T) {
 	if env["ok"] != true {
 		t.Fatalf("consolidate over a satisfied reduced roster not ok: %v", env)
 	}
+	verifyPass(t, cs, 1)
 	closeEnv := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship"})
 	if closeEnv["ok"] != true {
@@ -266,6 +271,7 @@ func TestLateReportSupersedesConsolidation(t *testing.T) {
 
 	// Re-consolidating over the grown pile unlocks it again.
 	consolidate(t, cs, 1, "ship")
+	verifyPass(t, cs, 1)
 	env = callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "coverage fail triaged: X is out of the brief's scope"})
 	if env["ok"] != true {

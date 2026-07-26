@@ -59,6 +59,9 @@ func TestScopeTriggerAllowsReducedRoster(t *testing.T) {
 	if _, _, err := st.RecordConsolidation(ctx, 1, "ship", "coverage clean"); err != nil {
 		t.Fatalf("consolidation over a satisfied reduced roster should land: %v", err)
 	}
+	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
+		t.Fatalf("record verify pass: %v", err)
+	}
 	if _, err := st.db.ExecContext(ctx,
 		`INSERT INTO review_decisions (task_id, round, decision, stage_log_id) VALUES (1, 1, 'ship', ?)`, head); err != nil {
 		t.Fatalf("decision over a satisfied reduced roster should pass the trigger: %v", err)
@@ -78,6 +81,11 @@ func TestScopeTriggerRefusesMissingRequired(t *testing.T) {
 	head, err := st.StageHead(ctx, 1)
 	if err != nil {
 		t.Fatalf("stage head: %v", err)
+	}
+	// A passing verify so the verify gate (0019) is satisfied and the roster
+	// trigger is the one under test.
+	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
+		t.Fatalf("record verify pass: %v", err)
 	}
 	// validity is required by the small roster and missing — refused.
 	_, err = st.db.ExecContext(ctx,
@@ -105,6 +113,11 @@ func TestScopeTriggerHonorsLeafRoster(t *testing.T) {
 	head, err := st.StageHead(ctx, 1)
 	if err != nil {
 		t.Fatalf("stage head: %v", err)
+	}
+	// A passing verify so the verify gate (0019) is satisfied for both raw
+	// inserts below and the leaf-roster trigger is the one under test.
+	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
+		t.Fatalf("record verify pass: %v", err)
 	}
 	// coverage is required by the leaf roster and missing — refused.
 	_, err = st.db.ExecContext(ctx,

@@ -159,6 +159,9 @@ func TestShippedShowsDone(t *testing.T) {
 		report(t, st, c, "pass", "no findings")
 	}
 	consolidateStore(t, st, "ship")
+	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
+		t.Fatalf("record verify pass: %v", err)
+	}
 	if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
 		t.Fatalf("close ship: %v", err)
 	}

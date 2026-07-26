@@ -41,6 +41,11 @@ func TestDecisionTriggerRefusesReplayedRound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stage head: %v", err)
 	}
+	// A passing verify so the verify gate (0019) is satisfied and the
+	// round-guard trigger is the one under test here.
+	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
+		t.Fatalf("record verify pass: %v", err)
+	}
 	// The replay: a raw round-1 ship over the already-closed round. Every
 	// pre-0012 trigger is satisfied by round 1's leftovers; only deriving
 	// the round at the write refuses it.

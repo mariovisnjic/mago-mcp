@@ -61,6 +61,12 @@ func TestDecisionTriggerNeedsDriftPass(t *testing.T) {
 		t.Fatalf("stage head: %v", err)
 	}
 
+	// A passing verify at the head so the verify gate (0019) is satisfied and
+	// the DRIFT trigger is the one under test here.
+	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
+		t.Fatalf("record verify pass: %v", err)
+	}
+
 	_, err = st.db.ExecContext(ctx,
 		`INSERT INTO review_decisions (task_id, round, decision, notes, stage_log_id) VALUES (1, 1, 'ship', 'ack', ?)`, head)
 	if err == nil || !strings.Contains(err.Error(), "drift") {

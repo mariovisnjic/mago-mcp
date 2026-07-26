@@ -4,7 +4,7 @@ package tools
 // green task must run before it can complete. It is the recovery hint of the
 // review-gate refusal and the core of the green-stage hint below, so the two
 // can never drift apart.
-const greenCloseProtocol = "run the close protocol on the current code: declare the diff shape with review_scope, record the drift check with drift_check (a pass unlocks the checkers), record each roster checker's report with review_report, record the consolidator's synthesis with review_consolidate, then decide with review_close — a 'ship' unlocks task_update status=completed"
+const greenCloseProtocol = "run the close protocol on the current code: declare the diff shape with review_scope, record the drift check with drift_check (a pass unlocks the checkers), record each roster checker's report with review_report, record the consolidator's synthesis with review_consolidate, record an observed-evidence run with verify (the artifact actually exercised in its delivery mode), then decide with review_close — a 'ship' (which needs a passing verify) unlocks task_update status=completed"
 
 // greenNext derives the next hint for a task standing at green. shipped is
 // Store.ShipCurrent — whether a ship decision exists at the current stage

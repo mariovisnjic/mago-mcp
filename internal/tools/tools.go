@@ -125,6 +125,11 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.reviewConsolidate)
 
 	mcp.AddTool(server, &mcp.Tool{
+		Name:        "verify",
+		Description: "Record an observed-evidence verify run at the current stage head: the artifact was exercised at a tier — delivery (ran the whole artifact as it ships) | slice (ran the changed unit against a harness) | static (build/typecheck/suite green) | na (nothing runnable) — with verbatim evidence and a residual of what was NOT observed (human QA, prod-auth flows). A passing verify is required to ship (review_close) and to complete; a re-run at the same head supersedes.",
+	}, h.verify)
+
+	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_close",
 		Description: "Close the current review round with a decision once every required checker reported (the review_scope roster; all three when none was declared) and the consolidator's proposal is recorded (review_consolidate): 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after).",
 	}, h.reviewClose)

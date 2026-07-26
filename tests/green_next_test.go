@@ -83,6 +83,7 @@ func TestReviewCloseShipSaysCompletionUnlocked(t *testing.T) {
 	if env["ok"] != true {
 		t.Fatalf("review_consolidate not ok: %v", env)
 	}
+	verifyPass(t, cs, 1)
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "all three checkers pass"})
 	if closed["ok"] != true {
