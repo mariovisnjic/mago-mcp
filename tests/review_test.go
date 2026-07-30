@@ -363,3 +363,41 @@ func TestTaskReadShowsReviewLog(t *testing.T) {
 		t.Errorf("decision = %v, want ship", d)
 	}
 }
+
+func TestTaskReadShowsVerifyRuns(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
+
+	// A fresh task has the key present but empty ([]), like drift_checks and
+	// brief_addenda — a reader never distinguishes "no runs" from "field absent".
+	read := callEnvelope(t, cs, "task_read", map[string]any{"task_id": 1})
+	runs, ok := read["verify_runs"].([]any)
+	if !ok {
+		t.Fatalf("verify_runs = %v, want an empty array on a fresh task", read["verify_runs"])
+	}
+	if len(runs) != 0 {
+		t.Fatalf("verify_runs on a fresh task = %v, want no entries", runs)
+	}
+
+	toGreen(t, cs, 1)
+	verifyPass(t, cs, 1)
+
+	read = callEnvelope(t, cs, "task_read", map[string]any{"task_id": 1})
+	runs, ok = read["verify_runs"].([]any)
+	if !ok || len(runs) != 1 {
+		t.Fatalf("verify_runs = %v, want 1 entry", read["verify_runs"])
+	}
+	first := runs[0].(map[string]any)
+	if first["tier"] != "static" || first["verdict"] != "pass" {
+		t.Errorf("verify run entry = %v, want the recorded static pass", first)
+	}
+	if first["residual"] != "none" || first["evidence"] != "go test ./... green" {
+		t.Errorf("verify run entry = %v, want the recorded residual and evidence", first)
+	}
+	if id, ok := first["stage_log_id"].(float64); !ok || id <= 0 {
+		t.Errorf("stage_log_id = %v, want a positive id", first["stage_log_id"])
+	}
+	if created, _ := first["created_at"].(string); created == "" {
+		t.Errorf("created_at = %v, want a non-empty timestamp", first["created_at"])
+	}
+}

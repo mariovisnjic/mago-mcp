@@ -71,7 +71,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_read",
-		Description: "Read one task by id. Returns its fields, or a not-found envelope if no such task.",
+		Description: "Read one task by id. Returns its fields and recorded histories (stage log, drift checks, verify runs, review rounds), or a not-found envelope if no such task.",
 	}, h.taskRead)
 
 	mcp.AddTool(server, &mcp.Tool{

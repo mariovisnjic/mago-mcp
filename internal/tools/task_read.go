@@ -69,6 +69,13 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 	}
 	out["drift_checks"] = drifts
 
+	// The verify history: every recorded verify run, in the order they ran.
+	runs, err := h.store.VerifyLog(ctx, task.ID)
+	if err != nil {
+		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+	}
+	out["verify_runs"] = runs
+
 	// The scope declarations: each round's declared diff shape and roster.
 	scopes, err := h.store.ScopeLog(ctx, task.ID)
 	if err != nil {
