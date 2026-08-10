@@ -18,9 +18,10 @@ type taskAmendBriefInput struct {
 
 // taskAmendBrief appends an addendum to a task's brief. The original brief
 // stays verbatim; the addendum extends it (append-only, allowed at any open
-// stage), and the reply carries the composed brief — the same text task_read
-// returns — so the caller can hand it straight to the coverage checker and
-// drift_check.
+// stage). The reply CONFIRMS the append — the seq it landed at and the composed
+// brief's size — instead of echoing the composed brief back to the caller that
+// just wrote it: the text is task_read's to return, and echoing it grew every
+// amend reply by the whole accumulated brief.
 func (h *handlers) taskAmendBrief(ctx context.Context, _ *mcp.CallToolRequest, in taskAmendBriefInput) (*mcp.CallToolResult, any, error) {
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
@@ -45,10 +46,10 @@ func (h *handlers) taskAmendBrief(ctx context.Context, _ *mcp.CallToolRequest, i
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 
-	next := "brief amended — pass the composed brief (this reply's `brief`, also on task_read) to the coverage checker and drift_check"
+	next := "brief amended — read the composed brief with task_read and pass it to the coverage checker and drift_check"
 	return reply.Emit(reply.OK(next, reply.Envelope{
-		"task_id": in.TaskID,
-		"seq":     seq,
-		"brief":   composed,
+		"task_id":     in.TaskID,
+		"seq":         seq,
+		"brief_bytes": len(composed),
 	}))
 }

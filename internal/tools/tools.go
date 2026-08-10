@@ -69,14 +69,22 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 		Description: "Create a new task (status 'pending'). Pass the initial ask or ticket text as 'brief' — the coverage checker reviews the implementation against it at close.",
 	}, h.taskCreate)
 
+	// The one tool whose description and InputSchema are both composed in its own
+	// file (taskReadDescription, taskReadSchema) instead of written out here:
+	// `detail` and `sections` are enums, which a jsonschema tag cannot express,
+	// and the section names the description lists are readSections joined, so
+	// prose and enum cannot drift apart.
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_read",
-		Description: "Read one task by id. Returns its fields and recorded histories (stage log, drift checks, verify runs, review rounds), or a not-found envelope if no such task.",
+		Description: taskReadDescription(),
+		InputSchema: taskReadSchema(),
 	}, h.taskRead)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "task_list",
-		Description: "List all tasks (id, subject, status), optionally filtered by status.",
+		Name: "task_list",
+		Description: "List all tasks, optionally filtered by status: a lean row per task (task_id, name, subject, status, stage). " +
+			"Pass lane:true to add each open lane's branch, worktree_path, watch_command and dashboard_url — ~650 bytes more per lane, which is what pushed the full list past the client's token ceiling; unfiltered it is back above the payload that refusal came from, so pair lane:true with a status filter (status=in_progress is under 2 KB). " +
+			"No row cap: every matching task is always returned, and any cap ever applied would be declared in `issues`.",
 	}, h.taskList)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -86,7 +94,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_amend_brief",
-		Description: "Append an addendum to a task's brief — the original stays verbatim; the brief grows additively (e.g. AoC part 2, or acceptance criteria added mid-task). task_read returns the composed brief.",
+		Description: "Append an addendum to a task's brief — the original stays verbatim; the brief grows additively (e.g. AoC part 2, or acceptance criteria added mid-task). The reply confirms the append (task_id, seq, brief_bytes); task_read returns the composed brief itself.",
 	}, h.taskAmendBrief)
 
 	mcp.AddTool(server, &mcp.Tool{

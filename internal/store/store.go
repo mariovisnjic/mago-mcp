@@ -369,8 +369,14 @@ func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree string
 	return s.GetTask(ctx, id)
 }
 
-// StageEvent is one row of the stage_log audit trail.
+// StageEvent is one row of the stage_log audit trail. ID is the row id — the
+// value StageHead reports for the newest row, returned so a reader can VERIFY
+// the head instead of inferring it: task_advance moves the head before any
+// evidence row references it, so "the largest stage_log_id I can see" is wrong
+// in exactly the window the drift gate guards. Nothing here is ever superseded
+// — the stage log IS the head — so it carries no freshness flag.
 type StageEvent struct {
+	ID        int64  `json:"id"`
 	FromStage string `json:"from_stage"`
 	ToStage   string `json:"to_stage"`
 	Evidence  string `json:"evidence"`
@@ -428,7 +434,7 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 // StageLog returns a task's stage transitions in the order they happened.
 func (s *Store) StageLog(ctx context.Context, id int64) ([]StageEvent, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT from_stage, to_stage, evidence, created_at FROM stage_log WHERE task_id = ? ORDER BY id`, id)
+		`SELECT id, from_stage, to_stage, evidence, created_at FROM stage_log WHERE task_id = ? ORDER BY id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -437,7 +443,7 @@ func (s *Store) StageLog(ctx context.Context, id int64) ([]StageEvent, error) {
 	events := []StageEvent{}
 	for rows.Next() {
 		var e StageEvent
-		if err := rows.Scan(&e.FromStage, &e.ToStage, &e.Evidence, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.FromStage, &e.ToStage, &e.Evidence, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		events = append(events, e)

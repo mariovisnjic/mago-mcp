@@ -26,6 +26,8 @@ type ReviewScope struct {
 	NameStatus string   `json:"name_status"`
 	StageLogID int64    `json:"stage_log_id"`
 	CreatedAt  string   `json:"created_at"`
+	// The read-path freshness flag (manifest.go): task_read sets it, nothing else does.
+	Freshness
 }
 
 // ErrBadNumstat is returned by RecordScope when the declared text does not
@@ -392,30 +394,11 @@ func (s *Store) ScopeLog(ctx context.Context, id int64) ([]ReviewScope, error) {
 	}
 
 	for i, scopeID := range ids {
-		crows, err := s.db.QueryContext(ctx,
-			`SELECT checker FROM review_scope_checkers WHERE scope_id = ?`, scopeID)
+		roster, err := s.scopeRoster(ctx, scopeID)
 		if err != nil {
 			return nil, err
 		}
-		member := map[string]bool{}
-		for crows.Next() {
-			var c string
-			if err := crows.Scan(&c); err != nil {
-				crows.Close()
-				return nil, err
-			}
-			member[c] = true
-		}
-		if err := crows.Err(); err != nil {
-			crows.Close()
-			return nil, err
-		}
-		crows.Close()
-		for _, c := range ValidCheckers {
-			if member[c] {
-				scopes[i].Roster = append(scopes[i].Roster, c)
-			}
-		}
+		scopes[i].Roster = roster
 	}
 	return scopes, nil
 }

@@ -275,13 +275,18 @@ func TestLaneWatchAfterStart(t *testing.T) {
 	}
 }
 
+// TestTaskListSurfacesLane pins that the lane fields are still available from
+// task_list — behind `lane: true` since task 83. The row is lean by default
+// (watch_command alone is a ~250-byte shell one-liner per row, and the full
+// list was refused by the client for exceeding its token ceiling); the lean
+// default itself is pinned by TestTaskListLeanByDefault.
 func TestTaskListSurfacesLane(t *testing.T) {
 	cs := newTestClient(t)
 	repo := t.TempDir()
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": repo})
 
-	list := callEnvelope(t, cs, "task_list", map[string]any{})
+	list := callEnvelope(t, cs, "task_list", map[string]any{"lane": true})
 	first := list["tasks"].([]any)[0].(map[string]any)
 	if _, ok := first["watch_command"].(string); !ok {
 		t.Errorf("started task in list missing watch_command: %v", first)

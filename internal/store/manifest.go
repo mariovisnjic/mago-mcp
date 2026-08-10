@@ -1,0 +1,349 @@
+package store
+
+import "context"
+
+// This file is task_read's MANIFEST projection: for every history, the same
+// query minus its heaviest column, plus that column's size in bytes. It
+// follows ConsolidationStates (consolidation.go) — the dashboard's
+// body-omitting read, which keeps the report text out of the per-poll query —
+// and generalises it, so a caller can see the SHAPE of a task (counts, ids,
+// rounds, checkers, verdicts, sizes) and then fetch only the bodies it needs.
+//
+// Each projection is a SEPARATE struct rather than the verbatim one with its
+// body left empty, because the verbatim structs cannot say "absent":
+// ReviewConsolidation.Report has no omitempty and ReviewScope.Roster is a nil
+// slice, so a reused struct serialises "report": "" — indistinguishable from a
+// genuinely empty body, which review_scopes.name_status routinely is. A
+// missing key plus <body>_bytes cannot lie.
+//
+// Sizes are LENGTH(CAST(col AS BLOB)): SQLite's LENGTH() over TEXT counts
+// CHARACTERS, and a brief full of em-dashes would then under-report what the
+// caller has to budget for. Cast to BLOB it counts bytes, matching what the
+// verbatim reply would cost.
+//
+// A history added later (findings, mutation runs, dispatch rows) is one struct
+// and one reader here, plus one entry in the tools layer's section list.
+
+// Freshness is the read-path annotation task_read adds to a gate-bearing row:
+// whether the gates still consult it at the task's CURRENT stage head. The
+// pointer is what makes omission possible — task_read sets it under
+// detail=full and detail=manifest only, because under detail=operative every
+// returned row is operative by construction and a uniformly-true flag would be
+// noise and bytes.
+//
+// Embedded in the five gate-bearing histories ONLY. stage_log has no such
+// field because nothing in it is ever superseded — it IS the head — and
+// review_decisions has none because the ship gate is over
+// MAX(review_decisions.id), reported once as the envelope's shipped_at_head; a
+// per-row flag there would invent a second definition of a gate that already
+// has one.
+type Freshness struct {
+	Operative *bool `json:"operative,omitempty"`
+}
+
+// StageEventManifest is one stage_log row without its evidence.
+type StageEventManifest struct {
+	ID            int64  `json:"id"`
+	FromStage     string `json:"from_stage"`
+	ToStage       string `json:"to_stage"`
+	EvidenceBytes int    `json:"evidence_bytes"`
+	CreatedAt     string `json:"created_at"`
+}
+
+// StageLogManifest is StageLog without the evidence bodies.
+func (s *Store) StageLogManifest(ctx context.Context, id int64) ([]StageEventManifest, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, from_stage, to_stage, LENGTH(CAST(evidence AS BLOB)), created_at
+		 FROM stage_log WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	events := []StageEventManifest{}
+	for rows.Next() {
+		var e StageEventManifest
+		if err := rows.Scan(&e.ID, &e.FromStage, &e.ToStage, &e.EvidenceBytes, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
+}
+
+// DriftCheckManifest is one drift check without its report.
+type DriftCheckManifest struct {
+	Verdict     string `json:"verdict"`
+	ReportBytes int    `json:"report_bytes"`
+	StageLogID  int64  `json:"stage_log_id"`
+	CreatedAt   string `json:"created_at"`
+	Freshness
+}
+
+// DriftLogManifest is DriftLog without the report bodies.
+func (s *Store) DriftLogManifest(ctx context.Context, id int64) ([]DriftCheckManifest, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT verdict, LENGTH(CAST(report AS BLOB)), stage_log_id, created_at
+		 FROM drift_checks WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	checks := []DriftCheckManifest{}
+	for rows.Next() {
+		var c DriftCheckManifest
+		if err := rows.Scan(&c.Verdict, &c.ReportBytes, &c.StageLogID, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		checks = append(checks, c)
+	}
+	return checks, rows.Err()
+}
+
+// VerifyRunManifest is one verify run without its evidence or residual.
+type VerifyRunManifest struct {
+	Tier          string `json:"tier"`
+	EvidenceBytes int    `json:"evidence_bytes"`
+	ResidualBytes int    `json:"residual_bytes"`
+	Verdict       string `json:"verdict"`
+	StageLogID    int64  `json:"stage_log_id"`
+	CreatedAt     string `json:"created_at"`
+	Freshness
+}
+
+// VerifyLogManifest is VerifyLog without the evidence and residual bodies.
+func (s *Store) VerifyLogManifest(ctx context.Context, id int64) ([]VerifyRunManifest, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT tier, LENGTH(CAST(evidence AS BLOB)), LENGTH(CAST(residual AS BLOB)), verdict, stage_log_id, created_at
+		 FROM verify_runs WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	runs := []VerifyRunManifest{}
+	for rows.Next() {
+		var v VerifyRunManifest
+		if err := rows.Scan(&v.Tier, &v.EvidenceBytes, &v.ResidualBytes, &v.Verdict, &v.StageLogID, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		runs = append(runs, v)
+	}
+	return runs, rows.Err()
+}
+
+// ReviewScopeManifest is one scope declaration without the declared numstat or
+// name_status text. The derived class, roster and why stay: they ARE the shape
+// — what the declaration means for the round — and they are short.
+type ReviewScopeManifest struct {
+	Class           string   `json:"class"`
+	Roster          []string `json:"roster"`
+	Why             string   `json:"why"`
+	DeclaredBytes   int      `json:"declared_bytes"`
+	NameStatusBytes int      `json:"name_status_bytes"`
+	StageLogID      int64    `json:"stage_log_id"`
+	CreatedAt       string   `json:"created_at"`
+	Freshness
+}
+
+// ScopeLogManifest is ScopeLog without the declaration bodies. Like ScopeLog it
+// reads each row's roster in a second pass, since the checkers live in their own
+// table.
+func (s *Store) ScopeLogManifest(ctx context.Context, id int64) ([]ReviewScopeManifest, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT s.id, s.class, s.why, LENGTH(CAST(s.declared AS BLOB)), LENGTH(CAST(s.name_status AS BLOB)),
+		       s.stage_log_id, s.created_at
+		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	scopes := []ReviewScopeManifest{}
+	ids := []int64{}
+	for rows.Next() {
+		var sc ReviewScopeManifest
+		var scopeID int64
+		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &sc.DeclaredBytes, &sc.NameStatusBytes,
+			&sc.StageLogID, &sc.CreatedAt); err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, sc)
+		ids = append(ids, scopeID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for i, scopeID := range ids {
+		roster, err := s.scopeRoster(ctx, scopeID)
+		if err != nil {
+			return nil, err
+		}
+		scopes[i].Roster = roster
+	}
+	return scopes, nil
+}
+
+// scopeRoster returns one scope declaration's recorded checkers in
+// ValidCheckers order.
+func (s *Store) scopeRoster(ctx context.Context, scopeID int64) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT checker FROM review_scope_checkers WHERE scope_id = ?`, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	member := map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		member[c] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	roster := []string{}
+	for _, c := range ValidCheckers {
+		if member[c] {
+			roster = append(roster, c)
+		}
+	}
+	return roster, nil
+}
+
+// ReviewReportManifest is one checker report without its report text. ID stays:
+// it is the pile watermark a consolidation signs.
+type ReviewReportManifest struct {
+	ID          int64  `json:"id"`
+	Round       int    `json:"round"`
+	Checker     string `json:"checker"`
+	Verdict     string `json:"verdict"`
+	ReportBytes int    `json:"report_bytes"`
+	StageLogID  int64  `json:"stage_log_id"`
+	CreatedAt   string `json:"created_at"`
+	Freshness
+}
+
+// ReviewDecisionManifest is one round decision without its notes.
+type ReviewDecisionManifest struct {
+	Round      int    `json:"round"`
+	Decision   string `json:"decision"`
+	NotesBytes int    `json:"notes_bytes"`
+	StageLogID int64  `json:"stage_log_id"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// ReviewLogManifest is ReviewLog without the report and notes bodies. task_read
+// reads it at EVERY detail level, not just manifest: the round arithmetic needs
+// each report's (round, stage head) pair and the number of closed rounds even
+// when the caller asked for neither section, and this projection carries no
+// bodies to pay for.
+func (s *Store) ReviewLogManifest(ctx context.Context, id int64) ([]ReviewReportManifest, []ReviewDecisionManifest, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, round, checker, verdict, LENGTH(CAST(report AS BLOB)), stage_log_id, created_at
+		 FROM review_reports WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	reports := []ReviewReportManifest{}
+	for rows.Next() {
+		var r ReviewReportManifest
+		if err := rows.Scan(&r.ID, &r.Round, &r.Checker, &r.Verdict, &r.ReportBytes, &r.StageLogID, &r.CreatedAt); err != nil {
+			return nil, nil, err
+		}
+		reports = append(reports, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	drows, err := s.db.QueryContext(ctx,
+		`SELECT round, decision, LENGTH(CAST(notes AS BLOB)), stage_log_id, created_at
+		 FROM review_decisions WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer drows.Close()
+
+	decisions := []ReviewDecisionManifest{}
+	for drows.Next() {
+		var d ReviewDecisionManifest
+		if err := drows.Scan(&d.Round, &d.Decision, &d.NotesBytes, &d.StageLogID, &d.CreatedAt); err != nil {
+			return nil, nil, err
+		}
+		decisions = append(decisions, d)
+	}
+	return reports, decisions, drows.Err()
+}
+
+// ReviewConsolidationManifest is one consolidation without its synthesis text.
+// ReportsHead stays: it is the watermark that says whether the row still speaks
+// for the round's report pile.
+type ReviewConsolidationManifest struct {
+	Round       int    `json:"round"`
+	Proposal    string `json:"proposal"`
+	ReportBytes int    `json:"report_bytes"`
+	StageLogID  int64  `json:"stage_log_id"`
+	ReportsHead int64  `json:"reports_head"`
+	CreatedAt   string `json:"created_at"`
+	Freshness
+}
+
+// ConsolidationLogManifest is ConsolidationLog without the report bodies — the
+// same shape ConsolidationStates gives the dashboard, plus the byte count and
+// the freshness field, and without the empty "report" that struct emits.
+func (s *Store) ConsolidationLogManifest(ctx context.Context, id int64) ([]ReviewConsolidationManifest, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT round, proposal, LENGTH(CAST(report AS BLOB)), stage_log_id, reports_head, created_at
+		 FROM review_consolidations WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	cons := []ReviewConsolidationManifest{}
+	for rows.Next() {
+		var c ReviewConsolidationManifest
+		if err := rows.Scan(&c.Round, &c.Proposal, &c.ReportBytes, &c.StageLogID, &c.ReportsHead, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		cons = append(cons, c)
+	}
+	return cons, rows.Err()
+}
+
+// BriefAddendumManifest is one brief addendum without its text.
+type BriefAddendumManifest struct {
+	Seq       int64  `json:"seq"`
+	TextBytes int    `json:"text_bytes"`
+	CreatedAt string `json:"created_at"`
+}
+
+// BriefAddendaManifest is BriefAddenda without the addendum text.
+func (s *Store) BriefAddendaManifest(ctx context.Context, id int64) ([]BriefAddendumManifest, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT seq, LENGTH(CAST(text AS BLOB)), created_at
+		 FROM brief_addenda WHERE task_id = ? ORDER BY seq`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	addenda := []BriefAddendumManifest{}
+	for rows.Next() {
+		var a BriefAddendumManifest
+		if err := rows.Scan(&a.Seq, &a.TextBytes, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		addenda = append(addenda, a)
+	}
+	return addenda, rows.Err()
+}
