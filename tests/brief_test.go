@@ -8,12 +8,16 @@ import (
 // These tests define task_amend_brief: an append-only addendum to a task's
 // brief. The original brief stays verbatim; each amend appends a timestamped
 // addendum, and task_read returns the COMPOSED brief (original + addenda,
-// delimited) plus a brief_addenda array. Written before the implementation,
+// delimited). Since task 83 the brief is transmitted ONCE per reply: task_read
+// returns the composed brief by default and the raw addenda only under
+// sections:["brief_addenda"], and the amend confirms its append instead of
+// echoing the whole composed brief back. Written before the implementation,
 // per the workflow.
 
 // TestAmendBriefComposesIntoTaskRead is the happy path: an amend lands as
-// addendum seq 1, the amend reply already carries the composed brief, and
-// task_read shows the original before the addendum with a delimiter between.
+// addendum seq 1, the amend reply confirms the append with the composed
+// brief's size, and task_read shows the original before the addendum with a
+// delimiter between.
 func TestAmendBriefComposesIntoTaskRead(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "amend me", "brief": "Part 1: solve X."})
@@ -25,9 +29,13 @@ func TestAmendBriefComposesIntoTaskRead(t *testing.T) {
 	if seq, _ := amend["seq"].(float64); seq != 1 {
 		t.Errorf("amend seq = %v, want 1", amend["seq"])
 	}
-	brief, _ := amend["brief"].(string)
-	if !strings.Contains(brief, "Part 1: solve X.") || !strings.Contains(brief, "Part 2: now solve Y.") {
-		t.Errorf("amend brief = %q, want both original and addendum text", brief)
+	// Criterion 5 — the amend confirms what it appended; it no longer echoes the
+	// composed brief the caller just wrote (task_read is where that lives).
+	if v, present := amend["brief"]; present {
+		t.Errorf("amend still echoes the composed brief = %v", v)
+	}
+	if _, present := amend["brief_bytes"]; !present {
+		t.Errorf("amend should confirm the composed brief's size in brief_bytes, got %v", amend)
 	}
 
 	read := callEnvelope(t, cs, "task_read", map[string]any{"task_id": 1})
@@ -42,9 +50,13 @@ func TestAmendBriefComposesIntoTaskRead(t *testing.T) {
 		t.Errorf("task_read brief = %q, want the original before the addendum", rb)
 	}
 
-	addenda, ok := read["brief_addenda"].([]any)
+	// The raw addenda are behind the section selector now — the composed brief
+	// already carries their text, so the default read ships it once.
+	addRead := callEnvelope(t, cs, "task_read", map[string]any{
+		"task_id": 1, "sections": []string{"brief_addenda"}})
+	addenda, ok := addRead["brief_addenda"].([]any)
 	if !ok || len(addenda) != 1 {
-		t.Fatalf("brief_addenda = %v, want a 1-element array", read["brief_addenda"])
+		t.Fatalf("brief_addenda = %v, want a 1-element array", addRead["brief_addenda"])
 	}
 	a := addenda[0].(map[string]any)
 	if a["text"] != "Part 2: now solve Y." {
@@ -86,9 +98,11 @@ func TestAmendBriefOrdersMultipleAddenda(t *testing.T) {
 		t.Errorf("task_read brief = %q, want 'first add' before 'second add'", rb)
 	}
 
-	addenda, ok := read["brief_addenda"].([]any)
+	addRead := callEnvelope(t, cs, "task_read", map[string]any{
+		"task_id": 1, "sections": []string{"brief_addenda"}})
+	addenda, ok := addRead["brief_addenda"].([]any)
 	if !ok || len(addenda) != 2 {
-		t.Fatalf("brief_addenda = %v, want a 2-element array", read["brief_addenda"])
+		t.Fatalf("brief_addenda = %v, want a 2-element array", addRead["brief_addenda"])
 	}
 	if seq, _ := addenda[0].(map[string]any)["seq"].(float64); seq != 1 {
 		t.Errorf("first addendum seq = %v, want 1", addenda[0])
@@ -138,7 +152,8 @@ func TestAmendBriefRejectsEmptyText(t *testing.T) {
 
 // TestTaskReadComposedBriefUnchangedWithoutAddenda pins the zero-addenda case:
 // with no amends the composed brief equals the raw original exactly (no
-// delimiter, no trailing whitespace) and brief_addenda is an empty array.
+// delimiter, no trailing whitespace), and the addenda section — when asked for
+// — is an empty array rather than a missing field.
 func TestTaskReadComposedBriefUnchangedWithoutAddenda(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "only original."})
@@ -147,8 +162,10 @@ func TestTaskReadComposedBriefUnchangedWithoutAddenda(t *testing.T) {
 	if read["brief"] != "only original." {
 		t.Errorf("brief = %q, want exactly %q with no addenda", read["brief"], "only original.")
 	}
-	addenda, ok := read["brief_addenda"].([]any)
+	addRead := callEnvelope(t, cs, "task_read", map[string]any{
+		"task_id": 1, "sections": []string{"brief_addenda"}})
+	addenda, ok := addRead["brief_addenda"].([]any)
 	if !ok || len(addenda) != 0 {
-		t.Errorf("brief_addenda = %v, want an empty array", read["brief_addenda"])
+		t.Errorf("brief_addenda = %v, want an empty array", addRead["brief_addenda"])
 	}
 }

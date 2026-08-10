@@ -15,6 +15,8 @@ type DriftCheck struct {
 	Report     string `json:"report"`
 	StageLogID int64  `json:"stage_log_id"`
 	CreatedAt  string `json:"created_at"`
+	// The read-path freshness flag (manifest.go): task_read sets it, nothing else does.
+	Freshness
 }
 
 // ErrNoDriftPass is returned by the round writers — RecordReview,

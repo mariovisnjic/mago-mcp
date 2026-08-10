@@ -20,6 +20,8 @@ type VerifyRun struct {
 	Verdict    string `json:"verdict"`
 	StageLogID int64  `json:"stage_log_id"`
 	CreatedAt  string `json:"created_at"`
+	// The read-path freshness flag (manifest.go): task_read sets it, nothing else does.
+	Freshness
 }
 
 // ValidTiers is the set of legal verify tiers, mirroring the CHECK constraint

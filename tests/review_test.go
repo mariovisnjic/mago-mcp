@@ -369,7 +369,7 @@ func TestTaskReadShowsVerifyRuns(t *testing.T) {
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 
 	// A fresh task has the key present but empty ([]), like drift_checks and
-	// brief_addenda — a reader never distinguishes "no runs" from "field absent".
+	// review_scopes — a reader never distinguishes "no runs" from "field absent".
 	read := callEnvelope(t, cs, "task_read", map[string]any{"task_id": 1})
 	runs, ok := read["verify_runs"].([]any)
 	if !ok {

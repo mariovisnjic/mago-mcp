@@ -21,6 +21,8 @@ type ReviewConsolidation struct {
 	StageLogID  int64  `json:"stage_log_id"`
 	ReportsHead int64  `json:"reports_head"`
 	CreatedAt   string `json:"created_at"`
+	// The read-path freshness flag (manifest.go): task_read sets it, nothing else does.
+	Freshness
 }
 
 // ErrNoConsolidation is returned by CloseReview while the current round has
@@ -110,6 +112,24 @@ func reportsHeadAt(ctx context.Context, tx *sql.Tx, id int64, round int, head in
 		`SELECT COALESCE(MAX(id), 0) FROM review_reports WHERE task_id = ? AND round = ? AND stage_log_id = ?`,
 		id, round, head).Scan(&reportsHead)
 	return reportsHead, err
+}
+
+// ReportsHeadAt is the out-of-transaction sibling of reportsHeadAt: the same
+// watermark, for a reader outside a writer transaction (task_read, to say
+// whether a recorded consolidation still speaks for the round's report pile).
+// It opens a read-only transaction and CALLS the expression above rather than
+// restating it, the way RequiredRosterCurrent calls requiredRoster — so this
+// joins the single-source ledger the 0009/0013/0019 migration comments keep
+// rather than adding another copy to it. A second copy of a freshness
+// expression is what those comments warn silently splits the gate.
+func (s *Store) ReportsHeadAt(ctx context.Context, id int64, round int, head int64) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() // read-only; rollback is the cheap close
+
+	return reportsHeadAt(ctx, tx, id, round, head)
 }
 
 // consolidationAt returns the newest consolidation proposal for the round at
