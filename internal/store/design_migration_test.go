@@ -99,7 +99,7 @@ func TestDesignMigrationGrandfathersExistingData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create fresh task: %v", err)
 	}
-	if _, err := st.StartLane(ctx, fresh.ID, "mago/fresh-lane", "/tmp/lane-fresh"); err != nil {
+	if _, err := st.StartLane(ctx, fresh.ID, "mago/fresh-lane", "/tmp/lane-fresh", ""); err != nil {
 		t.Fatalf("start fresh lane: %v", err)
 	}
 	if _, err := st.AdvanceStage(ctx, fresh.ID, "design", "investigation"); err != nil {

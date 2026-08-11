@@ -287,10 +287,24 @@ func (s *Store) StageHead(ctx context.Context, id int64) (int64, error) {
 
 // ShipCurrent reports whether the task's latest review decision is a 'ship'
 // pinned to the current stage head — the exact condition the completion
-// trigger enforces; the tools layer asks first for a friendly refusal.
+// trigger enforces; the tools layer asks first for a friendly refusal. The
+// in-transaction twin below serves ReadAnchors, so the read path's ship anchor
+// comes from the same snapshot as the head it is pinned to.
 func (s *Store) ShipCurrent(ctx context.Context, id int64) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback() // read-only; rollback is the cheap close
+
+	return shipCurrent(ctx, tx, id)
+}
+
+// shipCurrent is the in-transaction twin of ShipCurrent — one expression, read in
+// the caller's snapshot.
+func shipCurrent(ctx context.Context, tx *sql.Tx, id int64) (bool, error) {
 	var ok bool
-	err := s.db.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM review_decisions d
 			WHERE d.task_id = ?1
@@ -302,9 +316,27 @@ func (s *Store) ShipCurrent(ctx context.Context, id int64) (bool, error) {
 }
 
 // ReviewLog returns a task's review history — every report and every decision,
-// each in the order they happened.
+// each in the order they happened. The out-of-transaction sibling of reviewLog
+// below, in the ShipCurrent / ReviewLogManifest shape: it opens the read
+// transaction and CALLS the expression rather than restating it, so the signature
+// the dashboard holds is untouched while ReadAnchors can read the same two queries
+// inside its own snapshot.
 func (s *Store) ReviewLog(ctx context.Context, id int64) ([]ReviewReport, []ReviewDecision, error) {
-	rows, err := s.db.QueryContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback() // read-only; rollback is the cheap close
+
+	return reviewLog(ctx, tx, id)
+}
+
+// reviewLog is the in-transaction twin: every report and every decision, read in
+// the caller's snapshot. Reading the decisions HERE is what keeps the read path's
+// `round` (COUNT of decisions + 1) from being a different observation than the
+// decision rows returned beside it — the same reason reviewLogManifest exists.
+func reviewLog(ctx context.Context, tx *sql.Tx, id int64) ([]ReviewReport, []ReviewDecision, error) {
+	rows, err := tx.QueryContext(ctx,
 		`SELECT id, round, checker, verdict, report, stage_log_id, created_at FROM review_reports WHERE task_id = ? ORDER BY id`, id)
 	if err != nil {
 		return nil, nil, err
@@ -323,7 +355,7 @@ func (s *Store) ReviewLog(ctx context.Context, id int64) ([]ReviewReport, []Revi
 		return nil, nil, err
 	}
 
-	drows, err := s.db.QueryContext(ctx,
+	drows, err := tx.QueryContext(ctx,
 		`SELECT round, decision, notes, stage_log_id, created_at FROM review_decisions WHERE task_id = ? ORDER BY id`, id)
 	if err != nil {
 		return nil, nil, err

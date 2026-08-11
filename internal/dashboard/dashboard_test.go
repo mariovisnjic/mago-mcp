@@ -29,7 +29,7 @@ func newStoreWithLane(t *testing.T) *store.Store {
 	if _, err := st.CreateTask(ctx, "Dashboard me", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	if _, err := st.StartLane(ctx, 1, "mago/1-dashboard-me", "/tmp/wt/task-1"); err != nil {
+	if _, err := st.StartLane(ctx, 1, "mago/1-dashboard-me", "/tmp/wt/task-1", ""); err != nil {
 		t.Fatalf("start lane: %v", err)
 	}
 	return st

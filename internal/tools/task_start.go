@@ -24,13 +24,21 @@ type taskStartInput struct {
 // to create the worktree plus a watch command to track its diff. The server
 // never runs git — it hands you the commands to run.
 func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in taskStartInput) (*mcp.CallToolResult, any, error) {
-	// Validate repo_path: absolute and an existing directory.
+	// Validate repo_path: absolute and an existing directory — and CANONICALISE it
+	// first. This is the only writer of tasks.repo_path, and finding_list scopes on
+	// `t.repo_path = ?`, so "/repo" and "/repo/." stored as two strings are two
+	// repos to that query and one directory to everything else. Cleaned only when
+	// non-empty: filepath.Clean("") is ".", and the same guard has to hold at the
+	// reader (finding_list.go), where "" means no repo scope at all.
 	repo := strings.TrimSpace(in.RepoPath)
+	if repo != "" {
+		repo = filepath.Clean(repo)
+	}
 	if repo == "" || !filepath.IsAbs(repo) {
 		return reply.Emit(reply.Fail("invalid-argument", "pass repo_path as an absolute path to the git repo", "repo_path must be an absolute path"))
 	}
 	if fi, err := os.Stat(repo); err != nil || !fi.IsDir() {
-		return reply.Emit(reply.Fail("invalid-argument", "check the repo_path exists", "repo_path is not an existing directory: "+repo))
+		return reply.Emit(reply.Fail("invalid-argument", "check the repo_path exists", "repo_path is not an existing directory: "+truncEcho(repo)))
 	}
 
 	// Validate base_ref (default main); it reaches a shell, so gate it.
@@ -39,7 +47,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 		base = "main"
 	}
 	if !safeRef.MatchString(base) {
-		return reply.Emit(reply.Fail("invalid-argument", "base_ref may contain only letters, digits, . _ / -", "invalid base_ref: "+base))
+		return reply.Emit(reply.Fail("invalid-argument", "base_ref may contain only letters, digits, . _ / -", "invalid base_ref: "+truncEcho(base)))
 	}
 
 	// The task must exist.
@@ -61,6 +69,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 			"stage":         task.Stage,
 			"branch":        task.Branch,
 			"worktree_path": task.WorktreePath,
+			"repo_path":     task.RepoPath,
 			"watch_command": watchCommand(task.WorktreePath),
 		}
 		next := "lane already open — run watch_command to track it (the dashboard link is unavailable right now)"
@@ -77,7 +86,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 	branch := composeBranch(task.ID, name)
 	worktree := worktreePath(repo, task.ID, name)
 
-	started, err := h.store.StartLane(ctx, task.ID, branch, worktree)
+	started, err := h.store.StartLane(ctx, task.ID, branch, worktree, repo)
 	if errors.Is(err, store.ErrUnsafeBranch) {
 		return reply.Emit(reply.Fail("unsafe-branch", "the composed branch is not ref-safe — the stored name is corrupt; recreate the task", err.Error()))
 	}
@@ -94,6 +103,7 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 		"branch":               started.Branch,
 		"base_ref":             base,
 		"worktree_path":        started.WorktreePath,
+		"repo_path":            started.RepoPath,
 		"worktree_add_command": worktreeAddCommand(repo, branch, worktree, base),
 		"watch_command":        watchCommand(worktree),
 	}

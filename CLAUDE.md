@@ -158,7 +158,13 @@ always-visible home for the lane link; chat replies stay the fallback.
   or a feedback-ring / oversized-line DoS on a trusted local file). The
   distinguishing test: does the failure occur on the delivered/valid input, or
   only on input that violates the contract? Shipping a latent note still records
-  it; a valid-input defect blocks the ship.
+  it; a valid-input defect blocks the ship. That record is now a row rather than
+  prose: `finding_record` writes one, `finding_list` reads them back for a task or
+  across every task of a repo, `finding_resolve` closes one with the evidence that
+  closed it, and `task_read(sections=["findings"])` returns a task's own. No gate
+  consults a finding — an open one never blocks a ship or a completion, which is
+  what keeps it a record and not a second `review_close(revise)`. A revise round's
+  required items are readable at `finding_list(task_id=N, required=true)`.
 - Worktree hygiene — build and verify in a scratch copy, never the lane: a
   checker or build agent that runs `go build`, `go test -c`, or
   revert-verification (`git show main:file > file`; re-run; restore) does it in

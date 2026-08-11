@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/mariovisnjic/mago-mcp/internal/reply"
@@ -58,7 +59,24 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 	// completion-unlocked wording is true.
 	next := greenNext(true)
 	if decision == "revise" {
-		next = "make the changes (task_advance green→red for a new TDD cycle if code changes), then run a fresh review round"
+		// Indicative, and a READ pointer only: with nothing recorded finding_list
+		// answers "no open findings in this scope", so the sentence creates no
+		// obligation. It goes on the revise close alone — this is the one reply the
+		// next round's reader is guaranteed to see, and the brief's second
+		// consequence is that a round's required items otherwise survive only as
+		// prose that reader cannot check off.
+		//
+		// The pointer describes THE QUERY IT NAMES, which is not round-scoped: store's
+		// FindingFilter has no Round field and its where() emits a bare
+		// `f.required = 1`, so this call returns every required item still open on the
+		// task, from every round it ever ran. Said as "required for this round" it
+		// hands a round-2 closer round 1's leftovers as its own check-off list. The
+		// round filter is a capability this tool does not have; the sentence is
+		// scoped to the one it does.
+		next = fmt.Sprintf("make the changes (task_advance green→red for a new TDD cycle if code changes), then "+
+			"run a fresh review round — the items still open and marked required on this task are at "+
+			"finding_list(task_id=%d, required=true), which spans every round they were raised in: that query "+
+			"has no round filter", in.TaskID)
 	}
 	env := reply.OK(next, reply.Envelope{
 		"task_id":  in.TaskID,

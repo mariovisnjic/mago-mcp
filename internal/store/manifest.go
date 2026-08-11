@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"database/sql"
+)
 
 // This file is task_read's MANIFEST projection: for every history, the same
 // query minus its heaviest column, plus that column's size in bytes. It
@@ -32,11 +35,14 @@ import "context"
 // noise and bytes.
 //
 // Embedded in the five gate-bearing histories ONLY. stage_log has no such
-// field because nothing in it is ever superseded — it IS the head — and
+// field because nothing in it is ever superseded — it IS the head;
 // review_decisions has none because the ship gate is over
-// MAX(review_decisions.id), reported once as the envelope's shipped_at_head; a
-// per-row flag there would invent a second definition of a gate that already
-// has one.
+// MAX(review_decisions.id), reported once as the envelope's shipped_at_head; and
+// findings have none because NO gate consults a finding at all, so the flag would
+// be uniformly false — and on the five histories that do carry it, false means
+// "superseded, ignore it", which said of an outstanding finding is the inverse of
+// what the record is for. That section is keyed on `status` instead
+// (findings.go).
 type Freshness struct {
 	Operative *bool `json:"operative,omitempty"`
 }
@@ -244,8 +250,27 @@ type ReviewDecisionManifest struct {
 // each report's (round, stage head) pair and the number of closed rounds even
 // when the caller asked for neither section, and this projection carries no
 // bodies to pay for.
+//
+// The out-of-transaction sibling of reviewLogManifest, in the RequiredRosterCurrent
+// / ReportsHeadAt shape: it opens the read transaction and CALLS the expression
+// below rather than restating it, so the signature the dashboard-era callers hold
+// is unchanged while ReadAnchors can read the same two queries inside its own
+// snapshot.
 func (s *Store) ReviewLogManifest(ctx context.Context, id int64) ([]ReviewReportManifest, []ReviewDecisionManifest, error) {
-	rows, err := s.db.QueryContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback() // read-only; rollback is the cheap close
+
+	return reviewLogManifest(ctx, tx, id)
+}
+
+// reviewLogManifest is the in-transaction twin: every report's and decision's
+// shape, read in the caller's snapshot. Reading both here is what makes `round`
+// (COUNT of decisions + 1) agree with the decision rows returned beside it.
+func reviewLogManifest(ctx context.Context, tx *sql.Tx, id int64) ([]ReviewReportManifest, []ReviewDecisionManifest, error) {
+	rows, err := tx.QueryContext(ctx,
 		`SELECT id, round, checker, verdict, LENGTH(CAST(report AS BLOB)), stage_log_id, created_at
 		 FROM review_reports WHERE task_id = ? ORDER BY id`, id)
 	if err != nil {
@@ -265,7 +290,7 @@ func (s *Store) ReviewLogManifest(ctx context.Context, id int64) ([]ReviewReport
 		return nil, nil, err
 	}
 
-	drows, err := s.db.QueryContext(ctx,
+	drows, err := tx.QueryContext(ctx,
 		`SELECT round, decision, LENGTH(CAST(notes AS BLOB)), stage_log_id, created_at
 		 FROM review_decisions WHERE task_id = ? ORDER BY id`, id)
 	if err != nil {
@@ -325,6 +350,75 @@ type BriefAddendumManifest struct {
 	Seq       int64  `json:"seq"`
 	TextBytes int    `json:"text_bytes"`
 	CreatedAt string `json:"created_at"`
+}
+
+// FindingManifest is one finding without its narrative — and the shape
+// finding_list's LEAN projection returns too, so the cheap read of a finding is
+// ONE shape wherever it is read. The narrative is the whole difference and it is
+// the heavy column; the per-row rates, the frame they were measured in and the
+// fixture they were measured at are stated once, at
+// internal/tools/finding_list.go:22-51, and deliberately not restated here.
+//
+// It carries no Freshness embed, the only projection here that does not: see the
+// Freshness comment above and migrations/0020_findings.sql. resolved_by and
+// resolved_at carry the same 0 / "" representation Finding does — the manifest is
+// the verbatim shape minus its body plus that body's size, so a nullable column
+// rendered one way here and another there breaks that equality.
+type FindingManifest struct {
+	ID             int64  `json:"id"`
+	TaskID         int64  `json:"task_id"`
+	Round          int    `json:"round"`
+	Seat           string `json:"seat"`
+	Title          string `json:"title"`
+	NarrativeBytes int    `json:"narrative_bytes"`
+	Citation       string `json:"citation"`
+	Class          string `json:"class"`
+	Required       bool   `json:"required"`
+	Status         string `json:"status"`
+	Resolution     string `json:"resolution"`
+	ResolvedBy     int64  `json:"resolved_by"`
+	ResolvedAt     string `json:"resolved_at"`
+	CreatedAt      string `json:"created_at"`
+}
+
+// ListFindingsManifest is ListFindings without the narrative bodies — same
+// filter, same order, same total, so the lean and the full list can never
+// disagree about which rows match.
+func (s *Store) ListFindingsManifest(ctx context.Context, f FindingFilter) ([]FindingManifest, int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback() // read-only; rollback is the cheap close
+
+	total, err := countFindings(ctx, tx, f)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	where, args := f.where()
+	limit, limitArgs := f.limitClause()
+	rows, err := tx.QueryContext(ctx, `
+		SELECT f.id, f.task_id, f.round, f.seat, f.title, LENGTH(CAST(f.narrative AS BLOB)),
+		       f.citation, f.class, f.required, f.status, f.resolution,
+		       COALESCE(f.resolved_by, 0), COALESCE(f.resolved_at, ''), f.created_at`+
+		findingsFrom+where+findingsOrder+limit, append(args, limitArgs...)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	findings := []FindingManifest{}
+	for rows.Next() {
+		var fi FindingManifest
+		if err := rows.Scan(&fi.ID, &fi.TaskID, &fi.Round, &fi.Seat, &fi.Title, &fi.NarrativeBytes,
+			&fi.Citation, &fi.Class, &fi.Required, &fi.Status, &fi.Resolution,
+			&fi.ResolvedBy, &fi.ResolvedAt, &fi.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		findings = append(findings, fi)
+	}
+	return findings, total, rows.Err()
 }
 
 // BriefAddendaManifest is BriefAddenda without the addendum text.

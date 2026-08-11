@@ -11,11 +11,10 @@ package tools
 // verify in four (0019_verify.sql twice, store.verifyPassAt,
 // store.VerifyPassCurrent), and the comments at 0013 and 0019 warn that
 // updating one copy and not the rest silently splits the gate — the read path
-// must not become the next copy. Every anchor comes from the store function the
-// gates themselves use: store.StageHead for the head, store.RequiredRosterCurrent
-// for the roster, store.ShipCurrent for the ship, store.ReportsHeadAt for the
-// consolidation watermark (the out-of-transaction sibling of the one expression
-// the 0009 trigger and store.consolidationAt share). What is left below is
+// must not become the next copy. Every anchor comes from ONE store snapshot,
+// store.ReadAnchors, which calls the in-transaction helper each gate itself uses
+// (stageHead, requiredRoster, shipCurrent, reportsHeadAt, openFindingCount)
+// rather than restating any of their expressions here. What is left below is
 // pure selection over rows the store already returned in id order.
 //
 // The five notions are NOT one, which is why there are four mask builders and
@@ -28,6 +27,14 @@ package tools
 //	review_consolid. round + head + pile  0 or 1
 //	review_decisions MAX(id)              no per-row flag — shipped_at_head
 //	stage_log        —                    never superseded; it IS the head
+//	findings         status only          NOT head- or round-pinned; no flag at all
+//
+// The last row is a different KIND of row. No gate consults a finding, so nothing
+// there is superseded and no mask below applies to it: the section is bounded by
+// `status`, an author's explicit act rather than derived staleness, and at
+// detail=operative "operative" therefore means OUTSTANDING. Pinning it the way
+// review_reports is pinned would drop a carried note from the default read at the
+// moment the next round needs it (store/migrations/0020_findings.sql).
 
 // newestAtHead marks the one row a head-keyed history's gate consults: the LAST
 // row pinned to the current head. Not "every row at the head" — a re-run at the

@@ -62,7 +62,7 @@ func laneServer(t *testing.T, name, subject, diff string) *Server {
 	if _, err := st.CreateTask(ctx, subject, "", name); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	if _, err := st.StartLane(ctx, 1, "mago/1-"+name, "/tmp/wt/1"); err != nil {
+	if _, err := st.StartLane(ctx, 1, "mago/1-"+name, "/tmp/wt/1", ""); err != nil {
 		t.Fatalf("start lane: %v", err)
 	}
 	s := New(st)

@@ -35,13 +35,13 @@ func TestStartLaneRefusesUnsafeBranch(t *testing.T) {
 		"-b",
 		"-D",
 	} {
-		if _, err := st.StartLane(ctx, 1, branch, "/tmp/wt/1-x"); !errors.Is(err, ErrUnsafeBranch) {
+		if _, err := st.StartLane(ctx, 1, branch, "/tmp/wt/1-x", ""); !errors.Is(err, ErrUnsafeBranch) {
 			t.Errorf("StartLane(%q) err = %v, want ErrUnsafeBranch", branch, err)
 		}
 	}
 
 	// The legal shape still lands.
-	if _, err := st.StartLane(ctx, 1, "mago/1-seam", "/tmp/wt/1-seam"); err != nil {
+	if _, err := st.StartLane(ctx, 1, "mago/1-seam", "/tmp/wt/1-seam", ""); err != nil {
 		t.Errorf("legal branch refused: %v", err)
 	}
 }

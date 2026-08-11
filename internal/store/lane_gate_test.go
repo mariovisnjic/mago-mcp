@@ -24,7 +24,7 @@ func TestAdvanceStageNeedsLane(t *testing.T) {
 	if _, err := st.AdvanceStage(ctx, 1, "design", "investigated"); !errors.Is(err, ErrNoLane) {
 		t.Fatalf("advance without lane: err = %v, want ErrNoLane", err)
 	}
-	if _, err := st.StartLane(ctx, 1, "mago/1-gate-me", "/tmp/lane"); err != nil {
+	if _, err := st.StartLane(ctx, 1, "mago/1-gate-me", "/tmp/lane", ""); err != nil {
 		t.Fatalf("start lane: %v", err)
 	}
 	if _, err := st.AdvanceStage(ctx, 1, "design", "investigated"); err != nil {
@@ -50,7 +50,7 @@ func TestStageMoveNeedsLaneBackstop(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "lane gate") {
 		t.Fatalf("direct stage move without lane: err = %v, want the lane-gate refusal", err)
 	}
-	if _, err := st.StartLane(ctx, 1, "mago/1-gate-me", "/tmp/lane"); err != nil {
+	if _, err := st.StartLane(ctx, 1, "mago/1-gate-me", "/tmp/lane", ""); err != nil {
 		t.Fatalf("start lane: %v", err)
 	}
 	if _, err := st.db.ExecContext(ctx, `UPDATE tasks SET stage = 'design' WHERE id = 1`); err != nil {

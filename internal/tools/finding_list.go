@@ -1,0 +1,476 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/mariovisnjic/mago-mcp/internal/reply"
+	"github.com/mariovisnjic/mago-mcp/internal/store"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// The two findings projections finding_list offers. lean is the DEFAULT for the
+// same reason task_read's manifest exists: the cheap read is the one a caller
+// should land on by accident.
+const (
+	findingLean = "lean"
+	findingFull = "full"
+)
+
+// The row cap. finding_list is the first tool since task_list to return rows
+// across ALL tasks, and task_list is exactly what had to be bounded after a real
+// client refused a 56,771 B payload. The three shape bounds this tool also has —
+// status defaults to open, the lean projection, the count — cap nothing: at
+// 460.9 B/row lean, one repo's 38 tasks at 5 findings each is ~88 KB, already above
+// that refusal, and ~202 KB at 1,064.9 B/row full. So the row count is capped too,
+// and the cap ANNOUNCES itself: `total` beside `count`, and `issues` naming what to
+// do about the gap. A declared cap is not a silent one.
+//
+// THE FRAME of those two figures, which is the part that kept getting lost: they
+// are reply bytes as reply.Emit ships them — json.MarshalIndent, reply/reply.go:46 —
+// measured as the MARGINAL cost of one more row, at a 611-byte narrative AND at the
+// rest of a row as the tests write it: a one-line title, a file.go:NNN citation,
+// status open, an empty resolution. The FIXTURE is part of the frame and not
+// decoration — three of them, differing only in those non-narrative columns,
+// measured 460.9 / 433.2 / 395.2 B a lean row, and a frame naming only the narrative
+// does not pin that 66 B spread. Three per-row numbers also circulated in this
+// task's record (337, 269, 460.9) and none of them disagreed about the data; they
+// disagreed about the frame and nobody wrote it down. A compact row is ~269 B and
+// MarshalIndent adds ~120-150 B/row at this nesting depth, which is that gap.
+//
+// So these MODEL the slope, they do not bound the reply — and the escape is EVERY
+// free-text column, not just the narrative. title, citation, narrative and
+// resolution carry no length contract in the schema at all: no jsonschema
+// maxLength, no CHECK, only the Go-side 64 KB-a-field screen at
+// finding_record.go:126 and finding_resolve.go:34. So by the write path's own
+// contract one LEAN row can legally carry title + citation + resolution ~= 192 KB,
+// about 3.4x that refusal, because lean drops only `narrative` — `resolution` is
+// verbatim in BOTH projections (store/manifest.go:376). Do not restate either
+// figure without its frame, and do not restate either as a bound.
+const (
+	defaultFindingLimit = 50
+	maxFindingLimitLean = 120
+	maxFindingLimitFull = 50
+
+	// The highest `limit` ANY projection accepts. At or above it no combination of the
+	// arguments this tool takes returns another row — there is no offset and no cursor,
+	// and `status` / `required` are filters — so this is the constant the declaration
+	// tests against before it decides whether a remedy exists to offer.
+	maxFindingLimitAny = max(maxFindingLimitLean, maxFindingLimitFull)
+
+	// The bare call — finding_list(task_id=1), no `limit` at all — must never be
+	// refused, so the default has to be legal at the LOWER of the two ceilings. This
+	// is the one break the prose assertion in finding_list_test.go cannot see: it
+	// compares the strings to the constants, so a change that moves a ceiling AND its
+	// advertised number together stays green while the tool starts refusing its own
+	// documented default with "limit out of range: 50" under a remedy that says "omit
+	// it for 50" — a refusal contradicting itself on the call a caller lands on by
+	// accident. Compile-time, because it is a property of the constants, not of a run:
+	// a negative difference does not convert to uint.
+	_ = uint(min(maxFindingLimitLean, maxFindingLimitFull) - defaultFindingLimit)
+
+	// And the same guard from BELOW, which the one above cannot give: it holds for
+	// a default of 0 (0 <= 50) and 0 is not "no rows returned" — FindingFilter's
+	// limitClause emits nothing at all for Limit <= 0 (store/findings.go), so the
+	// query ships with NO LIMIT clause and the bare call becomes an unbounded read
+	// with no cap to declare (measured: ok=true count=7 total=7 limit=0 issues=[]),
+	// which is the payload task 83 exists to have removed. A negative default is the
+	// same hole with a refusal on top: `limit < 0` is rejected, so the tool would
+	// refuse its own documented default. One token, at compile time, for both.
+	_ = uint(defaultFindingLimit - 1)
+)
+
+// findingProjection is one of the two shapes a findings row comes back in: the
+// value a caller passes for `detail`, the `limit` ceiling THAT projection
+// enforces, and what moving to it does to the row. The table is the only place
+// either fact is stated, so "the projection this caller is not on" and "which of
+// the two has the higher ceiling" are read off it rather than written into a
+// branch — the round-4 defect was a branch that knew lean's ceiling was higher
+// and nothing that knew why.
+type findingProjection struct {
+	name  string
+	max   int
+	shift string
+}
+
+var findingProjections = []findingProjection{
+	{findingLean, maxFindingLimitLean, "drops the narrative, the heavy column"},
+	{findingFull, maxFindingLimitFull, "adds the narrated failure for the ones you will act on"},
+}
+
+// findingProjectionNamed looks a `detail` value up. The lookup IS the validation:
+// an unknown value has no ceiling and no row shape, and the refusal's list of
+// legal ones is the table's own names, so the two cannot disagree.
+func findingProjectionNamed(detail string) (findingProjection, bool) {
+	for _, p := range findingProjections {
+		if p.name == detail {
+			return p, true
+		}
+	}
+	return findingProjection{}, false
+}
+
+// findingProjectionNames is the legal `detail` values, for a refusal that names
+// them.
+func findingProjectionNames() []string {
+	names := make([]string, 0, len(findingProjections))
+	for _, p := range findingProjections {
+		names = append(names, p.name)
+	}
+	return names
+}
+
+// findingPosition is WHERE one caller stands: the projection it asked for, the
+// `limit` it passed, and the filter it composed. Round 6's rule is that every
+// caller-facing sentence finding_list emits is composed from THIS and nothing
+// else. Five rounds each fixed one false sentence by hand and minted a new one,
+// and what they had in common was not the wording: each clause was written for a
+// remembered subset of the arguments and guarded by the string its author already
+// had in mind. So the clauses below name an axis, a value or a projection only by
+// reading it back off this struct — delete a clause, narrow it to where it is
+// true, or derive it; never add a promise.
+type findingPosition struct {
+	proj   findingProjection
+	limit  int
+	filter store.FindingFilter
+}
+
+// other is the projection this caller is NOT on. Exactly two exist, so it is
+// derived by exclusion.
+func (p findingPosition) other() findingProjection {
+	for _, o := range findingProjections {
+		if o.name != p.proj.name {
+			return o
+		}
+	}
+	return p.proj
+}
+
+// route names the OTHER projection as a way to rows this call did not get, and
+// only where that is true of THIS caller: from at (or above) its own ceiling,
+// because below it raising `limit` reaches those rows where the caller already
+// is, and only while the other projection's ceiling accepts the `limit` this
+// caller passed. detail=lean accepts limit=120, which is exactly what detail=full
+// refused; at limit=121 neither does, and then there is no route and none may be
+// named.
+func (p findingPosition) route(tailKnown bool) (string, bool) {
+	o := p.other()
+	if p.limit < p.proj.max || p.limit > o.max {
+		return "", false
+	}
+	if !tailKnown {
+		return fmt.Sprintf("detail=%s accepts a limit up to %d", o.name, o.max), true
+	}
+	return fmt.Sprintf("detail=%s caps at %d and returns further rows for the same filter", o.name, o.max), true
+}
+
+// narrowing offers the axes this caller left UNSET whose other values cover the
+// rows a cap dropped — read from the filter's own axis list (store's Axes, the
+// read side of the WHERE clause the caller actually got), which is what keeps
+// three promises at once. An axis the caller already pinned is never offered back
+// to it: changing it returns the same rows or a refusal. An axis whose other
+// values are DISJOINT (`status`) or whose complement is not expressible
+// (`required`) is never offered as a narrowing at all — they answer other
+// questions, not this one's tail. And an axis COARSER than one already set is
+// determined by it (a finding's task fixes its repo), so it narrows nothing:
+// only a grain finer than everything set is a remedy.
+func (p findingPosition) narrowing() string {
+	finest := 0
+	for _, a := range p.filter.Axes() {
+		if a.Set && a.Reach == store.ReachEnumerable && a.Grain > finest {
+			finest = a.Grain
+		}
+	}
+	names := []string{}
+	for _, a := range p.filter.Axes() {
+		if a.Set || a.Reach != store.ReachEnumerable || a.Grain <= finest {
+			continue
+		}
+		names = append(names, "`"+a.Name+"`")
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "narrowing " + strings.Join(names, " or ") + " (one value at a time partitions the same rows)"
+}
+
+// exit is what takes rows OUT of the set this read asked for — empty where
+// nothing does. A finding leaves a status only while that status is one it can
+// still leave: ValidFindingClosings are the two it can move TO and there is no
+// move back, so on a read of one of THOSE the lifecycle is not a remedy but an
+// action that moves the tail further away. That is round 5's F1 exactly — the
+// clause was composed without reading `status` at all, so at status=resolved and
+// status=withdrawn it named the one action that makes the answer worse.
+func (p findingPosition) exit() string {
+	status := p.filter.Status
+	if status == "" || store.IsValidFindingClosing(status) {
+		return ""
+	}
+	return fmt.Sprintf("moving findings to %s, which takes them out of the %s set",
+		strings.Join(store.ValidFindingClosings, " or "), status)
+}
+
+// capRemedy is what THIS caller can do about the rows the cap left out. Three
+// positions, three different true sentences, and the discriminator is the
+// caller's own `limit` against the ceilings — never the projection alone, which
+// held only by the coincidence that full's ceiling equals the default:
+//
+//	limit below this projection's ceiling   raising `limit` returns more rows.
+//	limit at it, and the other accepts it   raising is refused here; that
+//	                                        projection returns further rows.
+//	neither                                 nothing this tool takes returns
+//	                                        another row. State THAT.
+//
+// The third is a FACT, not a remedy, and that is the point: there is no offset
+// and no cursor, so at the highest ceiling no sentence of the form "here is how
+// to reach the dropped rows" is true, and an invented one sends the caller to a
+// call this same tool refuses. What may still be said there is what CHANGES the
+// answer — which is composed from the axes this caller left open and the status
+// it is reading, and is empty when it has left none.
+func (p findingPosition) capRemedy(dropped int) string {
+	if p.limit < p.proj.max {
+		out := fmt.Sprintf("Raise `limit` (max %d)", p.proj.max)
+		if n := p.narrowing(); n != "" {
+			out += ", or split the read by " + n
+		}
+		return out
+	}
+	if r, ok := p.route(true); ok {
+		out := fmt.Sprintf("`limit` is at this projection's ceiling of %d, so raising it is REFUSED here; %s",
+			p.proj.max, r)
+		if n := p.narrowing(); n != "" {
+			out += ". The rows left out also come back by " + n
+		}
+		return out
+	}
+	// At this projection's ceiling with no projection accepting the limit: this
+	// caller is at the highest ceiling any of them has, derived from the two
+	// branches above rather than restated as a number.
+	out := fmt.Sprintf("`limit` is at %d, the highest ceiling any projection here has, so no `limit` and no "+
+		"`detail` returns another row: the remaining %d are NOT REACHABLE through finding_list at this scope. "+
+		"There is no offset and no cursor", p.limit, dropped)
+	changes := []string{}
+	if n := p.narrowing(); n != "" {
+		changes = append(changes, n)
+	}
+	if e := p.exit(); e != "" {
+		changes = append(changes, e)
+	}
+	if len(changes) == 0 {
+		return out + ", and nothing this tool takes brings them back within reach"
+	}
+	return out + ". What changes the answer: " + strings.Join(changes, ", or ")
+}
+
+// limitRefusal is the same three positions seen from above the ceiling: the legal
+// range HERE, the default that is always legal, and — only where the caller's own
+// `limit` fits under it — the projection that accepts the very value this one
+// refused. Past every ceiling no projection does, and then the refusal names
+// none: the round-4 defect one column over is pointing a caller at a projection
+// that refuses its arguments too.
+func (p findingPosition) limitRefusal() string {
+	out := fmt.Sprintf("pass a limit between 1 and %d at detail=%s, or omit it for %d",
+		p.proj.max, p.proj.name, defaultFindingLimit)
+	if r, ok := p.route(false); ok {
+		out += "; " + r
+	}
+	if n := p.narrowing(); n != "" {
+		out += ". Under that ceiling the same question is answered by " + n
+	}
+	return out
+}
+
+// findingListInput is the argument schema for finding_list. Every field is
+// optional: no scope reads every task's findings, bounded by the limit.
+type findingListInput struct {
+	TaskID   int64  `json:"task_id,omitempty" jsonschema:"scope to one task's findings"`
+	RepoPath string `json:"repo_path,omitempty" jsonschema:"scope to every task that opened a lane in this repo (absolute path, as passed to task_start) — the cross-task what-is-outstanding-here query"`
+	Status   string `json:"status,omitempty" jsonschema:"open (the default) | resolved | withdrawn"`
+	Required bool   `json:"required,omitempty" jsonschema:"only the items a review_close(revise) demanded — with status=open, the next round's check-off list"`
+	Detail   string `json:"detail,omitempty" jsonschema:"lean (the default — every field except the narrative, which is the heavy one) | full (adds the narrated failure)"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"max rows to return (default 50; ceiling is per projection — 120 at detail=lean, 50 at detail=full, the narrative being the heavy column, so at full the default IS the ceiling and the next rows are read at detail=lean); when more match, total says how many and issues says what is reachable and what is not"`
+}
+
+// findingListDescription is finding_list's tool description. It lives here rather
+// than inline in tools.go for one reason: it ADVERTISES the ceilings, and an
+// advertised ceiling has to be pinned to the constant that enforces it — the
+// description said "max 200" for a whole round because nothing could see both.
+// A literal inside NewServer is unreadable from a test (the SDK exposes no
+// registered-tool accessor), so the string is a function the in-package assertion
+// in finding_list_test.go reads, the same shape taskReadDescription and
+// findingRecordDescription already have.
+//
+// AND, being a function, it can SPRINTF a constant instead of restating it:
+// maxFindingLimitAny was advertised twice — here and in the Limit tag — and
+// pinned by neither, since "the highest ceiling there is" matches none of the
+// per-ceiling patterns that test asserts. The tag's copy is DELETED (a struct tag
+// must be a constant literal, so a number in one can only ever be hand-copied,
+// and the tag already states 120 at detail=lean, which is pinned); this one is
+// DERIVED, which leaves nothing left to disagree.
+func findingListDescription() string {
+	return "List findings — the cross-task query no other tool can answer: pass repo_path for \"what is still outstanding on THIS repo?\" across every task that ever opened a lane in it, or task_id for one task's. " +
+		"`status` defaults to open, because a resolved finding is history rather than an answer to what is outstanding; pass resolved or withdrawn to read those back. `required` narrows to the items a review_close(revise) demanded, which is how the next round checks them off. " +
+		"BOUNDED: `detail` defaults to the lean projection, every field except the narrative (the heavy column); detail=full adds it for the ones you will act on. `limit` defaults to 50 and its ceiling is per projection — 120 at lean, 50 at full, so at full the default IS the ceiling: the next rows are read at detail=lean, not by raising `limit`. The reply carries TWO numbers — `count` = rows returned, `total` = rows matching the filter. " +
+		fmt.Sprintf("When total > count the cap is declared in `issues` — with the remedy that works from where you are, or with the fact that there is none: there is no offset and no cursor here, and `status` / `required` are filters returning other subsets rather than this one's tail, so past the highest ceiling (%d) the rest is NOT reachable through this tool and the declaration says so instead of inventing a way. No row is ever hidden silently. ", maxFindingLimitAny) +
+		"Ordered by task_id then id — oldest finding first within each task — so `limit` means the same thing across calls."
+}
+
+// findingList answers "what is still outstanding?" — for one task, or across every
+// task of one repo, which is the query no other tool can answer.
+func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in findingListInput) (*mcp.CallToolResult, any, error) {
+	status := strings.TrimSpace(in.Status)
+	if status == "" {
+		status = "open" // a resolved finding is history, not an answer to what is outstanding
+	}
+	if !store.IsValidFindingStatus(status) {
+		return reply.Emit(reply.Fail("invalid-argument", "use one of: "+strings.Join(store.ValidFindingStatuses, ", ")+" (or omit for open)", "unknown status: "+truncEcho(status)))
+	}
+	detail := strings.TrimSpace(in.Detail)
+	if detail == "" {
+		detail = findingLean
+	}
+	proj, known := findingProjectionNamed(detail)
+	if !known {
+		return reply.Emit(reply.Fail("invalid-argument",
+			"use detail "+strings.Join(findingProjectionNames(), " or ")+" ("+findingLean+" is the default)",
+			"unknown detail: "+truncEcho(detail)))
+	}
+	// The ceiling is per PROJECTION, and the refusal names the one that APPLIES. The
+	// narrative is the heavy column, so at the modelled rates a single scalar has to be
+	// wrong for one: 120 fixes lean and models full at ~128 KB, well past the refusal,
+	// while 52 fixes full and guts the cross-repo query.
+	//
+	// Neither ceiling BOUNDS the reply, and this comment used to claim one did ("the
+	// worst case is lean 120 x 460.9 …"): a row count cannot bound a payload whose
+	// per-row size is free text, at any ceiling — see the free-text escape in the
+	// row-cap comment above. One row
+	// measured 123,471 B at BOTH projections, 2.2x that stated worst case.
+	//
+	// And full's ceiling IS defaultFindingLimit, which cuts two ways. The value a caller
+	// lands on without asking can never be refused — but `limit` cannot be raised at
+	// full AT ALL, so the same coincidence that makes the default safe makes the cap
+	// unraisable there. That coincidence is NOT what the declaration below keys on: it
+	// keys on where the caller's own `limit` sits against the ceilings, which is the
+	// only thing that decides whether a remedy exists.
+	limit := in.Limit
+	if limit == 0 {
+		limit = defaultFindingLimit
+	}
+	// The repo scope is canonicalised and required to be absolute, mirroring
+	// taskStart's own repo_path checks — the one writer of the column, which now stores
+	// a Clean'd path. Only absolute paths are ever stored, so a relative one matches
+	// zero tasks and nothing else, and answered as "no open findings in this scope"
+	// it reads as a clean repo. Cleaned only when NON-EMPTY: filepath.Clean("")
+	// returns ".", which would turn "no repo scope" into a filter on a relative path
+	// the column never holds — every unscoped read then answers nothing.
+	repo := strings.TrimSpace(in.RepoPath)
+	if repo != "" {
+		repo = filepath.Clean(repo)
+		if !filepath.IsAbs(repo) {
+			return reply.Emit(reply.Fail("invalid-argument",
+				"pass repo_path as an absolute path — the same one task_start opened the lane with (task_read returns it)",
+				"repo_path must be an absolute path: "+truncEcho(repo)))
+		}
+	}
+
+	filter := store.FindingFilter{
+		TaskID:   in.TaskID,
+		RepoPath: repo,
+		Status:   status,
+		Required: in.Required,
+		Limit:    limit,
+	}
+	// The filter is composed BEFORE the `limit` screen, because the refusal is
+	// derived from it too: which axes this caller has already narrowed by decides
+	// what is left to offer, and the scope has to be validated before it can be
+	// read off. Every sentence below — the refusal, the cap declaration, `next` —
+	// is composed from this position and nothing else.
+	pos := findingPosition{proj: proj, limit: limit, filter: filter}
+	if limit < 0 || limit > proj.max {
+		return reply.Emit(reply.Fail("invalid-argument",
+			pos.limitRefusal(), fmt.Sprintf("limit out of range: %d", limit)))
+	}
+
+	var rows any
+	var count, total int
+	if detail == findingFull {
+		found, matched, err := h.store.ListFindings(ctx, filter)
+		if err != nil {
+			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		}
+		rows, count, total = found, len(found), matched
+	} else {
+		found, matched, err := h.store.ListFindingsManifest(ctx, filter)
+		if err != nil {
+			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		}
+		rows, count, total = found, len(found), matched
+	}
+
+	// This reply has TWO declarations to make, so the slice is built once and
+	// APPENDED to. A second `env["issues"] = ...` would discard whichever ran
+	// first — the defect task 83 carried as a note on the read path, live here.
+	issues := []string{}
+	// Zero rows has two causes and they are not the same answer: the repo is clean,
+	// or the scope never covered anything. Canonicalising both sides narrows the
+	// second — it does not remove it, for a symlinked realpath, a typo'd absolute
+	// path, or a repo whose tasks all sit at the empty string. Only asked when there
+	// is nothing to report.
+	if repo != "" && total == 0 {
+		tasks, err := h.store.TasksInRepo(ctx, repo)
+		if err != nil {
+			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		}
+		if tasks == 0 {
+			issues = append(issues, "no task has ever opened a lane at repo_path="+truncEcho(repo)+
+				" — this is an EMPTY SCOPE, not a clean repo. Check it against the repo_path task_start stored "+
+				"(task_read returns it): a symlinked path resolves to a different absolute one, and a task that "+
+				"never opened a lane has no repo at all")
+		}
+	}
+	// The cap declares itself: a caller can always tell what it did NOT get, and
+	// what to do about it. That is the property "no silent cap" exists to protect.
+	if total > count {
+		// WHICH remedy is true depends on where the CALLER is, and that is the whole
+		// of it: the sentence is capRemedy's, composed from this caller's `limit`
+		// against the ceilings, the axes its filter left open, and the status it is
+		// reading. Nothing here restates an axis or a projection — the version this
+		// replaces named `task_id`, `status` and `required` in a clause written for a
+		// caller that had set none of them, and that clause was still shipped to the
+		// callers that had set all three.
+		//
+		// The ORDER is named without naming its columns: "task_id" is an axis, and a
+		// caller that pinned it must not read its own argument back as a remedy.
+		issues = append(issues, fmt.Sprintf(
+			"%d of %d matching findings returned — capped at limit=%d, and the %d left out are the TAIL of the "+
+				"stated order (grouped by task, oldest first), not a random sample. %s",
+			count, total, limit, total-count, pos.capRemedy(total-count)))
+	}
+
+	next := fmt.Sprintf("%d of %d %s finding(s)", count, total, status)
+	if total == 0 {
+		next = "no " + status + " findings in this scope"
+	}
+	// The projection worth naming is the one the caller is NOT on — telling it to
+	// pass the `detail` it already passed is a no-op dressed as an action — and only
+	// while there are rows for it to change the shape of, and while its ceiling
+	// accepts the `limit` this call passed. Pointing a caller at a projection that
+	// refuses its own arguments is the same dead end one column over.
+	if o := pos.other(); count > 0 && limit <= o.max {
+		next += fmt.Sprintf(" — detail=%s %s", o.name, o.shift)
+	}
+	env := reply.OK(next, reply.Envelope{
+		"findings": rows,
+		"count":    count,
+		"total":    total,
+		"status":   status,
+		"detail":   detail,
+		"limit":    limit,
+	})
+	if len(issues) > 0 {
+		env["issues"] = issues
+	}
+	return reply.Emit(env)
+}

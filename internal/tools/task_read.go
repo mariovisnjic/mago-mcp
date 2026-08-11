@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -27,12 +28,51 @@ const (
 var readSections = []string{
 	"brief", "brief_addenda", "stage_log", "drift_checks", "verify_runs",
 	"review_scopes", "review_reports", "review_decisions", "review_consolidations",
+	"findings",
 }
 
-// askedForByName are the sections a caller must select explicitly. The composed
-// brief already carries every addendum's text verbatim, so returning both ships
-// each addendum twice per read.
-var askedForByName = map[string]bool{"brief_addenda": true}
+// askedForByName are the sections a caller must select explicitly: they are
+// selectable and documented like any other, but wantedSections leaves them OUT of
+// the default selection, so only a `sections` list that names one returns it.
+//
+// Two different reasons put a section here, and both have to stay stated or the
+// map's justification stops covering its contents:
+//
+//   - DUPLICATION — the composed brief already carries every addendum's text
+//     verbatim, so returning brief_addenda alongside it ships each addendum twice
+//     per read.
+//   - SIZE — the section is emitted VERBATIM at every level but manifest, ~1,064.9 B
+//     a row against the ~460.9 B a manifest row costs, so task 83's own 21 notes
+//     model ~22 KB verbatim against ~9.7 KB projected. THE FRAME, without which the
+//     next reader substitutes a fourth number: both are reply bytes as reply.Emit
+//     ships them (json.MarshalIndent, reply/reply.go:46), measured on finding_list's
+//     wire as the MARGINAL cost of one more row, at a 611-byte narrative and at the
+//     FIXTURE the frame at finding_list.go:31-51 names — a one-line title, a
+//     file.go:NNN citation, status open, an empty resolution, which is where the
+//     66 B spread between three measured lean rates lives. A model of the slope, NOT
+//     a bound on the section: no free-text column carries a length contract.
+//     (The ~1,329 / ~337 pair this comment used to carry was an unrecorded third
+//     frame; an unframed figure is the next wrong figure, which is why the frame is
+//     written down rather than the number merely corrected.) It would be paid on
+//     every task by every caller that did not want it; and the highest-value findings
+//     query ("what is outstanding on this repo?") is CROSS-TASK, which task_read
+//     cannot answer at any price (finding_list does). The findings_open anchor is
+//     the ~20 bytes that tell a caller whether the section is worth asking for,
+//     and maxReadFindings bounds its ROW COUNT once it is.
+var askedForByName = map[string]bool{"brief_addenda": true, "findings": true}
+
+// maxReadFindings caps the findings section. A fixed internal bound and NOT a
+// parameter: the read that needs a caller-chosen cap is finding_list, which is
+// also the only one that answers the cross-task question, and a second `limit`
+// vocabulary here would be a second way to say one thing on a section already
+// asked for by name. Verbatim, the marginal cost of a row is ~1,064.9 B on the wire
+// (the frame and its fixture are stated above), so 20 rows MODELS ~21 KB — under the
+// 56,771 B payload a real client refused, with the rest of the reply still to pay
+// for. It caps ROWS, so that is a model of the section and not a bound on it: one
+// legal 20 KB body in ANY free-text column outruns it at a single row, and one task's
+// section measured 185,365 B at manifest. Deliberately BELOW task 83's own 21 notes: a
+// declaration that only ever fires in a test is one no reader has ever seen.
+const maxReadFindings = 20
 
 // taskReadInput is the argument schema for task_read. Detail and Sections carry
 // no jsonschema tag: taskReadSchema declares them instead, because a `jsonschema`
@@ -98,13 +138,14 @@ func taskReadSchema() *jsonschema.Schema {
 // is selectable but undocumented — which, the description being the only
 // documentation there is, means unusable.
 func taskReadDescription() string {
-	return "Read one task by id — its fields plus the recorded histories (stage log, drift checks, verify runs, review scopes/reports/consolidations/decisions), or a not-found envelope. " +
+	return "Read one task by id — its fields plus the recorded histories (stage log, drift checks, verify runs, review scopes/reports/consolidations/decisions, findings), or a not-found envelope. " +
 		"BOUNDED: `detail` picks how much of each history comes back. manifest = the shape only, every body replaced by its size (<body>_bytes) and each gate-bearing row still carrying `operative` — a couple hundred bytes a row, scaling with how MANY rows a task has rather than how big they are, so read this FIRST and then fetch what is worth paying for. " +
 		"operative = the DEFAULT: the same rows, bodies included, minus the non-operative ones — which only exist once rounds have closed, so a task still in its first round saves nothing, and one with three closed rounds behind it pays roughly half of full. " +
 		"full = every row ever recorded, each gate-bearing one carrying `operative` — hundreds of KB on a task with several rounds. " +
 		"Non-operative means rows the gates no longer consult at the current stage head: a superseded drift or verify re-run, a scope declaration or checker report pinned to an older head or an older round, a consolidation a later report outran. " +
-		"`sections` narrows the payload to any of " + strings.Join(readSections, ", ") + "; omitted it returns the composed brief (the original plus every addendum, verbatim) and every history EXCEPT brief_addenda, whose text the composed brief already carries. An empty array is refused, and asking for brief AND brief_addenda together degrades the addenda to seq/text_bytes/created_at (declared in `issues`) so the text still ships once. " +
-		"Every reply carries stage_head, round (in progress), operative_round, required_roster and shipped_at_head, so a reader can check the freshness verdict rather than trust it."
+		"findings are the exception, and carry no `operative` flag at any level: no gate consults a finding, so nothing there is ever superseded — the section is keyed on `status` instead, so at the operative level it returns the OUTSTANDING (still open) ones rather than the gate-consulted ones, and a finding survives every head move and outlives its task. " +
+		"`sections` narrows the payload to any of " + strings.Join(readSections, ", ") + "; omitted it returns the composed brief (the original plus every addendum, verbatim) and every history EXCEPT brief_addenda, whose text the composed brief already carries, and findings, which cost roughly as much again as a whole manifest read and must be asked for by name. An empty array is refused, and asking for brief AND brief_addenda together degrades the addenda to seq/text_bytes/created_at (declared in `issues`) so the text still ships once. " +
+		"Every reply carries stage_head, round (in progress), operative_round, required_roster, shipped_at_head and findings_open, so a reader can check the freshness verdict rather than trust it — and tell whether the findings section is worth asking for. Across tasks (\"what is outstanding on this repo?\") use finding_list instead."
 }
 
 // taskRead returns one task by id, or a not-found envelope. What comes back is
@@ -127,27 +168,32 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 		detail = detailOperative
 	}
 	want := wantedSections(in.Sections)
-	out, err := h.readTask(ctx, task, detail, want)
+	out, issues, err := h.readTask(ctx, task, detail, want)
 	if err != nil {
 		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
 	}
 	env := reply.OK(readNext[detail], out)
-	// Both brief sections asked for at once: readTask returned the addenda
-	// degraded, so say so — a reader who asked for the text and got byte counts
-	// is owed the reason, not left to conclude the addenda are empty.
-	if detail != detailManifest && want["brief"] && want["brief_addenda"] {
-		env["issues"] = []string{"brief_addenda degraded to seq/text_bytes/created_at: the composed brief " +
-			"already carries every addendum's text verbatim, so returning both would transmit it twice"}
+	// readTask is the SINGLE producer of this reply's issues and it returns what
+	// it actually did, rather than this function re-deriving it from `want`. Two
+	// reasons: the degradation decision then exists once instead of twice (the
+	// predicate that DECIDES to degrade and the one that DECLARES it were separate
+	// expressions in separate functions, equivalent only by inspection), and a
+	// second declaration added later appends to that slice instead of overwriting
+	// the first through this key.
+	if len(issues) > 0 {
+		env["issues"] = issues
 	}
 	return reply.Emit(env)
 }
 
 // readNext tells the reader what it just got — and, at the default level, that
 // rows were left out, so an empty history is never mistaken for a task with no
-// history.
+// history. "Operative" is two things, because the histories are: the rows the
+// gates still consult for the five that are head-pinned, and the OUTSTANDING ones
+// for findings, which no gate consults at all.
 var readNext = map[string]string{
-	detailOperative: "task loaded (detail=operative): only the rows the gates still consult at stage_head — the non-operative ones were omitted. detail=full returns them flagged; detail=manifest returns sizes without bodies",
-	detailFull:      "task loaded (detail=full): every recorded row, each gate-bearing one carrying `operative` — false means the gates no longer consult it at stage_head",
+	detailOperative: "task loaded (detail=operative): the rows the gates still consult at stage_head, and — for findings, which no gate consults — the ones still open. Superseded and already-resolved rows were omitted. detail=full returns them (each gate-bearing one flagged; findings carry no flag, they are keyed on status); detail=manifest returns sizes without bodies",
+	detailFull:      "task loaded (detail=full): every recorded row, each gate-bearing one carrying `operative` — false means the gates no longer consult it at stage_head. findings carry no flag: nothing consults them, so nothing supersedes them",
 	detailManifest:  "task manifest loaded (detail=manifest): every row's shape, each body replaced by its <body>_bytes size — re-read with sections=[...] for the bodies worth paying for",
 }
 
@@ -168,12 +214,15 @@ func wantedSections(selected []string) map[string]bool {
 	return want
 }
 
-// readTask builds the reply for one task at one detail level. Any DB error comes
-// back raw for the caller to render as a single db-error refusal.
-func (h *handlers) readTask(ctx context.Context, task store.Task, detail string, want map[string]bool) (reply.Envelope, error) {
+// readTask builds the reply for one task at one detail level, and returns the
+// issues IT created — anything it had to degrade or leave out, declared by the
+// code that did it rather than re-derived by the caller. Any DB error comes back
+// raw for the caller to render as a single db-error refusal.
+func (h *handlers) readTask(ctx context.Context, task store.Task, detail string, want map[string]bool) (reply.Envelope, []string, error) {
 	id := task.ID
 	manifest := detail == detailManifest
 	operativeOnly := detail == detailOperative
+	issues := []string{}
 
 	out := reply.Envelope{
 		"task_id":    task.ID,
@@ -187,40 +236,51 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 	if task.WorktreePath != "" {
 		out["branch"] = task.Branch
 		out["worktree_path"] = task.WorktreePath
+		// The repo the lane was opened in — the key finding_list's cross-task scope
+		// groups on, so a reader can name the scope instead of reconstructing it out
+		// of worktree_path. Inside this block rather than a second one testing the
+		// same thing: all three are written by the one StartLane call.
+		out["repo_path"] = task.RepoPath
 		out["watch_command"] = watchCommand(task.WorktreePath)
 	}
 
-	// The freshness anchors, each from the store function the gates use. They
-	// are returned whatever the sections ask for, so a reader can VERIFY the
-	// server's staleness verdict instead of trusting it.
-	head, err := h.store.StageHead(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	roster, err := h.store.RequiredRosterCurrent(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	shipped, err := h.store.ShipCurrent(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	// Read at every detail level, bodies excluded: the round arithmetic needs
-	// every report's (round, head) pair and the count of closed rounds even
-	// when the caller asked for neither section.
-	reportShapes, decisionShapes, err := h.store.ReviewLogManifest(ctx, id)
-	if err != nil {
-		return nil, err
-	}
+	// The anchors, all from ONE store snapshot (store.ReadAnchors), each computed
+	// by the in-transaction helper the gates themselves use. They are returned
+	// whatever the sections ask for, so a reader can VERIFY the server's staleness
+	// verdict instead of trusting it — which is only worth anything if the anchors
+	// cannot contradict each other, or the payload they ship with: `round` and the
+	// review_decisions section used to come from different snapshots, so a
+	// concurrent close could yield a reply whose own decisions compute a different
+	// round. The report shapes come along at every detail level, bodies excluded:
+	// the round arithmetic needs every report's (round, head) pair and the count of
+	// closed rounds even when the caller asked for neither section.
+	// The report and decision BODIES come from that same snapshot when this level
+	// and these sections need them: the separate ReviewLog read they used to come
+	// from was a second observation of review_decisions, and `round` below is
+	// derived from the first — so a concurrent review_close between the two yielded
+	// a reply whose own decision rows compute a different round than its envelope
+	// reports. Asked for only when they are going to be returned.
 	reportKey := func(r *store.ReviewReportManifest) (int, int64) { return r.Round, r.StageLogID }
-	round := len(decisionShapes) + 1
-	opRound := operativeRound(reportShapes, head, round, reportKey)
+	bodies := !manifest && (want["review_reports"] || want["review_decisions"])
+	anchors, err := h.store.ReadAnchors(ctx, id, bodies,
+		func(reports []store.ReviewReportManifest, head int64, inProgress int) int {
+			return operativeRound(reports, head, inProgress, reportKey)
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	head, round, opRound := anchors.Head, anchors.Round, anchors.OperativeRound
+	reportShapes, decisionShapes := anchors.Reports, anchors.Decisions
 
 	out["stage_head"] = head
 	out["round"] = round
 	out["operative_round"] = opRound
-	out["required_roster"] = roster
-	out["shipped_at_head"] = shipped
+	out["required_roster"] = anchors.Roster
+	out["shipped_at_head"] = anchors.Shipped
+	// The sixth anchor: how many findings are still open. The section is not in the
+	// default selection, so this count is what tells a reader whether asking for it
+	// is worth the payload.
+	out["findings_open"] = anchors.OpenFindings
 
 	// The composed brief: the original plus every appended addendum, in order
 	// (task_amend_brief). The raw addenda are a section of their own, so the
@@ -228,7 +288,7 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 	if want["brief"] {
 		brief, err := h.store.ComposedBrief(ctx, id)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if manifest {
 			out["brief_bytes"] = len(brief)
@@ -246,13 +306,23 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		if manifest || want["brief"] {
 			addenda, err := h.store.BriefAddendaManifest(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			out["brief_addenda"] = addenda
+			// Declared by the code that degraded it, on the same predicate — a
+			// reader who asked for the text and got byte counts is owed the reason,
+			// not left to conclude the addenda are empty. At manifest there is
+			// nothing to say: every heavy body in the reply is a byte count there,
+			// which is exactly what the caller asked for. (Heavy, not every — a
+			// finding's `resolution` is verbatim at manifest too, manifest.go:376.)
+			if !manifest {
+				issues = append(issues, "brief_addenda degraded to seq/text_bytes/created_at: the composed brief "+
+					"already carries every addendum's text verbatim, so returning both would transmit it twice")
+			}
 		} else {
 			addenda, err := h.store.BriefAddenda(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			out["brief_addenda"] = addenda
 		}
@@ -265,13 +335,13 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		if manifest {
 			log, err := h.store.StageLogManifest(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			out["stage_log"] = log
 		} else {
 			log, err := h.store.StageLog(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			out["stage_log"] = log
 		}
@@ -283,7 +353,7 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		if manifest {
 			rows, err := h.store.DriftLogManifest(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			mask := newestAtHead(rows, head, func(c *store.DriftCheckManifest) int64 { return c.StageLogID })
 			out["drift_checks"] = apply(rows, mask, operativeOnly,
@@ -291,7 +361,7 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		} else {
 			rows, err := h.store.DriftLog(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			mask := newestAtHead(rows, head, func(c *store.DriftCheck) int64 { return c.StageLogID })
 			out["drift_checks"] = apply(rows, mask, operativeOnly,
@@ -306,7 +376,7 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		if manifest {
 			rows, err := h.store.VerifyLogManifest(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			mask := newestAtHead(rows, head, func(v *store.VerifyRunManifest) int64 { return v.StageLogID })
 			out["verify_runs"] = apply(rows, mask, operativeOnly,
@@ -314,7 +384,7 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		} else {
 			rows, err := h.store.VerifyLog(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			mask := newestAtHead(rows, head, func(v *store.VerifyRun) int64 { return v.StageLogID })
 			out["verify_runs"] = apply(rows, mask, operativeOnly,
@@ -330,7 +400,7 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		if manifest {
 			rows, err := h.store.ScopeLogManifest(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			mask := newestAtHead(rows, head, func(s *store.ReviewScopeManifest) int64 { return s.StageLogID })
 			out["review_scopes"] = apply(rows, mask, operativeOnly,
@@ -338,7 +408,7 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		} else {
 			rows, err := h.store.ScopeLog(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			mask := newestAtHead(rows, head, func(s *store.ReviewScope) int64 { return s.StageLogID })
 			out["review_scopes"] = apply(rows, mask, operativeOnly,
@@ -361,10 +431,8 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 				out["review_decisions"] = decisionShapes
 			}
 		} else {
-			reports, decisions, err := h.store.ReviewLog(ctx, id)
-			if err != nil {
-				return nil, err
-			}
+			// From the anchors' snapshot, not a read of its own.
+			reports, decisions := anchors.VerbatimReports, anchors.VerbatimDecisions
 			if want["review_reports"] {
 				mask := roundAtHead(reports, opRound, head,
 					func(r *store.ReviewReport) (int, int64) { return r.Round, r.StageLogID })
@@ -378,16 +446,14 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 	}
 
 	if want["review_consolidations"] {
-		// The watermark an operative consolidation must still carry: the
-		// round's live report pile at this head.
-		pile, err := h.store.ReportsHeadAt(ctx, id, opRound, head)
-		if err != nil {
-			return nil, err
-		}
+		// The watermark an operative consolidation must still carry: the round's
+		// live report pile at this head, read in the same snapshot as the head and
+		// the round it is keyed on.
+		pile := anchors.Pile
 		if manifest {
 			rows, err := h.store.ConsolidationLogManifest(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			mask := signedThePile(rows, opRound, head, pile,
 				func(c *store.ReviewConsolidationManifest) (int, int64, int64) {
@@ -398,7 +464,7 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		} else {
 			rows, err := h.store.ConsolidationLog(ctx, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			mask := signedThePile(rows, opRound, head, pile,
 				func(c *store.ReviewConsolidation) (int, int64, int64) {
@@ -409,5 +475,70 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		}
 	}
 
-	return out, nil
+	// The findings history — the one section no gate consults, so the only one with
+	// no mask, no flag and no apply(). `status` is its key: at the operative level
+	// it returns what is still OUTSTANDING, which is not the same notion as the
+	// other five sections' operative and is why the description and `next` say so.
+	// Every row survives every head move and its task's completion, because
+	// carrying a note forward past the ship is the whole point of the record.
+	if want["findings"] {
+		filter := store.FindingFilter{TaskID: id, Limit: maxReadFindings}
+		if operativeOnly {
+			filter.Status = "open"
+		}
+		var rows any
+		var count, total int
+		if manifest {
+			found, matched, err := h.store.ListFindingsManifest(ctx, filter)
+			if err != nil {
+				return nil, nil, err
+			}
+			rows, count, total = found, len(found), matched
+		} else {
+			found, matched, err := h.store.ListFindings(ctx, filter)
+			if err != nil {
+				return nil, nil, err
+			}
+			rows, count, total = found, len(found), matched
+		}
+		out["findings"] = rows
+		// The cap declares itself, and this is the SECOND producer on the issues
+		// slice above — which is why that slice is returned and appended to rather
+		// than assigned through the reply's `issues` key. findings_open is not
+		// capped, so a reader can already see the gap; this names what to do about it.
+		if total > count {
+			// The pointer has to reach the rows THIS level dropped, so it carries the
+			// same scope the cap was applied at. `status` is set on the filter only when
+			// operativeOnly (the `filter.Status = "open"` above): at full and manifest the
+			// count above is over EVERY status while finding_list defaults to open, so a
+			// pointer without it sends the caller at a strictly narrower query than the one
+			// that was capped and a resolved row in the tail is unreachable.
+			//
+			// And a pointer is a call the caller PASTES, so every part of it has to be a
+			// legal value. This one shipped `status=open|resolved|withdrawn, limit=…`, which
+			// is two illegal values: finding_list takes ONE status — there is no status=all —
+			// and answers `ok=false, "unknown status: open|resolved|withdrawn"`. So the wide
+			// case emits one whole call PER status, off store.ValidFindingStatuses rather
+			// than a hand-written list that can drift from it, and neither case names `limit`
+			// at all: omitted it is finding_list's own default, which is legal at every
+			// projection by construction and higher than this cap.
+			rest := fmt.Sprintf("finding_list(task_id=%d)", id)
+			if !operativeOnly {
+				calls := make([]string, 0, len(store.ValidFindingStatuses))
+				for _, s := range store.ValidFindingStatuses {
+					calls = append(calls, fmt.Sprintf("finding_list(task_id=%d, status=%s)", id, s))
+				}
+				rest = strings.Join(calls, " then ") + " — one call per status, because this level counted every " +
+					"status while finding_list takes one and defaults to open"
+			}
+			issues = append(issues, fmt.Sprintf(
+				"findings capped at %d of %d: a fixed cap on the ROW COUNT, which claims nothing about the reply's "+
+					"size and is not raisable from here. Read on with %s. That tool declares its own cap the same "+
+					"way, and states plainly when a tail is past its ceiling. It is also the only surface that "+
+					"answers \"what is outstanding on this repo?\" across tasks",
+				count, total, rest))
+		}
+	}
+
+	return out, issues, nil
 }

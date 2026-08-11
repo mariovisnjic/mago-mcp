@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -42,4 +43,53 @@ func TestTaskReadDescriptionTracksReadSections(t *testing.T) {
 			t.Errorf("the schema's item enum did not pick the added section up either: %s", schema)
 		}
 	})
+}
+
+// TestFindingsIsSelectableButNotDefault closes the half the test above leaves
+// open, which is task 83's T1 trap in full. readSections drives FOUR surfaces,
+// and only three of them are asserted up there: the schema's item enum, the
+// description prose, and — the one nothing guards — wantedSections' default
+// selection loop, `want[s] = !askedForByName[s]` (:165). So adding "findings" to
+// the list makes the section selectable AND documented AND part of every default
+// task_read, on the task whose whole purpose was shrinking that payload.
+//
+// The design decided against the default on a measurement: a findings section is
+// +7.0% of a default read, but the SAME default governs detail=manifest, where
+// it is +7,075 B on 5,183 B — a 137% increase in the section payload, and the
+// manifest read is task 83's entire deliverable. Criterion 2's high-value query
+// is cross-task anyway, which task_read cannot answer at any price.
+//
+// This is the in-package half: black-box, "absent from the default" and "the
+// section does not exist yet" look identical, so the guard has to name the map.
+func TestFindingsIsSelectableButNotDefault(t *testing.T) {
+	if !slices.Contains(readSections, "findings") {
+		t.Fatalf("readSections does not carry \"findings\": %v — a selectable section is one entry here, and "+
+			"this list single-sources the item enum, the description and the default selection", readSections)
+	}
+	if !askedForByName["findings"] {
+		t.Errorf("askedForByName does not carry \"findings\": %v\n"+
+			"adding to readSections ALONE puts the section in every default read (wantedSections' "+
+			"`want[s] = !askedForByName[s]` loop). brief_addenda is the precedent — for a different reason "+
+			"(duplication, not size), which is why the map's doc comment has to state the general rule with "+
+			"both reasons named, or its stated justification stops covering its contents", askedForByName)
+	}
+
+	if omitted := wantedSections(nil); omitted["findings"] {
+		t.Errorf("wantedSections(nil) selects findings — the DEFAULT read must not carry the history. " +
+			"Measured: +7,075 B on the 5,183 B manifest read, a 137%% increase, paid by every caller on every " +
+			"task forever")
+	}
+	// Every other section stays in the default: this decision takes one section
+	// out, it does not change the rule for the rest.
+	for _, s := range readSections {
+		want := s != "brief_addenda" && s != "findings"
+		if got := wantedSections(nil)[s]; got != want {
+			t.Errorf("wantedSections(nil)[%q] = %v, want %v", s, got, want)
+		}
+	}
+	// And asked for by name it is selected — a section a caller must name is
+	// still a section it can get.
+	if named := wantedSections([]string{"findings"}); !named["findings"] {
+		t.Errorf("wantedSections([findings]) does not select it: %v", named)
+	}
 }

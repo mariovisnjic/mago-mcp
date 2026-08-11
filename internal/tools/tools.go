@@ -4,6 +4,9 @@
 package tools
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -43,6 +46,44 @@ const maxTextBytes = 64 * 1024
 
 // tooLong reports whether a free-text input exceeds the cap.
 func tooLong(s string) bool { return len(s) > maxTextBytes }
+
+// maxEchoBytes caps how much of a REJECTED argument a refusal repeats back. A
+// refusal exists to name the legal values; the caller already holds its own copy
+// of what it sent, and echoing it whole made a 70 KB `status` into a 71,841-byte
+// reply — larger than the payload a real MCP client refused, reintroduced through
+// an error path.
+//
+// WHAT IT REACHES, as a class rather than a count: refusals composed HERE, in Go,
+// where the caller's value is a string this package interpolates. Which of those
+// sites call it is the carried finding narrated at tests/findings_test.go:1992-2006.
+//
+// WHAT IT CANNOT REACH, which is the half this comment used to deny by promising
+// "every echo site, including the ones not written yet":
+//
+//   - the PRE-HANDLER path. A value the SDK rejects against a declared
+//     jsonschema never reaches a handler at all, and the reply is the SDK's own
+//     validation error with the value inside it — measured at 71,841 B, the
+//     identical figure cited above as the bug.
+//   - the PASSTHROUGH class. Where a caller's bytes are already inside an
+//     `error` string — a store constraint or driver message quoting the value,
+//     surfaced through err.Error() — the echo happened before the refusal was
+//     composed, and truncEcho has nothing to wrap.
+//
+// Both are real and neither is fixed by this constant. A reader who applies
+// truncEcho at every direct site is not done; those two want a bound at the
+// schema and at the error seam respectively.
+const maxEchoBytes = 120
+
+// truncEcho is a rejected value as a refusal may repeat it: enough to recognise
+// what was sent, then how much of it there was.
+func truncEcho(s string) string {
+	if len(s) <= maxEchoBytes {
+		return s
+	}
+	// The cut is by BYTES and the result reaches JSON, so drop whatever partial
+	// rune it left rather than serializing a lone continuation byte.
+	return strings.ToValidUTF8(s[:maxEchoBytes], "") + fmt.Sprintf("… (%d bytes)", len(s))
+}
 
 // NewServer builds the MCP server with every tool registered. main and the
 // tests both call this, so they exercise the exact same wiring. dash yields
@@ -141,6 +182,34 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 		Name:        "review_close",
 		Description: "Close the current review round with a decision once every required checker reported (the review_scope roster; all three when none was declared) and the consolidator's proposal is recorded (review_consolidate): 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after).",
 	}, h.reviewClose)
+
+	// The findings surface. finding_record's description and InputSchema are both
+	// composed in its own file (findingRecordDescription, findingRecordSchema) for
+	// the same reason task_read's are: `seat` and `class` are enums, which a
+	// jsonschema tag cannot express, and a guessed class would hollow out the
+	// triage vocabulary the description exists to teach.
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "finding_record",
+		Description: findingRecordDescription(),
+		InputSchema: findingRecordSchema(),
+	}, h.findingRecord)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "finding_resolve",
+		Description: "Close one finding with the EVIDENCE that closed it, never a bare status flip: status resolved (the failure is gone) or withdrawn (it was not a real failure after all), plus a `resolution` naming what closed it — a task id, a commit subject, or the stated reason for withdrawal. " +
+			"An empty resolution is refused for BOTH statuses (a DB CHECK says the same), and resolved_by_task records the task that closed it. " +
+			"mago is git-blind: a commit subject is text you pass, never something the server looks up. Works regardless of the task's status — a carried note is usually closed long after its task shipped.",
+	}, h.findingResolve)
+
+	// finding_list's description is composed in its own file too, for a third
+	// reason: it ADVERTISES the `limit` ceilings, and an advertised ceiling has to
+	// be readable by the assertion that pins it to the constants that enforce it.
+	// A literal here is readable by nothing, which is how it said "max 200" for a
+	// whole round after the ceilings changed.
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "finding_list",
+		Description: findingListDescription(),
+	}, h.findingList)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_start",

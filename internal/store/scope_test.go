@@ -22,7 +22,7 @@ func scopedGreenTask(t *testing.T) *Store {
 	if _, err := st.CreateTask(ctx, "scope me", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	if _, err := st.StartLane(ctx, 1, "mago/1-lane", "/tmp/lane-1"); err != nil {
+	if _, err := st.StartLane(ctx, 1, "mago/1-lane", "/tmp/lane-1", ""); err != nil {
 		t.Fatalf("start lane: %v", err)
 	}
 	for _, stage := range []string{"design", "red", "green"} {

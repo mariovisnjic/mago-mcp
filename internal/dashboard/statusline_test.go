@@ -75,7 +75,7 @@ func TestStatuslinePicksMostRecentLaneAndCountsRest(t *testing.T) {
 	if _, err := st.CreateTask(ctx, "Newer work", "", ""); err != nil {
 		t.Fatalf("create task 2: %v", err)
 	}
-	if _, err := st.StartLane(ctx, 2, "mago/2-newer-work", "/tmp/wt/task-2"); err != nil {
+	if _, err := st.StartLane(ctx, 2, "mago/2-newer-work", "/tmp/wt/task-2", ""); err != nil {
 		t.Fatalf("start lane 2: %v", err)
 	}
 	s := New(st)
@@ -105,7 +105,7 @@ func TestStatuslineSubjectCapped(t *testing.T) {
 	if _, err := st.CreateTask(ctx, long, "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	if _, err := st.StartLane(ctx, 1, "mago/1-long", "/tmp/wt/task-1"); err != nil {
+	if _, err := st.StartLane(ctx, 1, "mago/1-long", "/tmp/wt/task-1", ""); err != nil {
 		t.Fatalf("start lane: %v", err)
 	}
 	s := New(st)
@@ -136,7 +136,7 @@ func TestStatuslineSanitizesControlRunes(t *testing.T) {
 	if _, err := st.CreateTask(ctx, "evil \x1b[2J\x1b]0;pwned\a\nSECOND LINE\u202e\u200b\ufeff\u2028\u2029 subject", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	if _, err := st.StartLane(ctx, 1, "mago/1-evil", "/tmp/wt/task-1"); err != nil {
+	if _, err := st.StartLane(ctx, 1, "mago/1-evil", "/tmp/wt/task-1", ""); err != nil {
 		t.Fatalf("start lane: %v", err)
 	}
 	s := New(st)

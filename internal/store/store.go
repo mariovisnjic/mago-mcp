@@ -110,9 +110,13 @@ type Store struct {
 }
 
 // Task is one row of the tasks table. The json tags match the envelope field
-// names so the tools layer can hand a Task straight to the caller. Branch and
-// WorktreePath are empty until a lane is opened (see StartLane); omitempty keeps
-// them out of the output for tasks that haven't been started.
+// names so the tools layer can hand a Task straight to the caller. Branch,
+// WorktreePath and RepoPath are empty until a lane is opened (see StartLane);
+// omitempty keeps them out of the output for tasks that haven't been started.
+//
+// RepoPath is the key finding_list's cross-task scope groups on, so it is on the
+// read surface for one reason: a repo scope nothing can tell you the value of is
+// a scope no caller can use.
 type Task struct {
 	ID           int64  `json:"task_id"`
 	Subject      string `json:"subject"`
@@ -122,6 +126,7 @@ type Task struct {
 	Stage        string `json:"stage"`
 	Branch       string `json:"branch,omitempty"`
 	WorktreePath string `json:"worktree_path,omitempty"`
+	RepoPath     string `json:"repo_path,omitempty"`
 	CreatedAt    string `json:"created_at"`
 	UpdatedAt    string `json:"updated_at"`
 }
@@ -165,12 +170,12 @@ func (t Task) DisplayName() string {
 
 // taskColumns is the SELECT list shared by GetTask and ListTasks, kept in one
 // place so the column order always matches the Scan order below.
-const taskColumns = `id, subject, name, brief, status, stage, branch, worktree_path, created_at, updated_at`
+const taskColumns = `id, subject, name, brief, status, stage, branch, worktree_path, repo_path, created_at, updated_at`
 
 // scanTask reads one row (in taskColumns order) into a Task.
 func scanTask(row interface{ Scan(...any) error }) (Task, error) {
 	var t Task
-	err := row.Scan(&t.ID, &t.Subject, &t.Name, &t.Brief, &t.Status, &t.Stage, &t.Branch, &t.WorktreePath, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.Subject, &t.Name, &t.Brief, &t.Status, &t.Stage, &t.Branch, &t.WorktreePath, &t.RepoPath, &t.CreatedAt, &t.UpdatedAt)
 	return t, err
 }
 
@@ -345,17 +350,23 @@ var ErrUnsafeBranch = errors.New("branch is not ref-safe")
 // a silent ref-reset primitive), so it is refused, not stored.
 var safeBranch = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 
-// StartLane records a task's lane (branch + worktree path) and flips it to
+// StartLane records a task's lane (repo + branch + worktree path) and flips it to
 // 'in_progress'. Returns ErrNotFound if no task has the given id, and
 // ErrUnsafeBranch for a branch outside the ref-safe alphabet. The caller is
 // responsible for not clobbering an already-open lane (task_start checks first).
-func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree string) (Task, error) {
+//
+// repo is the repository the lane is cut in — the key a findings list scopes by
+// ("what is still outstanding on THIS repo?", across tasks). It is stored HERE,
+// where task_start already has it, precisely so nothing has to derive it back out
+// of worktree_path later: that would be a second, inverted copy of the worktree
+// composition rule in tools/lane.go. Empty is legal and means unknown.
+func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree, repo string) (Task, error) {
 	if !safeBranch.MatchString(branch) {
 		return Task{}, fmt.Errorf("%w: %q", ErrUnsafeBranch, branch)
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE tasks SET branch = ?, worktree_path = ?, status = 'in_progress', updated_at = datetime('now') WHERE id = ?`,
-		branch, worktree, id)
+		`UPDATE tasks SET branch = ?, worktree_path = ?, repo_path = ?, status = 'in_progress', updated_at = datetime('now') WHERE id = ?`,
+		branch, worktree, repo, id)
 	if err != nil {
 		return Task{}, err
 	}
