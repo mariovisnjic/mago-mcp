@@ -274,6 +274,33 @@ func TestOpenRefusesDSNShapedPath(t *testing.T) {
 			{"bare question mark", func(d string) string { return filepath.Join(d, "store.db") + "?" }, "?"},
 			{"fragment", func(d string) string { return filepath.Join(d, "store.db") + "#frag" }, "#"},
 			{"in-memory", func(string) string { return ":memory:" }, ":memory:"},
+			// The two forms the drift check found ACCEPTED on this branch, and
+			// the reason they are a REGRESSION rather than a pre-existing gap.
+			// checkDBPath matches :memory: by exact string (store.go:203), so
+			// both pass all four checks; filepath.Clean (store.go:277) then
+			// rewrites each to exactly ":memory:", and the check is never
+			// re-run. Measured on this branch: `./:memory:` opens, journal is
+			// "memory", the migration handle's private database takes the
+			// migrations and the live handle gets a fresh empty one, so every
+			// tool fails for the session with "no such table: tasks (1)" —
+			// which is verbatim the failure the :memory: cell above exists to
+			// prevent. main, having no Clean, opens the real relative FILE
+			// named ":memory:" (journal=wal), so the composition change is what
+			// opened the hole.
+			//
+			// Two cells, not one: the second proves the hazard is Clean's
+			// NORMALISATION and not the "./" prefix specifically, so a fix that
+			// special-cased a leading "./" would still be red here.
+			//
+			// The message must quote the CALLER's value — "./:memory:", not the
+			// cleaned ":memory:" — which the shared assertion below already
+			// requires. MAGO_DB is what the operator typed; an error naming a
+			// string they never wrote sends them grepping their environment for
+			// it. Naming the normalised form as well is welcome (the wantIn
+			// column asks for ":memory:", which the quoted original happens to
+			// contain), so a message that shows both satisfies this.
+			{"in-memory behind a dot-slash prefix", func(string) string { return "./:memory:" }, ":memory:"},
+			{"in-memory behind a parent traversal", func(string) string { return "x/../:memory:" }, ":memory:"},
 			{"file prefix", func(d string) string { return "file:" + filepath.Join(d, "store.db") }, "file:"},
 			{"file prefix on in-memory", func(string) string { return "file::memory:" }, "file:"},
 		} {

@@ -274,7 +274,24 @@ func Open(path string) (*Store, error) {
 	// have been defaulted first. It normalizes the one form that is legal on
 	// disk but not in a URI — "//tmp/x.db", whose leading "//" the driver reads
 	// as an authority ("invalid uri authority: tmp").
+	//
+	// Checked again afterwards, because normalizing can turn a path that is not
+	// one of the refused forms INTO one: "./:memory:", "x/../:memory:" and
+	// ":memory:/" all clean to exactly ":memory:", which the check above (an
+	// exact match, since that is the only form SQLite reads as in-memory) lets
+	// through. Only the file: prefix and :memory: are reachable this way —
+	// Clean never introduces a '?' or a '#'. The message names BOTH values: the
+	// caller's, so the operator recognizes what they set in MAGO_DB, and the
+	// normalized one, which is what the refusal is actually about. The guard is
+	// not an optimization: if Clean changed nothing, the check above already
+	// inspected this exact string.
+	given := path
 	path = filepath.Clean(path)
+	if path != given {
+		if err := checkDBPath(path); err != nil {
+			return nil, fmt.Errorf("%w (%q normalizes to %q)", err, given, path)
+		}
+	}
 
 	// DSN pragmas apply to every connection the pool opens:
 	//   journal_mode(WAL) — readers don't block the writer (persisted in the file)
