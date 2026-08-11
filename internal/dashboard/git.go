@@ -22,7 +22,11 @@ func gitFullDiff(worktree string) (string, error) {
 	b.WriteString(tracked)
 
 	// Untracked files aren't in `git diff`; diff each against /dev/null (which
-	// doesn't mutate the index) so new files show as additions too.
+	// doesn't mutate the index) so new files show as additions too. The `--`
+	// below is load-bearing, not decoration: a filename beginning with `-` sits
+	// in a path position but git's parser still reads it as an option, and
+	// `--output=X` truncates X while parsing the argv — so an untracked file
+	// with that name would destroy X before git ever refused the command.
 	others, err := runGit(worktree, "ls-files", "--others", "--exclude-standard")
 	if err != nil {
 		return "", err
@@ -31,7 +35,7 @@ func gitFullDiff(worktree string) (string, error) {
 		if f = strings.TrimSpace(f); f == "" {
 			continue
 		}
-		if d, err := runGitDiff(worktree, "diff", "--no-index", "/dev/null", f); err == nil {
+		if d, err := runGitDiff(worktree, "diff", "--no-index", "--", "/dev/null", f); err == nil {
 			b.WriteString(d)
 		}
 	}
