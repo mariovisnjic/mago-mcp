@@ -96,10 +96,7 @@ func truncEcho(s string) string {
 // own reason, because a caller routing on `db-error` cannot tell the two apart.
 // The old text, "check server logs, then retry", was untrue twice over: nothing
 // is wrong with the server and there is nothing in the logs to find, and the one
-// remedy that works was offered second, behind that dead end. It also promises
-// the retry is safe, which it is: every writer in internal/store defers a
-// Rollback at its BeginTx, so a refused write left no partial effect and calling
-// again cannot duplicate anything.
+// remedy that works was offered second, behind that dead end.
 //
 // finding_resolve draws the same "not a db-error" distinction for its
 // already-closed refusal, with the OPPOSITE polarity — there, retrying is what
@@ -111,8 +108,8 @@ func dbFail(err error) reply.Envelope {
 	if store.IsContended(err) {
 		return reply.Fail("contended",
 			"retry the call — another session held the database's write lock for as long as this call waited. "+
-				"The write did not land and rolled back whole, so retrying cannot duplicate it. This is a lock "+
-				"conflict, not a server fault: nothing is wrong with the server and there is nothing in the logs to find.",
+				"This is a lock conflict, not a server fault: nothing is wrong with the server and there is "+
+				"nothing in the logs to find.",
 			err.Error())
 	}
 	return reply.Fail("db-error", "check server logs, then retry", err.Error())

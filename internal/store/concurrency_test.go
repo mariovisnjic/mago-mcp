@@ -42,6 +42,34 @@ type contendedResult struct {
 	failed   int
 	failLat  []time.Duration // how long each REFUSED write took to be refused
 	firstErr error
+
+	// store and taskIDs are kept so a caller can read the rows BACK. ok and
+	// failed count RETURN VALUES, and a writer that reported success without
+	// inserting — or without committing — satisfies an ok count of 90 while the
+	// row it claimed to write is not there. Only a SELECT tells those apart.
+	store   *Store
+	taskIDs []int64
+}
+
+// countRows counts the rows one writer actually left behind, summed over every
+// trial task id. Each trial task is created fresh by runContended and touched by
+// nothing else, so the total is exactly what this run wrote.
+//
+// table comes from the case table below — a literal in this file, never caller
+// input — which is why it can be interpolated: a table name cannot be a bound
+// parameter in SQLite.
+func countRows(t *testing.T, st *Store, table string, taskIDs []int64) int {
+	t.Helper()
+	total := 0
+	for _, id := range taskIDs {
+		var n int
+		if err := st.db.QueryRowContext(context.Background(),
+			`SELECT COUNT(*) FROM `+table+` WHERE task_id = ?`, id).Scan(&n); err != nil {
+			t.Fatalf("count %s rows for task %d: %v", table, id, err)
+		}
+		total += n
+	}
+	return total
 }
 
 // runContended opens `contendedWriters` independent store handles on one DB
@@ -82,7 +110,7 @@ func runContended(t *testing.T, write func(*Store, int64) error) contendedResult
 	}
 
 	var mu sync.Mutex
-	res := contendedResult{}
+	res := contendedResult{store: handles[0], taskIDs: taskIDs}
 	for trial := 0; trial < contendedTrials; trial++ {
 		start := make(chan struct{})
 		var ready, done sync.WaitGroup
@@ -158,9 +186,10 @@ func TestConcurrentWritersLoseNoWrites(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		write func(*Store, int64) error
+		table string // where write's row lands, so it can be counted back
 	}{
-		{"RecordFinding", recordFindingWrite}, // task 84's writer
-		{"OpenDispatch", openDispatchWrite},   // a pre-existing writer
+		{"RecordFinding", recordFindingWrite, "findings"}, // task 84's writer
+		{"OpenDispatch", openDispatchWrite, "dispatches"}, // a pre-existing writer
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res := runContended(t, c.write)
@@ -168,6 +197,18 @@ func TestConcurrentWritersLoseNoWrites(t *testing.T) {
 				t.Errorf("%d of %d concurrent %s writes landed (%d refused); "+
 					"every write must land. First refusal: %v",
 					res.ok, contendedWrites, c.name, res.failed, res.firstErr)
+			}
+			// The ROWS, not the return values — this is the half the comment
+			// above promises ("the row it meant to write simply is not there")
+			// and the half res.ok cannot deliver, since a writer that reports
+			// success without inserting, or without committing, returns nil 90
+			// times over an empty table.
+			if rows := countRows(t, res.store, c.table, res.taskIDs); rows != contendedWrites {
+				t.Errorf("%d of %d concurrent %s writes are actually IN the database, "+
+					"though %d calls returned nil; a write that reports success "+
+					"without leaving a row is exactly the silent loss this test exists "+
+					"to catch",
+					rows, contendedWrites, c.name, res.ok)
 			}
 		})
 	}
@@ -178,15 +219,15 @@ func TestConcurrentWritersLoseNoWrites(t *testing.T) {
 // It is chosen from the gap between two measured regimes, not from taste:
 //   - INSTANT refusal (the defect): the busy handler is never invoked, so the
 //     refusal returns with no waiting at all — measured at n=3 on head, 60
-//     refusals with min 72us, p50 104-136us, max 358us.
+//     refusals with min 72us, p50 104-136us, max 697us.
 //   - REAL waiting (a busy handler that is actually consulted): a write that
 //     contends and then succeeds takes 4.4ms p50 / 11ms max under the fix, and
 //     a write that genuinely exhausts the budget takes the full 5000ms.
 //
-// 1ms sits between them: ~2.8x above the slowest instant refusal ever observed
+// 1ms sits between them: ~1.4x above the slowest instant refusal ever observed
 // and ~4.4x below the fastest real wait. Red is robust because it trips if ANY
 // of the ~60 refusals is fast, so masking it would require every one of the 60
-// to slow down by 3x at once. Green is robust because under the fix there are
+// to slow down by 1.4x at once. Green is robust because under the fix there are
 // no refusals at all, and any that did occur would have waited on the handler.
 const minRefusalWait = time.Millisecond
 

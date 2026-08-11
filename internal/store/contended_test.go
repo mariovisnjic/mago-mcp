@@ -84,6 +84,22 @@ func TestIsContended(t *testing.T) {
 		{"SQLITE_LOCKED (6)", &codedError{"database table is locked (6)", 6}, false},
 		{"code 0", &codedError{"no error", 0}, false},
 
+		// These two pin the mask's WIDTH, which the four near misses above
+		// cannot: their low three bits are 3, 3, 6 and 0, so a narrowed mask
+		// survives every one of them. Arithmetic, not opinion —
+		//
+		//	13 & 0x07 == 5   so &0x07 makes a FULL DISK contention
+		//	21 & 0x0F == 5   so &0x0F makes MISUSE contention
+		//
+		// and the positive rows cannot catch either narrowing, because 5, 261,
+		// 517 and 773 all keep a low byte of 5 under any mask down to three
+		// bits. A full disk is the EXACT example tools.go:109 names as a genuine
+		// db-error; misclassifying it tells a caller whose disk is full to retry,
+		// and that there is nothing in the logs to find.
+		{"SQLITE_FULL (13)", &codedError{"database or disk is full (13)", 13}, false},
+		{"SQLITE_MISUSE (21)",
+			&codedError{"library routine called out of sequence (21)", 21}, false},
+
 		// A message that LOOKS like contention but carries a non-BUSY code.
 		// This forbids classifying on the error text: the two real forms differ
 		// in their suffix, so text matching would be both fragile and wrong.
