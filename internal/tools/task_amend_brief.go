@@ -38,12 +38,12 @@ func (h *handlers) taskAmendBrief(ctx context.Context, _ *mcp.CallToolRequest, i
 	case errors.Is(err, store.ErrTaskClosed):
 		return reply.Emit(reply.Fail("task-closed", "closed tasks aren't amended — reopen with task_update status=in_progress if this is deliberate", err.Error()))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	composed, err := h.store.ComposedBrief(ctx, in.TaskID)
 	if err != nil {
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	next := "brief amended — read the composed brief with task_read and pass it to the coverage checker and drift_check"

@@ -157,7 +157,7 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 		return reply.Emit(reply.NotFound(in.TaskID))
 	}
 	if err != nil {
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	// The schema validates the enum and applies the default before this runs;
@@ -170,7 +170,7 @@ func (h *handlers) taskRead(ctx context.Context, _ *mcp.CallToolRequest, in task
 	want := wantedSections(in.Sections)
 	out, issues, err := h.readTask(ctx, task, detail, want)
 	if err != nil {
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 	env := reply.OK(readNext[detail], out)
 	// readTask is the SINGLE producer of this reply's issues and it returns what

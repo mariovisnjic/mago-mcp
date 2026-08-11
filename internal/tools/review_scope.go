@@ -52,7 +52,7 @@ func (h *handlers) reviewScope(ctx context.Context, _ *mcp.CallToolRequest, in r
 	case errors.Is(err, store.ErrNotGreen):
 		return reply.Emit(reply.Fail("not-green", "finish the TDD cycle first — scope the review once task_advance reaches 'green'", err.Error()))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	next := "spawn the required checkers (" + strings.Join(sc.Roster, ", ") + ") and record each with review_report — after a passing drift_check"

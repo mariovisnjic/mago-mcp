@@ -291,7 +291,13 @@ func (s *Store) StageHead(ctx context.Context, id int64) (int64, error) {
 // in-transaction twin below serves ReadAnchors, so the read path's ship anchor
 // comes from the same snapshot as the head it is pinned to.
 func (s *Store) ShipCurrent(ctx context.Context, id int64) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	// ReadOnly is what keeps this DEFERRED under the DSN's _txlock=immediate, so a
+	// read never takes the write lock. The flag is purely ADVISORY, verified: a
+	// ReadOnly transaction accepted an INSERT, committed, and wrote the row, with no
+	// error at any step. So a write added inside here would compile, run, and
+	// silently reinstate the deferred read-then-write defect — move any writer added
+	// here to a non-ReadOnly transaction.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return false, err
 	}
@@ -322,7 +328,13 @@ func shipCurrent(ctx context.Context, tx *sql.Tx, id int64) (bool, error) {
 // the dashboard holds is untouched while ReadAnchors can read the same two queries
 // inside its own snapshot.
 func (s *Store) ReviewLog(ctx context.Context, id int64) ([]ReviewReport, []ReviewDecision, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	// ReadOnly is what keeps this DEFERRED under the DSN's _txlock=immediate, so a
+	// read never takes the write lock. The flag is purely ADVISORY, verified: a
+	// ReadOnly transaction accepted an INSERT, committed, and wrote the row, with no
+	// error at any step. So a write added inside here would compile, run, and
+	// silently reinstate the deferred read-then-write defect — move any writer added
+	// here to a non-ReadOnly transaction.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}

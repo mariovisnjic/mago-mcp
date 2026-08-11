@@ -54,7 +54,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 			return reply.Emit(reply.NotFound(in.TaskID))
 		}
 		if err != nil {
-			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+			return reply.Emit(dbFail(err))
 		}
 		if task.Stage != "green" {
 			return reply.Emit(reply.Fail(
@@ -69,7 +69,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		// task_advance after a ship voids it.
 		shipped, err := h.store.ShipCurrent(ctx, in.TaskID)
 		if err != nil {
-			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+			return reply.Emit(dbFail(err))
 		}
 		if !shipped {
 			return reply.Emit(reply.Fail(
@@ -85,7 +85,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		// a task never completes while its current-head drift verdict is fail.
 		driftPassed, err := h.store.DriftPassCurrent(ctx, in.TaskID)
 		if err != nil {
-			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+			return reply.Emit(dbFail(err))
 		}
 		if !driftPassed {
 			return reply.Emit(reply.Fail(
@@ -102,7 +102,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		// superseding pass.
 		verified, err := h.store.VerifyPassCurrent(ctx, in.TaskID)
 		if err != nil {
-			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+			return reply.Emit(dbFail(err))
 		}
 		if !verified {
 			return reply.Emit(reply.Fail(
@@ -118,7 +118,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		return reply.Emit(reply.NotFound(in.TaskID))
 	}
 	if err != nil {
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	return reply.Emit(reply.OK("updated", reply.Envelope{

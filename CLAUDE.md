@@ -168,8 +168,15 @@ always-visible home for the lane link; chat replies stay the fallback.
 - Worktree hygiene — build and verify in a scratch copy, never the lane: a
   checker or build agent that runs `go build`, `go test -c`, or
   revert-verification (`git show main:file > file`; re-run; restore) does it in
-  a THROWAWAY copy (`cp -r` the lane to a scratch dir), NEVER in the shared lane
-  worktree. Stray build artifacts left in the lane are what force
+  a THROWAWAY copy, NEVER in the shared lane worktree. The copy takes two steps,
+  not one: `cp -r` the lane to a scratch dir **and then `rm -rf <copy>/.git`**.
+  A worktree's `.git` is a pointer FILE, not a directory — one line, `gitdir:
+  <repo>/.git/worktrees/<lane>` — and `cp -r` copies that pointer verbatim, so
+  git commands run in an un-stripped copy operate on REAL repository state,
+  which is exactly the operation the convention exists to isolate:
+  revert-verification is done with `git show`/`git checkout`. VERIFY the removal
+  before the first git command — `git status` in the copy must answer `fatal:
+  not a git repository`. Stray build artifacts left in the lane are what force
   `git worktree remove --force` at close, and parallel checkers mutating the
   lane race each other. Correspondingly, a `git worktree remove` refusal on
   untracked files at lane close is the debris backstop, not a nuisance: inspect

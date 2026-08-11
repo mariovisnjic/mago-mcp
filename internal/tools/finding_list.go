@@ -398,13 +398,13 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 	if detail == findingFull {
 		found, matched, err := h.store.ListFindings(ctx, filter)
 		if err != nil {
-			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+			return reply.Emit(dbFail(err))
 		}
 		rows, count, total = found, len(found), matched
 	} else {
 		found, matched, err := h.store.ListFindingsManifest(ctx, filter)
 		if err != nil {
-			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+			return reply.Emit(dbFail(err))
 		}
 		rows, count, total = found, len(found), matched
 	}
@@ -421,7 +421,7 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 	if repo != "" && total == 0 {
 		tasks, err := h.store.TasksInRepo(ctx, repo)
 		if err != nil {
-			return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+			return reply.Emit(dbFail(err))
 		}
 		if tasks == 0 {
 			issues = append(issues, "no task has ever opened a lane at repo_path="+truncEcho(repo)+

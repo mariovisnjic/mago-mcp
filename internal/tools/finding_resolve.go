@@ -60,7 +60,7 @@ func (h *handlers) findingResolve(ctx context.Context, _ *mcp.CallToolRequest, i
 	case errors.Is(err, store.ErrNoResolution):
 		return reply.Emit(reply.Fail("invalid-argument", "state what closed it — a task id, a commit subject, or the reason for withdrawal", err.Error()))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	next := "finding " + status + " with the evidence on the record — it drops out of the outstanding set (finding_list's default) and stays readable at status=" + status

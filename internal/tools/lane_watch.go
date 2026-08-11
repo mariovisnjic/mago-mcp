@@ -23,7 +23,7 @@ func (h *handlers) laneWatch(ctx context.Context, _ *mcp.CallToolRequest, in lan
 		return reply.Emit(reply.NotFound(in.TaskID))
 	}
 	if err != nil {
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 	if task.WorktreePath == "" {
 		return reply.Emit(reply.Fail("no-lane", "open a lane first with task_start", fmt.Sprintf("task %d has no open lane", in.TaskID)))

@@ -205,7 +205,32 @@ func Open(path string) (*Store, error) {
 	// DSN pragmas apply to every connection the pool opens:
 	//   journal_mode(WAL) — readers don't block the writer (persisted in the file)
 	//   busy_timeout(5000) — wait up to 5s for a lock instead of erroring instantly
-	base := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	//
+	// _txlock=immediate is what makes that busy_timeout mean anything for a
+	// writer: it makes the driver emit BEGIN IMMEDIATE, taking the write lock up
+	// front. Every writer in this package reads before it writes, and a DEFERRED
+	// transaction that has already read holds a WAL snapshot — when it then asks
+	// to write, SQLite refuses the snapshot upgrade WITHOUT invoking the busy
+	// handler (in the retry loop the handler is the third conjunct of a
+	// short-circuiting condition whose second, inTransaction == TRANS_NONE, is
+	// already false after the first SELECT). So the timeout was never consulted
+	// and the write was dropped in tens of microseconds: 60 of 90
+	// barrier-synchronised writes lost. Locking at BEGIN keeps inTransaction ==
+	// TRANS_NONE, the handler is reached, and a contending writer queues instead.
+	//
+	// What it reaches: every transaction the DRIVER begins, db.Begin() in
+	// migrate() below included. What it does NOT reach: a hand-written `BEGIN`
+	// issued through ExecContext, since the driver rewrites only the BEGIN it
+	// emits itself — such a writer would silently keep the defect — and no
+	// autocommit statement, which already gets its own implicit immediate
+	// transaction and so already reaches the handler.
+	//
+	// The cost is paid at the read sites, not here: the driver skips the
+	// IMMEDIATE keyword only for sql.TxOptions{ReadOnly: true}, so a read-only
+	// transaction that does not declare itself would hold the write lock for its
+	// whole duration and starve the dashboard's 2s poll. The eight read-only
+	// sites declare it; TestReadPathDoesNotRegress is the guard.
+	base := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
 
 	// Migrations run on their own handle with foreign_keys OFF — SQLite's
 	// procedure for table rebuilds, where DROP TABLE on the old copy would

@@ -52,7 +52,7 @@ func (h *handlers) reviewReport(ctx context.Context, _ *mcp.CallToolRequest, in 
 	case errors.Is(err, store.ErrAlreadyReported):
 		return reply.Emit(reply.Fail("already-reported", "this checker already reported on the current code — review_close the round (ship|revise); it can report again once new code lands (task_advance) or a new round opens", err.Error()))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	next := "all checkers reported — spawn the consolidator over the round's reports (task_read returns them; it applies the FP screen) and record its proposal with review_consolidate, then review_close"

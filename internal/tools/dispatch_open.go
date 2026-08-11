@@ -44,7 +44,7 @@ func (h *handlers) dispatchOpen(ctx context.Context, _ *mcp.CallToolRequest, in 
 	case errors.Is(err, store.ErrTooManyDispatches):
 		return reply.Emit(reply.Fail("too-many-dispatches", "close finished dispatches with dispatch_close — a task shouldn't have this many agents open at once", err.Error()))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	next := "agent dispatched — close it with dispatch_close on the completion wake-up so the dashboard chip clears"

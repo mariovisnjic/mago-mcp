@@ -146,7 +146,7 @@ func (h *handlers) findingRecord(ctx context.Context, _ *mcp.CallToolRequest, in
 	case errors.Is(err, store.ErrRequiredNeedsRound):
 		return reply.Emit(reply.Fail("required-needs-round", "pass the round the review_close(revise) closed — a required item belongs to that round, or the next round's query cannot check it off; omit `required` for a carried note", err.Error()))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	// The reply CONFIRMS what was recorded and asks for nothing. Recording a

@@ -257,7 +257,13 @@ type ReviewDecisionManifest struct {
 // is unchanged while ReadAnchors can read the same two queries inside its own
 // snapshot.
 func (s *Store) ReviewLogManifest(ctx context.Context, id int64) ([]ReviewReportManifest, []ReviewDecisionManifest, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	// ReadOnly is what keeps this DEFERRED under the DSN's _txlock=immediate, so a
+	// read never takes the write lock. The flag is purely ADVISORY, verified: a
+	// ReadOnly transaction accepted an INSERT, committed, and wrote the row, with no
+	// error at any step. So a write added inside here would compile, run, and
+	// silently reinstate the deferred read-then-write defect — move any writer added
+	// here to a non-ReadOnly transaction.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -385,7 +391,13 @@ type FindingManifest struct {
 // filter, same order, same total, so the lean and the full list can never
 // disagree about which rows match.
 func (s *Store) ListFindingsManifest(ctx context.Context, f FindingFilter) ([]FindingManifest, int, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	// ReadOnly is what keeps this DEFERRED under the DSN's _txlock=immediate, so a
+	// read never takes the write lock. The flag is purely ADVISORY, verified: a
+	// ReadOnly transaction accepted an INSERT, committed, and wrote the row, with no
+	// error at any step. So a write added inside here would compile, run, and
+	// silently reinstate the deferred read-then-write defect — move any writer added
+	// here to a non-ReadOnly transaction.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, 0, err
 	}

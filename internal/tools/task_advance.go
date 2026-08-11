@@ -46,7 +46,7 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 	case errors.Is(err, store.ErrIllegalTransition):
 		return reply.Emit(reply.Fail("illegal-transition", "the order is plan → design (investigation) → red (failing tests) → green (passing tests) → red (next cycle)", err.Error()))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	var next string

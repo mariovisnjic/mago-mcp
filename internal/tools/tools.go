@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mariovisnjic/mago-mcp/internal/reply"
 	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -83,6 +84,38 @@ func truncEcho(s string) string {
 	// The cut is by BYTES and the result reaches JSON, so drop whatever partial
 	// rune it left rather than serializing a lone continuation byte.
 	return strings.ToValidUTF8(s[:maxEchoBytes], "") + fmt.Sprintf("… (%d bytes)", len(s))
+}
+
+// dbFail is the refusal for a store error, split by what the error actually is.
+// Every tool routes its `err != nil` fall-through here rather than composing the
+// reply itself, so the split is decided once instead of at 28 sites.
+//
+// A LOCK CONFLICT is not a server failure. Another session held the write lock
+// for as long as this call was willing to wait (store.go's busy_timeout), and the
+// remedy is simply to call again — so the refusal names retry FIRST and gets its
+// own reason, because a caller routing on `db-error` cannot tell the two apart.
+// The old text, "check server logs, then retry", was untrue twice over: nothing
+// is wrong with the server and there is nothing in the logs to find, and the one
+// remedy that works was offered second, behind that dead end. It also promises
+// the retry is safe, which it is: every writer in internal/store defers a
+// Rollback at its BeginTx, so a refused write left no partial effect and calling
+// again cannot duplicate anything.
+//
+// finding_resolve draws the same "not a db-error" distinction for its
+// already-closed refusal, with the OPPOSITE polarity — there, retrying is what
+// will not help. Here it is the fix.
+//
+// Everything else — corruption, a full disk, a constraint bug — is a genuine
+// database failure, and keeps the db-error reply exactly as it was.
+func dbFail(err error) reply.Envelope {
+	if store.IsContended(err) {
+		return reply.Fail("contended",
+			"retry the call — another session held the database's write lock for as long as this call waited. "+
+				"The write did not land and rolled back whole, so retrying cannot duplicate it. This is a lock "+
+				"conflict, not a server fault: nothing is wrong with the server and there is nothing in the logs to find.",
+			err.Error())
+	}
+	return reply.Fail("db-error", "check server logs, then retry", err.Error())
 }
 
 // NewServer builds the MCP server with every tool registered. main and the

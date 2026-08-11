@@ -431,7 +431,13 @@ func getFinding(ctx context.Context, tx *sql.Tx, id int64) (Finding, error) {
 // observation: a count that disagrees with the rows it is reported beside is the
 // same defect ReadAnchors exists to remove from task_read.
 func (s *Store) ListFindings(ctx context.Context, f FindingFilter) ([]Finding, int, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	// ReadOnly is what keeps this DEFERRED under the DSN's _txlock=immediate, so a
+	// read never takes the write lock. The flag is purely ADVISORY, verified: a
+	// ReadOnly transaction accepted an INSERT, committed, and wrote the row, with no
+	// error at any step. So a write added inside here would compile, run, and
+	// silently reinstate the deferred read-then-write defect — move any writer added
+	// here to a non-ReadOnly transaction.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, 0, err
 	}

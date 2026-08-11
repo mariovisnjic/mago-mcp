@@ -49,7 +49,7 @@ func (h *handlers) reviewConsolidate(ctx context.Context, _ *mcp.CallToolRequest
 	case errors.Is(err, store.ErrReviewIncomplete):
 		return reply.Emit(reply.Fail("incomplete-review", "the consolidator reads the round's reports — record reports from: "+strings.Join(missing, ", ")+" with review_report first", err.Error()))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	return reply.Emit(reply.OK(

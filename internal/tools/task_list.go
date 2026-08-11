@@ -30,7 +30,7 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 
 	tasks, err := h.store.ListTasks(ctx, status)
 	if err != nil {
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	// Project each task to a lean summary row. The lane fields ride along only

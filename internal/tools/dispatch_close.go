@@ -25,7 +25,7 @@ func (h *handlers) dispatchClose(ctx context.Context, _ *mcp.CallToolRequest, in
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.Fail("not-found", "no open dispatch with that id — it may already be closed", "no open dispatch with the given id"))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	return reply.Emit(reply.OK("dispatch closed", reply.Envelope{

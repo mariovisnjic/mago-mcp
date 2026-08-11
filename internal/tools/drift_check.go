@@ -44,7 +44,7 @@ func (h *handlers) driftCheck(ctx context.Context, _ *mcp.CallToolRequest, in dr
 	case errors.Is(err, store.ErrNotGreen):
 		return reply.Emit(reply.Fail("not-green", "finish the TDD cycle first — the drift check runs on passing code, once task_advance reaches 'green'", err.Error()))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	next := "drift pass — spawn the three checker agents (security, validity, coverage) and record each with review_report"

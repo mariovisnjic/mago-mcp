@@ -54,7 +54,7 @@ func (h *handlers) verify(ctx context.Context, _ *mcp.CallToolRequest, in verify
 	case errors.Is(err, store.ErrNotGreen):
 		return reply.Emit(reply.Fail("not-green", "finish the TDD cycle first — verify runs on passing code, once task_advance reaches 'green'", err.Error()))
 	case err != nil:
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	next := "verify pass recorded — the current code has an observed-evidence run; finish the review round and review_close ship"

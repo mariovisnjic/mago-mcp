@@ -36,7 +36,7 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 
 	task, err := h.store.CreateTask(ctx, subject, brief, name)
 	if err != nil {
-		return reply.Emit(reply.Fail("db-error", "check server logs, then retry", err.Error()))
+		return reply.Emit(dbFail(err))
 	}
 
 	env := reply.Envelope{

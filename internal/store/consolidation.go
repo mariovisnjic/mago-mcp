@@ -123,7 +123,13 @@ func reportsHeadAt(ctx context.Context, tx *sql.Tx, id int64, round int, head in
 // rather than adding another copy to it. A second copy of a freshness
 // expression is what those comments warn silently splits the gate.
 func (s *Store) ReportsHeadAt(ctx context.Context, id int64, round int, head int64) (int64, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	// ReadOnly is what keeps this DEFERRED under the DSN's _txlock=immediate, so a
+	// read never takes the write lock. The flag is purely ADVISORY, verified: a
+	// ReadOnly transaction accepted an INSERT, committed, and wrote the row, with no
+	// error at any step. So a write added inside here would compile, run, and
+	// silently reinstate the deferred read-then-write defect — move any writer added
+	// here to a non-ReadOnly transaction.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, err
 	}
