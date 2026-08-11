@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -19,7 +20,12 @@ func main() {
 	flag.Parse()
 
 	st, err := store.Open(os.Getenv("MAGO_DB"))
-	if err != nil {
+	switch {
+	// Name the variable, for the same reason mago-mcp does: this is the same
+	// MAGO_DB, read by a second process that must fail the same way.
+	case errors.Is(err, store.ErrBadDBPath):
+		log.Fatalf("dashboard: MAGO_DB is not a usable database path: %v", err)
+	case err != nil:
 		log.Fatalf("dashboard: open store: %v", err)
 	}
 	defer st.Close()

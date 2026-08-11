@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -179,9 +180,77 @@ func scanTask(row interface{ Scan(...any) error }) (Task, error) {
 	return t, err
 }
 
+// ErrBadDBPath is returned by Open for a path that is not a filesystem path.
+// The value (MAGO_DB, in both commands) is read by TWO parsers before it ever
+// reaches the filesystem: the driver's, which splits the DSN at the FIRST '?'
+// whoever wrote it, and SQLite's own URI parser, which truncates the filename
+// at '#' and decodes percent-escapes inside it. Composing the DSN (dsn below)
+// keeps our parameters out of the first parser's reach, but composition's answer
+// to `store.db?_txlock=deferred` is to open a brand-new empty database at a file
+// with that literal name, silently — and we cannot know whether that or a
+// parameter was meant. So, as with ErrUnsafeBranch below, an ambiguous caller
+// value is refused with the offending byte named rather than guessed at.
+var ErrBadDBPath = errors.New("database path is not a filesystem path")
+
+// checkDBPath refuses a path one of those two parsers would read as something
+// other than a name on disk. It inspects the WHOLE path, not just the last
+// element: SQLite decodes percent-escapes and honours '#' anywhere in a URI
+// filename, so a directory component carries the same hazards as the basename.
+func checkDBPath(path string) error {
+	if strings.HasPrefix(path, "file:") {
+		return fmt.Errorf("%w: %q starts with %q, which SQLite reads as a URI instead of a filename; give the path on its own", ErrBadDBPath, path, "file:")
+	}
+	if path == ":memory:" {
+		return fmt.Errorf("%w: %q is SQLite's in-memory database, and every handle gets a PRIVATE one — the migrations would run on one database and the server would then serve another, empty one; give a file path", ErrBadDBPath, path)
+	}
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		return fmt.Errorf("%w: %q contains %q at byte %d, which SQLite reads as the start of URI query parameters — the store's own (journal_mode, busy_timeout, _txlock) would be the ones replaced", ErrBadDBPath, path, path[i], i)
+	}
+	if i := strings.IndexByte(path, '#'); i >= 0 {
+		return fmt.Errorf("%w: %q contains %q at byte %d, which SQLite reads as the start of a URI fragment — it truncates the filename there and opens a different file", ErrBadDBPath, path, path[i], i)
+	}
+	return nil
+}
+
+// dsn composes the DSN for one handle: the store's own parameters, plus
+// extraPragmas applied after them (see Open for what each buys).
+//
+// Composed rather than concatenated, because a DSN is read by two parsers and
+// the caller's path is the first thing in it. The driver splits at the FIRST '?'
+// (conn.go:62), reads _txlock with url.Values.Get (sqlite.go:266, first-wins)
+// and re-keys anything glued onto a path's own '?' — which is how a path ending
+// in '?' turned our leading "_pragma" into "?_pragma" and dropped
+// journal_mode(WAL) with no message at all. Composing means our parameters are
+// the only ones after the '?', for every path and for every parameter added
+// here in future; _pragma in particular is last-applied-wins (the driver sorts
+// the values, busy_timeout first), so an injected busy_timeout would beat ours.
+//
+// NOT (&url.URL{Scheme: "file", Path: path}).String(): for a relative path that
+// emits file://relative.db, where "relative.db" reads as a URI authority and the
+// driver refuses it with "invalid uri authority". EscapedPath escapes the
+// filename alone, so both parsers see the name the caller gave.
+func dsn(path string, extraPragmas ...string) string {
+	q := make(url.Values)
+	q.Add("_pragma", "journal_mode(WAL)")
+	q.Add("_pragma", "busy_timeout(5000)")
+	for _, p := range extraPragmas {
+		q.Add("_pragma", p)
+	}
+	q.Set("_txlock", "immediate")
+	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + q.Encode()
+}
+
 // Open opens (creating if needed) the SQLite database at path and applies any
-// pending migrations. An empty path defaults to ~/.mago-mcp/store.db.
+// pending migrations. An empty path defaults to ~/.mago-mcp/store.db. Returns
+// ErrBadDBPath for a path that is not a filesystem path.
 func Open(path string) (*Store, error) {
+	// Before the default branch, and before anything touches the filesystem:
+	// only the CALLER's value is ambiguous (a $HOME that happens to contain '?'
+	// must not make the server unstartable), and a refusal must not leave a
+	// half-created database behind at a path nobody named.
+	if err := checkDBPath(path); err != nil {
+		return nil, err
+	}
 	if path == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -201,6 +270,11 @@ func Open(path string) (*Store, error) {
 		}
 		path = filepath.Join(dir, "store.db")
 	}
+	// After the branch, not before: Clean("") == ".", so an empty path has to
+	// have been defaulted first. It normalizes the one form that is legal on
+	// disk but not in a URI — "//tmp/x.db", whose leading "//" the driver reads
+	// as an authority ("invalid uri authority: tmp").
+	path = filepath.Clean(path)
 
 	// DSN pragmas apply to every connection the pool opens:
 	//   journal_mode(WAL) — readers don't block the writer (persisted in the file)
@@ -230,7 +304,12 @@ func Open(path string) (*Store, error) {
 	// transaction that does not declare itself would hold the write lock for its
 	// whole duration and starve the dashboard's 2s poll. The eight read-only
 	// sites declare it; TestReadPathDoesNotRegress is the guard.
-	base := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
+	//
+	// None of that survives being appended to a path the caller chose, which is
+	// why the DSN is COMPOSED (dsn above) rather than concatenated: the path goes
+	// in as an escaped filename, our parameters are the only ones in the query
+	// string, and a path that could not be served as a filename at all was
+	// already refused above.
 
 	// Migrations run on their own handle with foreign_keys OFF — SQLite's
 	// procedure for table rebuilds, where DROP TABLE on the old copy would
@@ -239,7 +318,7 @@ func Open(path string) (*Store, error) {
 	// is closed before the real one opens, so no connection with enforcement
 	// off outlives the migrations; foreign_key_check inside each migration's
 	// transaction backstops what enforcement would have caught.
-	mdb, err := sql.Open("sqlite", base+"&_pragma=foreign_keys(OFF)")
+	mdb, err := sql.Open("sqlite", dsn(path, "foreign_keys(OFF)"))
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -252,7 +331,7 @@ func Open(path string) (*Store, error) {
 	}
 
 	// foreign_keys(ON) — enforce FK constraints (off by default in SQLite).
-	db, err := sql.Open("sqlite", base+"&_pragma=foreign_keys(ON)")
+	db, err := sql.Open("sqlite", dsn(path, "foreign_keys(ON)"))
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}

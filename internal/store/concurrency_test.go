@@ -85,8 +85,16 @@ func countRows(t *testing.T, st *Store, table string, taskIDs []int64) int {
 // write receives one handle and the trial's task id.
 func runContended(t *testing.T, write func(*Store, int64) error) contendedResult {
 	t.Helper()
+	return runContendedAt(t, filepath.Join(t.TempDir(), "contended.db"), write)
+}
 
-	path := filepath.Join(t.TempDir(), "contended.db")
+// runContendedAt is runContended against a caller-chosen database path. Task 95
+// needs it because the DSN the store composes depends on the PATH: a filename
+// carrying '&', '=' or '%' is legal on disk but lands inside a URI, so
+// criterion 1 has to be measured on those paths and not only on a clean one.
+func runContendedAt(t *testing.T, path string, write func(*Store, int64) error) contendedResult {
+	t.Helper()
+
 	handles := make([]*Store, contendedWriters)
 	for i := range handles {
 		st, err := Open(path)
@@ -260,6 +268,87 @@ func TestBusyTimeoutIsConsulted(t *testing.T) {
 			"busy_timeout(5000) was never consulted, so the write was dropped instead of waiting. "+
 			"A contended write must either succeed or wait for its budget. First refusal: %v",
 			len(fast), len(res.failLat), minRefusalWait, fast[0], fast[len(fast)-1], res.firstErr)
+	}
+}
+
+// TestConcurrentWritersLoseNoWritesOnNastyPaths is task 95's half of acceptance
+// criterion 1 — "the concurrency harness must land 90 of 90 under a shadowing
+// MAGO_DB exactly as it does under a clean one" — plus the addendum's WAIT
+// requirement, run over the path space the store accepts.
+//
+// WHY THE ACCEPTED PATH SPACE. Criterion 1 is worded for a shadowing MAGO_DB,
+// and for a '?'-bearing value the chosen design satisfies it BY REFUSAL: there
+// is no store to write 90 rows into, because Open never returns one (see
+// TestOpenRefusesDSNShapedPath). What remains reachable is every legal filename
+// that is not refused — and those are exactly the paths a hand-rolled character
+// blacklist would get wrong. `amp&_txlock=deferred&.db` is a real filename that
+// LOOKS like an injection and must behave like a clean path; `pct%20.db` and
+// `eq=1.db` are the same trap for SQLite's URI filename parser and for '='.
+// So the 90-of-90 assertion necessarily runs here, not under the '?' cases.
+//
+// WHY BOTH ASSERTIONS, AND WHY NEITHER SUBSTITUTES FOR THE OTHER. Measured on
+// head, at n=3 x 30 trials:
+//
+//	suffix                      landed  refused  under 1ms  fastest refusal
+//	(clean)                      90/90        0          0  -
+//	?_txlock=deferred&           31/90       59         59  88.9us
+//	?_pragma=busy_timeout(1)&    30/90       60          0  1.040ms
+//
+// TestBusyTimeoutIsConsulted's wait clause catches the first and is BLIND to the
+// second: shrinking busy_timeout to 1ms loses 60 of 90 writes while every
+// refusal clears the 1ms floor — the fastest by 40us. The count clause catches
+// the second and would let timing luck excuse the first. Both, therefore, on
+// every path.
+//
+// The count is read back from the DATABASE, not from the return values: a
+// writer that reports success without committing satisfies an ok count of 90
+// over an empty table, which is the exact shape of the loss.
+func TestConcurrentWritersLoseNoWritesOnNastyPaths(t *testing.T) {
+	// One root for every case, with per-case directories named by index. Not
+	// tidiness: t.TempDir() inside the subtest would bake the case name into the
+	// directory, so `pct%20.db` would get a DIRECTORY carrying a percent-escape,
+	// and SQLite decodes escapes anywhere in a URI filename — the case would then
+	// fail on a missing parent directory rather than on the transaction mode. See
+	// caseDir in dsn_test.go.
+	root := t.TempDir()
+	for i, base := range []string{
+		"clean.db",                 // the control: identical to runContended's own path
+		"amp&_txlock=deferred&.db", // '&' and '=' in a filename, not in a query
+		"pct%20.db",                // SQLite decodes %20 in a URI filename
+		"eq=1.db",                  // a bare '='
+	} {
+		t.Run(base, func(t *testing.T) {
+			res := runContendedAt(t, filepath.Join(caseDir(t, root, i, ""), base), recordFindingWrite)
+
+			if res.ok != contendedWrites {
+				t.Errorf("%d of %d concurrent writes landed on %q (%d refused); a legal\n"+
+					"filename must not change the store's transaction mode. First refusal: %v",
+					res.ok, contendedWrites, base, res.failed, res.firstErr)
+			}
+			if rows := countRows(t, res.store, "findings", res.taskIDs); rows != contendedWrites {
+				t.Errorf("%d of %d writes are actually IN the database at %q, though %d calls\n"+
+					"returned nil", rows, contendedWrites, base, res.ok)
+			}
+
+			// The addendum's requirement: a contended write must either succeed
+			// or consume a real fraction of busy_timeout. It is what keeps the
+			// contention refusal at internal/tools/tools.go:110-112 honest —
+			// "another session held the database's write lock for as long as this
+			// call waited" is false when the busy handler was never invoked.
+			var fast []time.Duration
+			for _, d := range res.failLat {
+				if d < minRefusalWait {
+					fast = append(fast, d)
+				}
+			}
+			if len(fast) > 0 {
+				sort.Slice(fast, func(i, j int) bool { return fast[i] < fast[j] })
+				t.Errorf("%d of %d refusals on %q arrived in under %v (fastest %v) — the busy\n"+
+					"handler was never consulted, so _txlock=immediate is not in force on this\n"+
+					"path and the refusal's timing claim is false. First refusal: %v",
+					len(fast), len(res.failLat), base, minRefusalWait, fast[0], res.firstErr)
+			}
+		})
 	}
 }
 

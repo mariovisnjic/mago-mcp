@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 
@@ -18,7 +19,13 @@ func main() {
 	// Open (or create) the store. MAGO_DB overrides the path; empty means the
 	// default ~/.mago-mcp/store.db. Migrations self-apply here.
 	st, err := store.Open(os.Getenv("MAGO_DB"))
-	if err != nil {
+	switch {
+	// Name the variable. The value came from the environment, so an operator who
+	// only reads "database path is not a filesystem path" has no way to know
+	// WHICH setting to go and fix.
+	case errors.Is(err, store.ErrBadDBPath):
+		log.Fatalf("mago-mcp: MAGO_DB is not a usable database path: %v", err)
+	case err != nil:
 		log.Fatalf("mago-mcp: open store: %v", err)
 	}
 	defer st.Close()
