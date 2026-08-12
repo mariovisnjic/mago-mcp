@@ -1637,7 +1637,7 @@ func TestTaskReadDefaultKeepsFieldNamesAndTypes(t *testing.T) {
 		"stage_log":             {"from_stage", "to_stage", "evidence", "created_at"},
 		"drift_checks":          {"verdict", "report", "created_at"},
 		"verify_runs":           {"tier", "evidence", "residual", "verdict", "created_at"},
-		"review_scopes":         {"class", "why", "declared", "name_status", "created_at"},
+		"review_scopes":         {"class", "why", "declared", "name_status", "delta", "delta_name_status", "created_at"},
 		"review_reports":        {"checker", "verdict", "report", "created_at"},
 		"review_decisions":      {"decision", "notes", "created_at"},
 		"review_consolidations": {"proposal", "report", "created_at"},
@@ -1669,6 +1669,9 @@ func TestTaskReadDefaultKeepsFieldNamesAndTypes(t *testing.T) {
 	}
 	if r := strList(t, rowsOf(t, env, "review_scopes")[0], "roster"); len(r) == 0 {
 		t.Error("review_scopes[0].roster is not a non-empty array of strings")
+	}
+	if _, ok := rowsOf(t, env, "review_scopes")[0]["round"].(float64); !ok {
+		t.Error("review_scopes[0].round is not a number")
 	}
 	if _, ok := env["issues"].([]any); !ok {
 		t.Errorf("issues = %v (%T), want an array", env["issues"], env["issues"])

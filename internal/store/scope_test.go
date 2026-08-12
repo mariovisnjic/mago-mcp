@@ -43,7 +43,7 @@ func TestScopeTriggerAllowsReducedRoster(t *testing.T) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()
 
-	if _, err := st.RecordScope(ctx, 1, "2\t1\tREADME.md", ""); err != nil {
+	if _, err := st.RecordScope(ctx, 1, "2\t1\tREADME.md", "", "", ""); err != nil {
 		t.Fatalf("record docs-only scope: %v", err)
 	}
 	if _, _, err := st.RecordReview(ctx, 1, "coverage", "pass", "doc ok"); err != nil {
@@ -72,7 +72,7 @@ func TestScopeTriggerRefusesMissingRequired(t *testing.T) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()
 
-	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", ""); err != nil {
+	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", ""); err != nil {
 		t.Fatalf("record small scope: %v", err)
 	}
 	if _, _, err := st.RecordReview(ctx, 1, "security", "pass", "no findings"); err != nil {
@@ -104,7 +104,7 @@ func TestScopeTriggerHonorsLeafRoster(t *testing.T) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()
 
-	if _, err := st.RecordScope(ctx, 1, "112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go"); err != nil {
+	if _, err := st.RecordScope(ctx, 1, "112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go", "", ""); err != nil {
 		t.Fatalf("record leaf scope: %v", err)
 	}
 	if _, _, err := st.RecordReview(ctx, 1, "validity", "pass", "no findings"); err != nil {
@@ -149,13 +149,13 @@ func TestScopeTriggerHonorsLeafRoster(t *testing.T) {
 func TestDeriveScopeRefusesDuplicatePaths(t *testing.T) {
 	// The reproduced bypass pair: the collapsed removedByPath["x.go"] = 0
 	// hides the first line's 3 removed lines from the cross-check.
-	_, _, _, err := DeriveScope("5\t3\tx.go\n100\t0\tx.go", "A\tx.go")
+	_, _, _, err := DeriveScope("5\t3\tx.go\n100\t0\tx.go", "A\tx.go", "", "", 1, nil)
 	if !errors.Is(err, ErrBadNumstat) {
 		t.Errorf("duplicate numstat path: err = %v, want ErrBadNumstat", err)
 	}
 
 	// The same collapse in the name_status parser.
-	_, _, _, err = DeriveScope("10\t0\tx.go", "A\tx.go\nA\tx.go")
+	_, _, _, err = DeriveScope("10\t0\tx.go", "A\tx.go\nA\tx.go", "", "", 1, nil)
 	if !errors.Is(err, ErrBadNameStatus) {
 		t.Errorf("duplicate name_status path: err = %v, want ErrBadNameStatus", err)
 	}
@@ -164,13 +164,13 @@ func TestDeriveScopeRefusesDuplicatePaths(t *testing.T) {
 	// arm: removedByPath is populated for text lines, so the second (text)
 	// line's path is already in binaryByPath but not removedByPath. Without
 	// that arm the pair silently classes 'full' instead of refusing.
-	_, _, _, err = DeriveScope("-\t-\tx.go\n10\t0\tx.go", "")
+	_, _, _, err = DeriveScope("-\t-\tx.go\n10\t0\tx.go", "", "", "", 1, nil)
 	if !errors.Is(err, ErrBadNumstat) {
 		t.Errorf("binary-first duplicate numstat path: err = %v, want ErrBadNumstat", err)
 	}
 
 	// A clean single-path pair still derives leaf.
-	class, _, _, err := DeriveScope("112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go")
+	class, _, _, err := DeriveScope("112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go", "", "", 1, nil)
 	if err != nil || class != "leaf" {
 		t.Errorf("clean pair: class = %q, err = %v, want leaf with no error", class, err)
 	}

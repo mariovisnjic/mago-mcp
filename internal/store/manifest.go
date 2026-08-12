@@ -139,17 +139,21 @@ func (s *Store) VerifyLogManifest(ctx context.Context, id int64) ([]VerifyRunMan
 	return runs, rows.Err()
 }
 
-// ReviewScopeManifest is one scope declaration without the declared numstat or
-// name_status text. The derived class, roster and why stay: they ARE the shape
-// — what the declaration means for the round — and they are short.
+// ReviewScopeManifest is one scope declaration without the declared numstat,
+// name_status or round-delta text. The derived class, roster, why and round stay:
+// they ARE the shape — what the declaration means for the round — and they are
+// short.
 type ReviewScopeManifest struct {
-	Class           string   `json:"class"`
-	Roster          []string `json:"roster"`
-	Why             string   `json:"why"`
-	DeclaredBytes   int      `json:"declared_bytes"`
-	NameStatusBytes int      `json:"name_status_bytes"`
-	StageLogID      int64    `json:"stage_log_id"`
-	CreatedAt       string   `json:"created_at"`
+	Class                string   `json:"class"`
+	Roster               []string `json:"roster"`
+	Why                  string   `json:"why"`
+	DeclaredBytes        int      `json:"declared_bytes"`
+	NameStatusBytes      int      `json:"name_status_bytes"`
+	DeltaBytes           int      `json:"delta_bytes"`
+	DeltaNameStatusBytes int      `json:"delta_name_status_bytes"`
+	Round                int      `json:"round"`
+	StageLogID           int64    `json:"stage_log_id"`
+	CreatedAt            string   `json:"created_at"`
 	Freshness
 }
 
@@ -159,6 +163,7 @@ type ReviewScopeManifest struct {
 func (s *Store) ScopeLogManifest(ctx context.Context, id int64) ([]ReviewScopeManifest, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT s.id, s.class, s.why, LENGTH(CAST(s.declared AS BLOB)), LENGTH(CAST(s.name_status AS BLOB)),
+		       LENGTH(CAST(s.delta AS BLOB)), LENGTH(CAST(s.delta_name_status AS BLOB)), s.round,
 		       s.stage_log_id, s.created_at
 		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, id)
 	if err != nil {
@@ -172,6 +177,7 @@ func (s *Store) ScopeLogManifest(ctx context.Context, id int64) ([]ReviewScopeMa
 		var sc ReviewScopeManifest
 		var scopeID int64
 		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &sc.DeclaredBytes, &sc.NameStatusBytes,
+			&sc.DeltaBytes, &sc.DeltaNameStatusBytes, &sc.Round,
 			&sc.StageLogID, &sc.CreatedAt); err != nil {
 			return nil, err
 		}

@@ -51,7 +51,7 @@ var bodyKeys = map[string][]string{
 	"stage_log":             {"evidence"},
 	"drift_checks":          {"report"},
 	"verify_runs":           {"evidence", "residual"},
-	"review_scopes":         {"declared", "name_status"},
+	"review_scopes":         {"declared", "name_status", "delta", "delta_name_status"},
 	"review_reports":        {"report"},
 	"review_decisions":      {"notes"},
 	"review_consolidations": {"report"},
@@ -101,11 +101,14 @@ func multibyteEverything(t *testing.T, cs *mcp.ClientSession, id float64) {
 		t.Fatalf("drift_check not ok: %v", env)
 	}
 
-	// The em-dash lives inside the declared PATH, so both scope bodies are
-	// multibyte and both byte counts are reachable.
+	// The em-dash lives inside the declared PATH, so all four scope bodies are
+	// multibyte and every byte count is reachable. This is a round-1 scope, so
+	// the delta declarations are stored verbatim for audit but ignored by the
+	// classification — the cumulative alone derives the (leaf) roster.
 	path := "internal/store/em" + emDash + "dash.go"
 	if env := callEnvelope(t, cs, "review_scope", map[string]any{
-		"task_id": id, "numstat": "12\t0\t" + path, "name_status": "A\t" + path}); env["ok"] != true {
+		"task_id": id, "numstat": "12\t0\t" + path, "name_status": "A\t" + path,
+		"delta_numstat": "12\t0\t" + path, "delta_name_status": "A\t" + path}); env["ok"] != true {
 		t.Fatalf("review_scope not ok: %v", env)
 	}
 

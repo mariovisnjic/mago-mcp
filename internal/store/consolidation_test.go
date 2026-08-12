@@ -76,7 +76,7 @@ func TestDecisionTriggerRefusesSupersededConsolidation(t *testing.T) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()
 
-	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", ""); err != nil {
+	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", ""); err != nil {
 		t.Fatalf("record small scope: %v", err)
 	}
 	for _, c := range []string{"security", "validity"} {

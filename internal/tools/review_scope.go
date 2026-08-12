@@ -13,8 +13,13 @@ import (
 // reviewScopeInput is the argument schema for review_scope.
 type reviewScopeInput struct {
 	TaskID     int64  `json:"task_id" jsonschema:"id of the task whose review round to scope"`
-	Numstat    string `json:"numstat" jsonschema:"the lane diff's shape, verbatim: the output of 'git diff --numstat --no-renames <base>' in the worktree"`
+	Numstat    string `json:"numstat" jsonschema:"the CUMULATIVE lane diff's shape, verbatim: the output of 'git diff --numstat --no-renames <base>' in the worktree"`
 	NameStatus string `json:"name_status,omitempty" jsonschema:"optional: verbatim output of 'git diff --name-status --no-renames <base>' — declaring it unlocks the leaf class for additions-only diffs"`
+	// The round DELTA (the diff since the previous round's commit). From round 2
+	// on, the roster derives from THIS, not the ever-growing cumulative, so a
+	// one-line revise no longer re-runs the full panel. Ignored on round 1.
+	DeltaNumstat    string `json:"delta_numstat,omitempty" jsonschema:"optional (round >= 2): the ROUND delta's shape, verbatim 'git diff --numstat --no-renames <prev-round-commit>' — the roster derives from this, not the cumulative"`
+	DeltaNameStatus string `json:"delta_name_status,omitempty" jsonschema:"optional companion: verbatim 'git diff --name-status --no-renames <prev-round-commit>' for the round delta"`
 }
 
 // reviewScope records the lane's declared diff shape and returns the checker
@@ -38,9 +43,21 @@ func (h *handlers) reviewScope(ctx context.Context, _ *mcp.CallToolRequest, in r
 	if tooLong(nameStatus) {
 		return reply.Emit(reply.Fail("invalid-argument", "keep the declaration under 64KB — name-status lines only, not the diff body", "name_status exceeds the 64KB limit"))
 	}
+	deltaNumstat := strings.TrimSpace(in.DeltaNumstat)
+	if tooLong(deltaNumstat) {
+		return reply.Emit(reply.Fail("invalid-argument", "keep the delta declaration under 64KB — numstat lines only, not the diff body", "delta_numstat exceeds the 64KB limit"))
+	}
+	deltaNameStatus := strings.TrimSpace(in.DeltaNameStatus)
+	if tooLong(deltaNameStatus) {
+		return reply.Emit(reply.Fail("invalid-argument", "keep the delta declaration under 64KB — name-status lines only, not the diff body", "delta_name_status exceeds the 64KB limit"))
+	}
 
-	sc, err := h.store.RecordScope(ctx, in.TaskID, numstat, nameStatus)
+	sc, err := h.store.RecordScope(ctx, in.TaskID, numstat, nameStatus, deltaNumstat, deltaNameStatus)
 	switch {
+	case errors.Is(err, store.ErrBadDeltaNumstat):
+		return reply.Emit(reply.Fail("invalid-argument", "each delta_numstat line must be `added<TAB>removed<TAB>path` — the verbatim `git diff --numstat --no-renames <prev-round-commit>` output", err.Error()))
+	case errors.Is(err, store.ErrBadDeltaNameStatus):
+		return reply.Emit(reply.Fail("invalid-argument", "each delta_name_status line must be `STATUS<TAB>path` with status A, M or D — the verbatim `git diff --name-status --no-renames <prev-round-commit>` output, describing the same diff as delta_numstat", err.Error()))
 	case errors.Is(err, store.ErrBadNumstat):
 		return reply.Emit(reply.Fail("invalid-argument", "each line must be `added<TAB>removed<TAB>path` — the verbatim `git diff --numstat --no-renames` output (rename syntax is refused: the old name must not speak for the new file)", err.Error()))
 	case errors.Is(err, store.ErrBadNameStatus):
@@ -61,6 +78,8 @@ func (h *handlers) reviewScope(ctx context.Context, _ *mcp.CallToolRequest, in r
 		"class":        sc.Class,
 		"roster":       sc.Roster,
 		"why":          sc.Why,
+		"roster_why":   sc.RosterWhy,
+		"round":        sc.Round,
 		"stage_log_id": sc.StageLogID,
 	}))
 }

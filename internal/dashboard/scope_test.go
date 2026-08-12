@@ -13,7 +13,7 @@ func TestChipsRenderRequiredRosterOnly(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red", "green")
 	driftPass(t, st)
-	if _, err := st.RecordScope(context.Background(), 1, "3\t1\tmain.go", ""); err != nil {
+	if _, err := st.RecordScope(context.Background(), 1, "3\t1\tmain.go", "", "", ""); err != nil {
 		t.Fatalf("record small scope: %v", err)
 	}
 	s := New(st)
@@ -39,7 +39,7 @@ func TestChipsRenderLeafRoster(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red", "green")
 	driftPass(t, st)
-	if _, err := st.RecordScope(context.Background(), 1, "112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go"); err != nil {
+	if _, err := st.RecordScope(context.Background(), 1, "112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go", "", ""); err != nil {
 		t.Fatalf("record leaf scope: %v", err)
 	}
 	s := New(st)

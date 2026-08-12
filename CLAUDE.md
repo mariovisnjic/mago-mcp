@@ -100,7 +100,22 @@ always-visible home for the lane link; chat replies stay the fallback.
      validity; additions-only code diff (declare
      `git diff --name-status --no-renames main` too; ≤ 3 new files, ≤ 200
      added lines) → validity + coverage; anything else (binary included) →
-     all three. No declaration means all three.
+     all three. No declaration means all three. On a **re-round** (round ≥ 2,
+     after a `review_close(revise)`), ALSO paste the round DELTA — the verbatim
+     `git diff --numstat --no-renames <prev-round-commit>` (and its
+     `--name-status`) as `delta_numstat` / `delta_name_status` — so the roster
+     is derived from what THIS round changed, not the cumulative lane diff that
+     only grows: a one-line revise re-runs a small panel, not the full one. The
+     server validates the delta's paths are a subset of the cumulative and
+     fail-safes to the full roster on any mismatch, and it carries forward every
+     seat that returned `fail` last round regardless of the delta's size (so the
+     seat that raised a finding confirms it closed). This needs **one commit per
+     round in the lane** — commit each round's work before opening the next, so
+     `<prev-round-commit>` names a real snapshot; that commit also gives the
+     drift seat a diffable per-round baseline instead of forcing it to
+     reconstruct scope from mtimes. mago is git-blind: it never runs git, so
+     the delta is a paste, like the cumulative. The `why` in the reply names why
+     each seat is in the roster (its size clause or `<seat>: failed round N`).
   2. Run the drift check — a cheap read of the lane's diff against the
      task's `brief` (criteria coverage, scope, test fidelity) — and record it
      with `drift_check`. A pass unlocks `review_report` — and stays required
