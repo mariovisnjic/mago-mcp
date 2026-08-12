@@ -133,7 +133,7 @@ func parseUnifiedDiff(text string) []fileDiff {
 				}
 				cur.Path = p
 			case strings.HasPrefix(line, "rename to "):
-				cur.Path = cleanDiffPath(strings.TrimPrefix(line, "rename to "))
+				cur.Path = strings.TrimPrefix(line, "rename to ")
 			case strings.HasPrefix(line, "Binary files"):
 				cur.Binary = true
 			case strings.HasPrefix(line, "@@"):
@@ -193,7 +193,8 @@ func cleanDiffPath(s string) string {
 	if s == "/dev/null" {
 		return s
 	}
-	s = strings.TrimPrefix(s, "a/")
-	s = strings.TrimPrefix(s, "b/")
+	if strings.HasPrefix(s, "a/") || strings.HasPrefix(s, "b/") {
+		s = s[2:]
+	}
 	return s
 }
