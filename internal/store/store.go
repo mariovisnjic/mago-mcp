@@ -507,17 +507,54 @@ func Open(path string) (*Store, error) {
 // Close releases the database handle.
 func (s *Store) Close() error { return s.db.Close() }
 
+// failNextReadBack is a package-level fault seam: nil in production, so the
+// readBackFault check below is a no-op. A test sets it to force the NEXT
+// in-transaction read-back to fail exactly once. That window — write committed,
+// read-back failed — is otherwise unreachable from a hermetic `go test`: WAL
+// readers do not block on writers (measured, task 94: a read under a held write
+// lock completes in ~42µs), so ordinary contention never provokes it. Same
+// precedent as chmodFile above: an indirection tests can stub instead of
+// invoking the real thing. Each folded read-back calls readBackFault first and,
+// when it returns non-nil, returns that error INSIDE the transaction, so the
+// deferred Rollback undoes the write — which is the whole property this seam
+// exists to pin: a failed read-back must never leave a durable-but-unreported
+// write.
+var failNextReadBack error
+
+// readBackFault returns the injected read-back error once and clears the seam,
+// so a retry succeeds (fail-once). In production failNextReadBack is nil and
+// this always returns nil.
+func readBackFault() error {
+	if failNextReadBack != nil {
+		err := failNextReadBack
+		failNextReadBack = nil
+		return err
+	}
+	return nil
+}
+
 // CreateTask inserts a new task (status 'pending') and returns the full row,
 // including the DB-assigned id and timestamps. brief is the initial ask or
 // ticket text the coverage checker later reviews against; "" if none given.
 // name is the optional explicit obvious name — normalized through DeriveName
 // so whatever was passed lands slug-safe; "" stores empty and readers derive
 // from the subject instead.
+//
+// The INSERT and the read-back of the new row share ONE transaction, so a
+// read-back failure rolls the INSERT back rather than leaving a durable task
+// the caller is told did not land. Without that, a retry after a failed
+// read-back would insert a SECOND row (tasks has no uniqueness on subject).
 func (s *Store) CreateTask(ctx context.Context, subject, brief, name string) (Task, error) {
 	if name != "" {
 		name = DeriveName(name)
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO tasks (subject, brief, name) VALUES (?, ?, ?)`, subject, brief, name)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Task{}, err
+	}
+	defer tx.Rollback() // no-op once Commit has succeeded
+
+	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (subject, brief, name) VALUES (?, ?, ?)`, subject, brief, name)
 	if err != nil {
 		return Task{}, err
 	}
@@ -525,7 +562,17 @@ func (s *Store) CreateTask(ctx context.Context, subject, brief, name string) (Ta
 	if err != nil {
 		return Task{}, err
 	}
-	return s.GetTask(ctx, id)
+	if err := readBackFault(); err != nil {
+		return Task{}, err
+	}
+	t, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id))
+	if err != nil {
+		return Task{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Task{}, err
+	}
+	return t, nil
 }
 
 // GetTask returns one task by id, or ErrNotFound if there is no such task.
@@ -588,7 +635,14 @@ func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status *strin
 	sets = append(sets, "updated_at = datetime('now')")
 
 	args = append(args, id)
-	res, err := s.db.ExecContext(ctx,
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Task{}, err
+	}
+	defer tx.Rollback() // no-op once Commit has succeeded
+
+	res, err := tx.ExecContext(ctx,
 		`UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
 	if err != nil {
 		return Task{}, err
@@ -600,7 +654,17 @@ func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status *strin
 	if n == 0 {
 		return Task{}, ErrNotFound
 	}
-	return s.GetTask(ctx, id)
+	if err := readBackFault(); err != nil {
+		return Task{}, err
+	}
+	t, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id))
+	if err != nil {
+		return Task{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Task{}, err
+	}
+	return t, nil
 }
 
 // ErrUnsafeBranch is returned by StartLane for a branch that is not ref-safe.
@@ -631,7 +695,13 @@ func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree, repo 
 	if !safeBranch.MatchString(branch) {
 		return Task{}, fmt.Errorf("%w: %q", ErrUnsafeBranch, branch)
 	}
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Task{}, err
+	}
+	defer tx.Rollback() // no-op once Commit has succeeded
+
+	res, err := tx.ExecContext(ctx,
 		`UPDATE tasks SET branch = ?, worktree_path = ?, repo_path = ?, status = 'in_progress', updated_at = datetime('now') WHERE id = ?`,
 		branch, worktree, repo, id)
 	if err != nil {
@@ -644,7 +714,17 @@ func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree, repo 
 	if n == 0 {
 		return Task{}, ErrNotFound
 	}
-	return s.GetTask(ctx, id)
+	if err := readBackFault(); err != nil {
+		return Task{}, err
+	}
+	t, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id))
+	if err != nil {
+		return Task{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Task{}, err
+	}
+	return t, nil
 }
 
 // StageEvent is one row of the stage_log audit trail. ID is the row id — the
@@ -703,10 +783,20 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 		id, cur, to, evidence); err != nil {
 		return Task{}, err
 	}
+	// Read the row back inside the transaction, BEFORE the commit — so a
+	// read-back failure rolls the advance back instead of returning an error
+	// for a stage move that already committed.
+	if err := readBackFault(); err != nil {
+		return Task{}, err
+	}
+	t, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id))
+	if err != nil {
+		return Task{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Task{}, err
 	}
-	return s.GetTask(ctx, id)
+	return t, nil
 }
 
 // StageLog returns a task's stage transitions in the order they happened.

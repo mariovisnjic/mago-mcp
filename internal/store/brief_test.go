@@ -24,14 +24,14 @@ func TestAmendBriefStore(t *testing.T) {
 		t.Fatalf("create task: %v", err)
 	}
 
-	seq, err := st.AmendBrief(ctx, 1, "add one")
+	seq, _, err := st.AmendBrief(ctx, 1, "add one")
 	if err != nil {
 		t.Fatalf("amend one: %v", err)
 	}
 	if seq != 1 {
 		t.Errorf("first amend seq = %d, want 1", seq)
 	}
-	seq, err = st.AmendBrief(ctx, 1, "add two")
+	seq, _, err = st.AmendBrief(ctx, 1, "add two")
 	if err != nil {
 		t.Fatalf("amend two: %v", err)
 	}
@@ -63,12 +63,12 @@ func TestAmendBriefStore(t *testing.T) {
 	if _, err := st.UpdateTask(ctx, 1, nil, &closed); err != nil {
 		t.Fatalf("close task: %v", err)
 	}
-	if _, err := st.AmendBrief(ctx, 1, "too late"); !errors.Is(err, ErrTaskClosed) {
+	if _, _, err := st.AmendBrief(ctx, 1, "too late"); !errors.Is(err, ErrTaskClosed) {
 		t.Errorf("amend closed task: err = %v, want ErrTaskClosed", err)
 	}
 
 	// A missing task is not-found.
-	if _, err := st.AmendBrief(ctx, 999, "x"); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.AmendBrief(ctx, 999, "x"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("amend missing task: err = %v, want ErrNotFound", err)
 	}
 }
@@ -89,10 +89,10 @@ func TestBriefAddendaUniqueSeq(t *testing.T) {
 		t.Fatalf("create task: %v", err)
 	}
 	// AmendBrief's normal path still works: seq 1 then 2, no regression.
-	if seq, err := st.AmendBrief(ctx, 1, "add one"); err != nil || seq != 1 {
+	if seq, _, err := st.AmendBrief(ctx, 1, "add one"); err != nil || seq != 1 {
 		t.Fatalf("amend one: seq=%d err=%v, want 1/nil", seq, err)
 	}
-	if seq, err := st.AmendBrief(ctx, 1, "add two"); err != nil || seq != 2 {
+	if seq, _, err := st.AmendBrief(ctx, 1, "add two"); err != nil || seq != 2 {
 		t.Fatalf("amend two: seq=%d err=%v, want 2/nil", seq, err)
 	}
 

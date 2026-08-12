@@ -31,18 +31,13 @@ func (h *handlers) taskAmendBrief(ctx context.Context, _ *mcp.CallToolRequest, i
 		return reply.Emit(reply.Fail("invalid-argument", "keep the addendum under 64KB — the added ask, not its attachments", "text exceeds the 64KB limit"))
 	}
 
-	seq, err := h.store.AmendBrief(ctx, in.TaskID, text)
+	seq, composed, err := h.store.AmendBrief(ctx, in.TaskID, text)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.NotFound(in.TaskID))
 	case errors.Is(err, store.ErrTaskClosed):
 		return reply.Emit(reply.Fail("task-closed", "closed tasks aren't amended — reopen with task_update status=in_progress if this is deliberate", err.Error()))
 	case err != nil:
-		return reply.Emit(dbFail(err))
-	}
-
-	composed, err := h.store.ComposedBrief(ctx, in.TaskID)
-	if err != nil {
 		return reply.Emit(dbFail(err))
 	}
 
