@@ -15,7 +15,7 @@ type taskRow struct {
 	Project string
 }
 
-// projectFacet is one entry in the project-filter dropdown: a distinct project
+// projectFacet is one entry in the project-filter select: a distinct project
 // name and how many tasks carry it.
 type projectFacet struct {
 	Name  string
@@ -26,7 +26,7 @@ type projectFacet struct {
 // in_progress) first, then the done ones (completed + abandoned), each split so
 // the template can render a divider only when both groups are non-empty. Total
 // is the task count; Counts is a per-state count keyed by status for the filter
-// buttons; Projects is the distinct project set for the checkbox dropdown.
+// buttons; Projects is the distinct project set for the project-filter select.
 type tasksData struct {
 	Active   []taskRow
 	Done     []taskRow
