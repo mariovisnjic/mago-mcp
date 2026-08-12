@@ -13,7 +13,7 @@ import (
 // reviewScopeInput is the argument schema for review_scope.
 type reviewScopeInput struct {
 	TaskID     int64  `json:"task_id" jsonschema:"id of the task whose review round to scope"`
-	Numstat    string `json:"numstat" jsonschema:"the CUMULATIVE lane diff's shape, verbatim: the output of 'git diff --numstat --no-renames <base>' in the worktree"`
+	Numstat    string `json:"numstat" jsonschema:"the CUMULATIVE lane diff's shape, verbatim: the output of 'git diff --numstat --no-renames <base>' in the worktree — run 'git add -A' in the lane FIRST, or untracked (new) files are invisible to git diff and their omission narrows the roster"`
 	NameStatus string `json:"name_status,omitempty" jsonschema:"optional: verbatim output of 'git diff --name-status --no-renames <base>' — declaring it unlocks the leaf class for additions-only diffs"`
 	// The round DELTA (the diff since the previous round's commit). From round 2
 	// on, the roster derives from THIS, not the ever-growing cumulative, so a

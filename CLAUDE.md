@@ -126,8 +126,13 @@ always-visible home for the lane link; chat replies stay the fallback.
 - Every task ends with a review round, enforced by the server (a DB trigger
   refuses completion without a shipped round). The close protocol, run by the
   closing step (the lead session) once the task is green and before merging:
-  1. Declare the diff shape with `review_scope` (paste the verbatim
-     `git diff --numstat --no-renames main` of the lane) — the server derives and records
+  1. Declare the diff shape with `review_scope`: run `git add -A` in the lane
+     FIRST, then paste the verbatim `git diff --numstat --no-renames main` of the
+     lane — untracked (new) files are invisible to `git diff`, so skipping the
+     stage omits them and always makes the diff look smaller and less-new, which
+     NARROWS the roster (the same fail-safe direction the derivation protects; on
+     task 83, 79% of the added lines — 1,639 of 2,078 across 3 new files — were
+     invisible until `git add -A`). The server derives and records
      the round's roster: docs-only → coverage; small code diff → security +
      validity; additions-only code diff (declare
      `git diff --name-status --no-renames main` too; ≤ 3 new files, ≤ 200
@@ -239,4 +244,18 @@ always-visible home for the lane link; chat replies stay the fallback.
   them first — they are a build/checker artifact that escaped scratch isolation
   — and only `--force` once you've confirmed there is no un-committed real work.
   The server stays git-blind (it never runs git), so this is discipline the
-  lead and its agents keep, not a gate the server enforces.
+  lead and its agents keep, not a gate the server enforces. When several checker
+  seats run in parallel, each takes its OWN scratch subdirectory (a distinct
+  `cp -r` copy per seat) — never a shared one: two seats building or writing
+  probe files in one scratch dir race each other exactly as they would in the
+  lane (task 83: one seat wrote a probe test file into a scratch path a
+  concurrent seat was already using).
+- Clock-frame discipline — normalize before you order: any seat making an
+  ordering or timing claim across two clock sources must convert BOTH to one
+  frame first and state which. The store's `created_at` is UTC; a filesystem
+  `stat` mtime is LOCAL — comparing them raw manufactures a phantom skew (task 83
+  round 3 invented a +2h gap that three seats then spent effort rebutting).
+  Likewise the numstat itself: a line-COUNT declaration cannot see a SAME-LENGTH
+  content change (an equal-length line swap shows +0/-0), so together with the
+  untracked-files omission there are two independent ways the declared numstat
+  can misrepresent the lane — never treat it as the whole truth of the diff.
