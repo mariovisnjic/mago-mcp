@@ -18,7 +18,7 @@ func TestAdvanceStageNeedsLane(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 
-	if _, err := st.CreateTask(ctx, "gate me", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "gate me", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	if _, err := st.AdvanceStage(ctx, 1, "design", "investigated"); !errors.Is(err, ErrNoLane) {
@@ -43,7 +43,7 @@ func TestStageMoveNeedsLaneBackstop(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 
-	if _, err := st.CreateTask(ctx, "gate me", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "gate me", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	_, err = st.db.ExecContext(ctx, `UPDATE tasks SET stage = 'design' WHERE id = 1`)

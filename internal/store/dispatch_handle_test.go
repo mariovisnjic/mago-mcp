@@ -23,7 +23,7 @@ func dispatchTaskStore(t *testing.T) *Store {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.CreateTask(context.Background(), "dispatch handle me", "", ""); err != nil {
+	if _, err := st.CreateTask(context.Background(), "dispatch handle me", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	return st

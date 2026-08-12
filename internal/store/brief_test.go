@@ -20,7 +20,7 @@ func TestAmendBriefStore(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 
-	if _, err := st.CreateTask(ctx, "x", "seed brief", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "x", "seed brief", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -60,7 +60,7 @@ func TestAmendBriefStore(t *testing.T) {
 
 	// A closed task refuses the append.
 	closed := "abandoned"
-	if _, err := st.UpdateTask(ctx, 1, nil, &closed); err != nil {
+	if _, err := st.UpdateTask(ctx, 1, nil, &closed, nil); err != nil {
 		t.Fatalf("close task: %v", err)
 	}
 	if _, _, err := st.AmendBrief(ctx, 1, "too late"); !errors.Is(err, ErrTaskClosed) {
@@ -85,7 +85,7 @@ func TestBriefAddendaUniqueSeq(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 
-	if _, err := st.CreateTask(ctx, "x", "seed", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "x", "seed", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	// AmendBrief's normal path still works: seq 1 then 2, no regression.

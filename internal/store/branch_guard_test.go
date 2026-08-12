@@ -19,7 +19,7 @@ func TestStartLaneRefusesUnsafeBranch(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	if _, err := st.CreateTask(ctx, "seam", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "seam", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 

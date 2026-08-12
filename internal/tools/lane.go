@@ -50,6 +50,30 @@ func watchCommand(worktree string) string {
 	return "while :; do clear; git -C " + q + " --no-pager diff --stat; echo; git -C " + q + " --no-pager status -s; sleep 2; done"
 }
 
+// cleanRepoArg validates an OPTIONAL target-repo path for task_create/task_update.
+// A blank value means "no repo / leave unchanged" and returns ("", true). A
+// non-blank value is canonicalised with filepath.Clean — so the stored key
+// matches the one task_start writes, which finding_list scopes on by exact
+// string equality ("/repo" and "/repo/." must not be two repos) — and must be
+// ABSOLUTE; a relative path returns ("", false) for the caller to refuse.
+//
+// Unlike task_start it does NOT stat the path for existence: this records an
+// INTENDED target (a pending task's future lane repo) that need not exist on disk
+// yet — the directory check happens at task_start when the worktree is actually
+// cut there. Mirrors the trim→Clean-when-non-empty→absolute shape of
+// task_start's repo_path validation, minus that stat.
+func cleanRepoArg(raw string) (repo string, ok bool) {
+	repo = strings.TrimSpace(raw)
+	if repo == "" {
+		return "", true
+	}
+	repo = filepath.Clean(repo)
+	if !filepath.IsAbs(repo) {
+		return "", false
+	}
+	return repo, true
+}
+
 // laneURL is the clickable dashboard deep link for a task's lane — the page
 // anchors each lane as #lane-<id>. Empty when the dashboard is unavailable,
 // so callers can omit the field instead of returning a dead link.

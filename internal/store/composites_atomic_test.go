@@ -38,7 +38,7 @@ func TestCreateTaskReadBackFailureMakesNoDurableWrite(t *testing.T) {
 
 	sentinel := errors.New("injected read-back failure")
 	failNextReadBack = sentinel
-	if _, err := st.CreateTask(ctx, "subj", "brief", ""); !errors.Is(err, sentinel) {
+	if _, err := st.CreateTask(ctx, "subj", "brief", "", ""); !errors.Is(err, sentinel) {
 		t.Fatalf("CreateTask with a failing read-back: err = %v, want the injected sentinel", err)
 	}
 	// The seam is fail-once: readBackFault cleared it.
@@ -56,7 +56,7 @@ func TestCreateTaskReadBackFailureMakesNoDurableWrite(t *testing.T) {
 
 	// The retry (seam now clear) lands exactly one task — not a second row on
 	// top of a durable first.
-	got, err := st.CreateTask(ctx, "subj", "brief", "")
+	got, err := st.CreateTask(ctx, "subj", "brief", "", "")
 	if err != nil {
 		t.Fatalf("retry CreateTask: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestAmendBriefReadBackFailureMakesNoDurableWriteAndNoDouble(t *testing.T) {
 	t.Cleanup(func() { failNextReadBack = nil })
 	ctx := context.Background()
 
-	if _, err := st.CreateTask(ctx, "subj", "original brief", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "subj", "original brief", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 

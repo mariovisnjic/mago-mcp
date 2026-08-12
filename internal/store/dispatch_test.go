@@ -22,7 +22,7 @@ func TestDispatchStore(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 
-	if _, err := st.CreateTask(ctx, "dispatch me", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "dispatch me", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -85,7 +85,7 @@ func TestDispatchStore(t *testing.T) {
 	// than complete: completion has its own review-round triggers, and the
 	// status guard is what we're testing here.
 	closed := "abandoned"
-	if _, err := st.UpdateTask(ctx, 1, nil, &closed); err != nil {
+	if _, err := st.UpdateTask(ctx, 1, nil, &closed, nil); err != nil {
 		t.Fatalf("close task: %v", err)
 	}
 	if _, err := st.OpenDispatch(ctx, 1, "too late", ""); !errors.Is(err, ErrTaskClosed) {
@@ -108,7 +108,7 @@ func TestOpenDispatchCeiling(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	if _, err := st.CreateTask(ctx, "x", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "x", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 

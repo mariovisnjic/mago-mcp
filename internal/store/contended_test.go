@@ -134,7 +134,7 @@ func TestIsContendedOnRealDriverErrors(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	ctx := context.Background()
-	if _, err := st.CreateTask(ctx, "real errors", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "real errors", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })

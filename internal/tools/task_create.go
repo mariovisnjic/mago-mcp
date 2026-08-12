@@ -14,6 +14,7 @@ type taskCreateInput struct {
 	Subject string `json:"subject" jsonschema:"one-line description of the task"`
 	Brief   string `json:"brief,omitempty" jsonschema:"the initial ask or ticket text (e.g. the Jira description) — the coverage checker reviews the implementation against this at close"`
 	Name    string `json:"name,omitempty" jsonschema:"optional short obvious name (slug) for the task — derived from the subject when omitted; normalized to lowercase-hyphen either way"`
+	Repo    string `json:"repo,omitempty" jsonschema:"optional absolute path to the target git repository — stored so /tasks shows the task's project even while it is still pending (before a lane exists); omit for none"`
 }
 
 // taskCreate validates the subject, inserts the task, and returns its id.
@@ -33,8 +34,17 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	if tooLong(name) {
 		return reply.Emit(reply.Fail("invalid-argument", "keep the name short — it is a slug, capped to 25 chars after derivation", "name exceeds the 64KB limit"))
 	}
+	// repo is the task's TARGET repo, stored in repo_path so /tasks shows its
+	// project while it is still pending (task 113). Validated like task_start's
+	// repo_path — absolute, canonicalised with filepath.Clean — but not stat'd:
+	// this records an intended target that need not exist on disk yet. Omitted
+	// (blank) stores '' (no repo), exactly as before this field existed.
+	repo, ok := cleanRepoArg(in.Repo)
+	if !ok {
+		return reply.Emit(reply.Fail("invalid-argument", "pass repo as an absolute path to the target git repo, or omit it", "repo must be an absolute path"))
+	}
 
-	task, err := h.store.CreateTask(ctx, subject, brief, name)
+	task, err := h.store.CreateTask(ctx, subject, brief, name, repo)
 	if err != nil {
 		return reply.Emit(dbFail(err))
 	}
@@ -48,6 +58,11 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	}
 	if task.Brief != "" {
 		env["brief"] = task.Brief
+	}
+	// Echo the stored repo back so the caller can confirm what landed (the
+	// project /tasks will show); omitted when none was given, like task_start.
+	if task.RepoPath != "" {
+		env["repo_path"] = task.RepoPath
 	}
 	// The dashboard link rides along from the very first call as the
 	// machine-readable fallback — its human home is the status line

@@ -40,19 +40,19 @@ func newStoreMultiRepo(t *testing.T) *store.Store {
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	if _, err := st.CreateTask(ctx, "multi-repo task A", "", ""); err != nil { // task 1
+	if _, err := st.CreateTask(ctx, "multi-repo task A", "", "", ""); err != nil { // task 1
 		t.Fatalf("create task A: %v", err)
 	}
 	if _, err := st.StartLane(ctx, 1, "mago/1-a", "/tmp/wt/1", "/home/mario/Code/Projects/mago-mcp"); err != nil {
 		t.Fatalf("start lane A: %v", err)
 	}
-	if _, err := st.CreateTask(ctx, "multi-repo task B", "", ""); err != nil { // task 2
+	if _, err := st.CreateTask(ctx, "multi-repo task B", "", "", ""); err != nil { // task 2
 		t.Fatalf("create task B: %v", err)
 	}
 	if _, err := st.StartLane(ctx, 2, "mago/2-b", "/tmp/wt/2", "/home/mario/Code/Projects/go-torrent"); err != nil {
 		t.Fatalf("start lane B: %v", err)
 	}
-	if _, err := st.CreateTask(ctx, "multi-repo task C", "", ""); err != nil { // task 3, pending, no repo
+	if _, err := st.CreateTask(ctx, "multi-repo task C", "", "", ""); err != nil { // task 3, pending, no repo
 		t.Fatalf("create task C: %v", err)
 	}
 	return st
@@ -194,7 +194,7 @@ func TestTasksEscapesProject(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	if _, err := st.CreateTask(ctx, "escape target", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "escape target", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	if _, err := st.StartLane(ctx, 1, "mago/1-esc", "/tmp/wt/esc", `/x/<script>alert(2)`); err != nil {
@@ -267,11 +267,11 @@ func TestTasksNoSeparatorWhenOneGroupEmpty(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	if _, err := st.CreateTask(ctx, "done only target", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "done only target", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	abandoned := "abandoned"
-	if _, err := st.UpdateTask(ctx, 1, nil, &abandoned); err != nil {
+	if _, err := st.UpdateTask(ctx, 1, nil, &abandoned, nil); err != nil {
 		t.Fatalf("abandon task: %v", err)
 	}
 	done := New(st)

@@ -35,7 +35,7 @@ func TestRecordVerifyRequiresOpenGreen(t *testing.T) {
 	if _, err := st.RecordVerify(ctx, 999, "static", "go test ./... ok", "none", "pass"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("verify on a missing task: err = %v, want ErrNotFound", err)
 	}
-	if _, err := st.CreateTask(ctx, "not green yet", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "not green yet", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	if _, err := st.RecordVerify(ctx, 1, "static", "go test ./... ok", "none", "pass"); !errors.Is(err, ErrNotGreen) {

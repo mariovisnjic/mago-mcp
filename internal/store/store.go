@@ -599,13 +599,14 @@ func readBackFault() error {
 // ticket text the coverage checker later reviews against; "" if none given.
 // name is the optional explicit obvious name — normalized through DeriveName
 // so whatever was passed lands slug-safe; "" stores empty and readers derive
-// from the subject instead.
+// from the subject instead. repo is the task's target repo path stored in
+// repo_path (task 113) — the caller validates/canonicalises it; "" means none.
 //
 // The INSERT and the read-back of the new row share ONE transaction, so a
 // read-back failure rolls the INSERT back rather than leaving a durable task
 // the caller is told did not land. Without that, a retry after a failed
 // read-back would insert a SECOND row (tasks has no uniqueness on subject).
-func (s *Store) CreateTask(ctx context.Context, subject, brief, name string) (Task, error) {
+func (s *Store) CreateTask(ctx context.Context, subject, brief, name, repo string) (Task, error) {
 	// base is the effective derived name this task would carry: from the
 	// explicit name when one was passed, else from the subject. An explicit
 	// name is STORED (storeName = base); an auto-named task stores '' and
@@ -642,7 +643,13 @@ func (s *Store) CreateTask(ctx context.Context, subject, brief, name string) (Ta
 		storeName = disambiguate(base, taken)
 	}
 
-	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (subject, brief, name) VALUES (?, ?, ?)`, subject, brief, storeName)
+	// repo_path carries the task's TARGET repo from creation, so a still-pending
+	// task shows its project on /tasks instead of "unassigned" (task 113). It is
+	// the SAME column task_start later writes with the lane's repo — a pending
+	// task's target IS its future lane repo — so nothing new has to be read: the
+	// dashboard's projectLabel and finding_list's cross-task scope already key on
+	// it. Empty ('') stays the "unknown repo" value it was before this feature.
+	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (subject, brief, name, repo_path) VALUES (?, ?, ?, ?)`, subject, brief, storeName, repo)
 	if err != nil {
 		return Task{}, err
 	}
@@ -754,11 +761,14 @@ func (s *Store) ListTasks(ctx context.Context, status string) ([]Task, error) {
 	return tasks, rows.Err()
 }
 
-// UpdateTask changes the subject and/or status of a task and bumps updated_at.
-// A nil pointer means "leave this field unchanged". Returns ErrNotFound if no
-// task has the given id. Callers should validate status (IsValidStatus) first;
-// the DB CHECK constraint is the backstop.
-func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status *string) (Task, error) {
+// UpdateTask changes the subject, status and/or target repo of a task and bumps
+// updated_at. A nil pointer means "leave this field unchanged". repo sets the
+// repo_path column (task 113) — the same column task_start writes — so an
+// existing pending task can be tagged with its project; the caller validates and
+// canonicalises it. Returns ErrNotFound if no task has the given id. Callers
+// should validate status (IsValidStatus) first; the DB CHECK constraint is the
+// backstop.
+func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status, repo *string) (Task, error) {
 	// Column names are hard-coded (never user input); values are parameterized.
 	sets := []string{}
 	var args []any
@@ -769,6 +779,10 @@ func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status *strin
 	if status != nil {
 		sets = append(sets, "status = ?")
 		args = append(args, *status)
+	}
+	if repo != nil {
+		sets = append(sets, "repo_path = ?")
+		args = append(args, *repo)
 	}
 	sets = append(sets, "updated_at = datetime('now')")
 

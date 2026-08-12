@@ -215,7 +215,7 @@ func TestRepoPathMigrationBackfillsFromWorktreePath(t *testing.T) {
 	// still armed. (0005 is the cautionary precedent — a rebuild silently takes
 	// the triggers with it.)
 	completed := "completed"
-	if _, err := st.UpdateTask(context.Background(), 3, nil, &completed); err == nil {
+	if _, err := st.UpdateTask(context.Background(), 3, nil, &completed, nil); err == nil {
 		t.Error("completing a green, never-shipped task succeeded after the migration — tasks_review_gate is " +
 			"gone, which is what a table REBUILD does to triggers; this migration must be ADD COLUMN only")
 	}
@@ -236,7 +236,7 @@ func TestStartLaneWritesRepoPath(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 
-	if _, err := st.CreateTask(ctx, "findings records", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "findings records", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	const repo = "/home/dev/Code/mago-mcp"

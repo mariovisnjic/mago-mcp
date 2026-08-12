@@ -18,12 +18,22 @@ type taskUpdateInput struct {
 	TaskID  int64   `json:"task_id" jsonschema:"id of the task to update"`
 	Subject *string `json:"subject,omitempty" jsonschema:"new subject (omit to leave unchanged)"`
 	Status  *string `json:"status,omitempty" jsonschema:"new status: pending|in_progress|completed|abandoned (omit to leave unchanged)"`
+	Repo    string  `json:"repo,omitempty" jsonschema:"absolute path to the task's target git repository — sets repo_path so /tasks shows its project while pending; empty/omitted leaves it unchanged"`
 }
 
 // taskUpdate changes a task's subject and/or status.
 func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in taskUpdateInput) (*mcp.CallToolResult, any, error) {
-	if in.Subject == nil && in.Status == nil {
-		return reply.Emit(reply.Fail("invalid-argument", "provide subject and/or status to change", "nothing to update"))
+	// repo tags the task's target repo (repo_path) so /tasks shows its project
+	// while it is still pending (task 113); validated like task_start's repo_path
+	// (absolute, canonicalised with filepath.Clean, not stat'd), blank leaves it
+	// unchanged. A repo-only update is a legitimate change — the backfill path —
+	// so the "nothing to update" guard must count it too, not just subject/status.
+	repo, ok := cleanRepoArg(in.Repo)
+	if !ok {
+		return reply.Emit(reply.Fail("invalid-argument", "pass repo as an absolute path to the target git repo, or omit it", "repo must be an absolute path"))
+	}
+	if in.Subject == nil && in.Status == nil && repo == "" {
+		return reply.Emit(reply.Fail("invalid-argument", "provide subject, status and/or repo to change", "nothing to update"))
 	}
 
 	// Validate + normalize the provided fields before touching the DB.
@@ -113,7 +123,13 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		}
 	}
 
-	task, err := h.store.UpdateTask(ctx, in.TaskID, subject, in.Status)
+	// Only pass a repo pointer when one was actually given; blank means "leave
+	// repo_path unchanged" (the nil-tri-state UpdateTask already uses).
+	var repoPtr *string
+	if repo != "" {
+		repoPtr = &repo
+	}
+	task, err := h.store.UpdateTask(ctx, in.TaskID, subject, in.Status, repoPtr)
 	if errors.Is(err, store.ErrNotFound) {
 		return reply.Emit(reply.NotFound(in.TaskID))
 	}
@@ -121,7 +137,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		return reply.Emit(dbFail(err))
 	}
 
-	return reply.Emit(reply.OK("updated", reply.Envelope{
+	env := reply.Envelope{
 		"task_id":    task.ID,
 		"subject":    task.Subject,
 		"name":       task.DisplayName(),
@@ -129,5 +145,10 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		"stage":      task.Stage,
 		"created_at": task.CreatedAt,
 		"updated_at": task.UpdatedAt,
-	}))
+	}
+	// Echo the stored repo so the caller can confirm the project /tasks will show.
+	if task.RepoPath != "" {
+		env["repo_path"] = task.RepoPath
+	}
+	return reply.Emit(reply.OK("updated", env))
 }

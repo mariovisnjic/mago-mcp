@@ -21,7 +21,7 @@ func stubDiffServer(t *testing.T, files []fileDiff, ferrs []fileErr) *Server {
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	if _, err := st.CreateTask(ctx, "same-subject", "", "same-name"); err != nil {
+	if _, err := st.CreateTask(ctx, "same-subject", "", "same-name", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	if _, err := st.StartLane(ctx, 1, "mago/1-same", "/tmp/wt/1", ""); err != nil {

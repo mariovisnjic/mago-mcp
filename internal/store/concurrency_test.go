@@ -110,7 +110,7 @@ func runContendedAt(t *testing.T, path string, write func(*Store, int64) error) 
 	// setup, so a failure here is a real bug and not the defect under test.
 	taskIDs := make([]int64, contendedTrials)
 	for i := range taskIDs {
-		task, err := handles[0].CreateTask(ctx, fmt.Sprintf("contended trial %d", i), "", "")
+		task, err := handles[0].CreateTask(ctx, fmt.Sprintf("contended trial %d", i), "", "", "")
 		if err != nil {
 			t.Fatalf("create task for trial %d: %v", i, err)
 		}
@@ -407,7 +407,7 @@ func TestReadPathDoesNotRegress(t *testing.T) {
 	t.Cleanup(func() { writer.Close() })
 
 	ctx := context.Background()
-	task, err := reader.CreateTask(ctx, "poll me", "", "")
+	task, err := reader.CreateTask(ctx, "poll me", "", "", "")
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
