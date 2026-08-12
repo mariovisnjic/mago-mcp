@@ -1,0 +1,21 @@
+-- 0022_dispatch_handle: the dispatch row gains a nullable, opaque agent handle
+-- so a lead that lost its context (compaction, crash, new session) can resume a
+-- previously spawned subagent from mago alone. The handle is whatever token the
+-- lead's harness returns at spawn (Claude Code's Agent id, a tmux target, a
+-- bare UUID) — mago stores it as free text, NEVER parses it, and the length cap
+-- lives in the tool (dispatch_open's maxHandleBytes), not here, so a different
+-- harness's format works unchanged. Nullable with no default: a lead that
+-- cannot resume opens with no handle (NULL), and every pre-existing row is NULL.
+--
+-- The dashboard now derives three states from (ended_at, handle): running
+-- (ended_at IS NULL), parked (ended_at IS NOT NULL AND handle IS NOT NULL — a
+-- resumable warm agent that stopped running but kept its handle), and forgotten
+-- (closed with no handle — every pre-migration row, every handle-less dispatch).
+-- running and parked are disjoint by ended_at, so a live agent is never shown as
+-- parked nor a parked one as running. CloseDispatch still only stamps ended_at,
+-- so closing stops "running" (honest) while the handle persists (resumable).
+--
+-- Plain ALTER TABLE ADD COLUMN — no CHECK (free-text vocabulary), no index
+-- (trivial scale), no table rebuild, so none of 0005's rebuild hazards apply.
+-- 0016/0017/0019/0020/0021 add columns the same way.
+ALTER TABLE dispatches ADD COLUMN handle TEXT;

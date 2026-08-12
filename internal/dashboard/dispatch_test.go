@@ -18,7 +18,7 @@ import (
 // the review chips are.
 func TestAgentRunningChipRenders(t *testing.T) {
 	st := newStoreWithLane(t)
-	if _, err := st.OpenDispatch(context.Background(), 1, "investigate"); err != nil {
+	if _, err := st.OpenDispatch(context.Background(), 1, "investigate", ""); err != nil {
 		t.Fatalf("open dispatch: %v", err)
 	}
 	s := New(st)
@@ -49,7 +49,7 @@ func TestFragmentETagChangesOnDispatch(t *testing.T) {
 	noDiff(s)
 
 	e1 := getFragmentETag(t, s)
-	id, err := st.OpenDispatch(context.Background(), 1, "investigate")
+	id, err := st.OpenDispatch(context.Background(), 1, "investigate", "")
 	if err != nil {
 		t.Fatalf("open dispatch: %v", err)
 	}

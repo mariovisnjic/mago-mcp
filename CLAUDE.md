@@ -62,35 +62,67 @@ always-visible home for the lane link; chat replies stay the fallback.
   complete. Build mago itself the same way — design first, red run before
   implementation, green run after.
 - Dispatch model — the lead orchestrates, it does not do the work: each build
-  stage runs as a BACKGROUND subagent so the main (lead) session stays free to
-  talk while the work runs. mago is a stdio MCP server and CANNOT spawn agents
-  — the lead spawns them with the Agent tool (`run_in_background`); mago only
-  holds state, gates at the write, and shows the dashboard. So for each stage
-  — investigate (→ `design`), write the failing tests (→ `red`), implement
-  (→ `green`), and each review seat — the lead dispatches a subagent to do it,
-  stays conversational, and on the completion wake-up records the result and
-  `task_advance`-s (or, for a review seat, `review_report` / `review_consolidate`).
-  The review seats already work this way; the model now extends to the build
-  stages too. This changes WHO runs a stage, never the gates — every rule
-  (lane-first, TDD order, the close protocol) still holds; the lead is just a
-  thin, always-resumable orchestrator, and all state lives in the store so a
-  wake-up or a compaction can resume from it.
+  stage runs as a subagent so the main (lead) session stays free to talk while
+  the work runs. mago is a stdio MCP server and CANNOT spawn OR resume agents —
+  the lead does both with the Agent tool (`run_in_background` to spawn,
+  `SendMessage` to resume); mago only holds state, gates at the write, and
+  shows the dashboard. So for each stage — investigate (→ `design`), write the
+  failing tests (→ `red`), implement (→ `green`), and each review seat — the
+  lead dispatches a subagent to do it, stays conversational, and on the
+  completion wake-up records the result and `task_advance`-s (or, for a review
+  seat, `review_report` / `review_consolidate`). This changes WHO runs a stage,
+  never the gates — every rule (lane-first, TDD order, the close protocol) still
+  holds; the lead is a thin, always-resumable orchestrator, and all state lives
+  in the store so a wake-up or a compaction can resume from it.
+- Resume over cold-spawn — reuse the context an agent already built: a subagent
+  that already read its briefing and did its investigation is expensive to
+  rebuild, so instead of always spawning cold the lead RESUMES the same agent
+  (`SendMessage`) to preserve that context — most valuable on a re-round, when a
+  reviewer's fix→re-review loop would otherwise re-derive everything. mago's job
+  is to make a resume survive the lead: a resume needs the agent's HANDLE, and
+  the handle lives only in the lead's conversation until it is written down, so a
+  compaction/crash/`/clear`/new session loses it. The lead records the handle at
+  `dispatch_open` (an optional, opaque, length-capped token — whatever the Agent
+  tool returned; mago stores it verbatim and NEVER parses it, so any harness's
+  format works), and reads it back with **`dispatch_list`** — the
+  post-compaction recovery read: `dispatch_list(task_id?, state?, limit?)`
+  returns each dispatch's `{id, task_id, label, handle, started_at, ended_at}`,
+  so a cold lead can see which agents it spawned (`state=running`) and which are
+  still resumable (`state=parked`) and wake the right one.
+- Per-seat: resume where there are no independence stakes, cold where a fresh
+  verdict matters — the discriminator is INDEPENDENCE, not cost:
+
+  | Seat | Ruling | Reason |
+  |---|---|---|
+  | investigate | resume | single agent, no independence stakes |
+  | tdd-red author | resume | re-authoring after scope grows benefits from context |
+  | implementer (green) | resume | it is the author; warm context is the point |
+  | security / validity / coverage — targeted re-review of a fix to a finding the SAME seat raised | resume | "did my concern get addressed?" is the warm-context question — checking a named fix, not forming a fresh verdict |
+  | security / validity / coverage — a brand-new round after `revise` where the diff moved broadly | cold | a fresh read beats a verdict-anchored report when the whole change moved |
+  | consolidator | cold across rounds; resume only for an in-round re-run | this is the "independent reader, not the author, weighs findings" seat: across rounds it would carry its prior ship/revise proposal (the anchoring the rule prevents); within one round, re-reading the same pile is the same synthesis, not a new verdict |
+
 - The dashboard while a subagent runs: the live git-diff is the in-flight
-  signal — a background subagent's edits land in the lane worktree and the
-  dashboard diff updates in real time, so you watch the work appear. The
-  step-tracker, though, reflects the last COMPLETED stage: `task_advance`
-  records a transition at completion (it carries the stage's evidence), so
-  while a subagent works toward the next stage the tracker still shows the
-  previous one — a one-step lag the live diff covers. The agent-running chip
-  now closes that lag: `dispatch_open` records a running subagent (a
-  store-backed dispatch row) and the dashboard renders each open row as an
-  'agent running' chip at any stage, so stage-less work (investigate, the
-  parallel review seats) is visible even before a `task_advance` lands. The
-  lead opens on spawn and closes with `dispatch_close` on the completion
-  wake-up so the chip clears; close works regardless of the task's status, so a
-  late wake-up can clear a dangling chip. A dangling chip (an agent that died
-  without a close) is cosmetic — a completed/abandoned task is off the
-  dashboard anyway (`ListLanes` filters `in_progress`).
+  signal — a subagent's edits land in the lane worktree and the dashboard diff
+  updates in real time, so you watch the work appear. The step-tracker, though,
+  reflects the last COMPLETED stage: `task_advance` records a transition at
+  completion (it carries the stage's evidence), so while a subagent works toward
+  the next stage the tracker still shows the previous one — a one-step lag the
+  live diff covers. The dispatch chips close that lag: `dispatch_open` records a
+  running subagent (a store-backed dispatch row) and the dashboard renders each
+  open row as an 'agent running' chip (▶) at any stage, so stage-less work
+  (investigate, the parallel review seats) is visible even before a
+  `task_advance` lands. The lead opens on spawn and closes with `dispatch_close`
+  on the completion wake-up so the running chip clears; close works regardless
+  of the task's status, so a late wake-up can clear a dangling chip. A dispatch
+  that was opened WITH a handle does not vanish on close — it becomes **parked**
+  (a distinct ⏸ chip), the human-visible "warm agents you can resume" signal;
+  the dashboard derives the three states from `(ended_at, handle)` — running
+  (`ended_at IS NULL`), parked (closed but a handle survived), forgotten (closed
+  with no handle, rendered as nothing) — with running and parked disjoint by
+  `ended_at`, so a live agent is never shown as parked nor a parked one as
+  running. A dangling chip (an agent that died without a close) is cosmetic — a
+  completed/abandoned task is off the dashboard anyway (`ListLanes` filters
+  `in_progress`).
 - Every task ends with a review round, enforced by the server (a DB trigger
   refuses completion without a shipped round). The close protocol, run by the
   closing step (the lead session) once the task is green and before merging:

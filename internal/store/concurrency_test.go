@@ -172,7 +172,7 @@ func recordFindingWrite(h *Store, taskID int64) error {
 }
 
 func openDispatchWrite(h *Store, taskID int64) error {
-	_, err := h.OpenDispatch(context.Background(), taskID, "seat")
+	_, err := h.OpenDispatch(context.Background(), taskID, "seat", "")
 	return err
 }
 

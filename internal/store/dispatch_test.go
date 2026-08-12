@@ -26,7 +26,7 @@ func TestDispatchStore(t *testing.T) {
 		t.Fatalf("create task: %v", err)
 	}
 
-	id, err := st.OpenDispatch(ctx, 1, "investigate")
+	id, err := st.OpenDispatch(ctx, 1, "investigate", "")
 	if err != nil {
 		t.Fatalf("open dispatch: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestDispatchStore(t *testing.T) {
 	// Many open at once: the review seats all run in parallel, so the active
 	// set grows with each open.
 	for _, label := range []string{"security", "validity", "coverage"} {
-		if _, err := st.OpenDispatch(ctx, 1, label); err != nil {
+		if _, err := st.OpenDispatch(ctx, 1, label, ""); err != nil {
 			t.Fatalf("open dispatch %s: %v", label, err)
 		}
 	}
@@ -77,7 +77,7 @@ func TestDispatchStore(t *testing.T) {
 	}
 
 	// A dispatch on a missing task is not-found.
-	if _, err := st.OpenDispatch(ctx, 999, "x"); !errors.Is(err, ErrNotFound) {
+	if _, err := st.OpenDispatch(ctx, 999, "x", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("open dispatch on missing task: err = %v, want ErrNotFound", err)
 	}
 
@@ -88,7 +88,7 @@ func TestDispatchStore(t *testing.T) {
 	if _, err := st.UpdateTask(ctx, 1, nil, &closed); err != nil {
 		t.Fatalf("close task: %v", err)
 	}
-	if _, err := st.OpenDispatch(ctx, 1, "too late"); !errors.Is(err, ErrTaskClosed) {
+	if _, err := st.OpenDispatch(ctx, 1, "too late", ""); !errors.Is(err, ErrTaskClosed) {
 		t.Errorf("open dispatch on closed task: err = %v, want ErrTaskClosed", err)
 	}
 
@@ -114,7 +114,7 @@ func TestOpenDispatchCeiling(t *testing.T) {
 
 	var firstID int64
 	for i := 0; i < maxOpenDispatches; i++ {
-		id, err := st.OpenDispatch(ctx, 1, "seat")
+		id, err := st.OpenDispatch(ctx, 1, "seat", "")
 		if err != nil {
 			t.Fatalf("open %d: %v", i, err)
 		}
@@ -123,14 +123,14 @@ func TestOpenDispatchCeiling(t *testing.T) {
 		}
 	}
 	// The ceiling-plus-one open is refused.
-	if _, err := st.OpenDispatch(ctx, 1, "one too many"); !errors.Is(err, ErrTooManyDispatches) {
+	if _, err := st.OpenDispatch(ctx, 1, "one too many", ""); !errors.Is(err, ErrTooManyDispatches) {
 		t.Fatalf("open past the ceiling: err = %v, want ErrTooManyDispatches", err)
 	}
 	// Closing one frees a slot.
 	if err := st.CloseDispatch(ctx, firstID); err != nil {
 		t.Fatalf("close one: %v", err)
 	}
-	if _, err := st.OpenDispatch(ctx, 1, "now there is room"); err != nil {
+	if _, err := st.OpenDispatch(ctx, 1, "now there is room", ""); err != nil {
 		t.Fatalf("open after freeing a slot: %v", err)
 	}
 }

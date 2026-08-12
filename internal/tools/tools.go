@@ -175,8 +175,13 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "dispatch_close",
-		Description: "Close a dispatch (by the id dispatch_open returned) on the completion wake-up, clearing its dashboard 'agent running' chip. Works regardless of the task's status, so a late wake-up can clear a dangling chip. Not-found if already closed or unknown.",
+		Description: "Close a dispatch (by the id dispatch_open returned) on the completion wake-up, clearing its dashboard 'agent running' chip. A handle opened with the dispatch survives the close (it becomes 'parked' — resumable), so a later resume can still reach the agent. Works regardless of the task's status, so a late wake-up can clear a dangling chip. Not-found if already closed or unknown.",
 	}, h.dispatchClose)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "dispatch_list",
+		Description: "Read dispatches back with their agent handle and identity — the post-compaction recovery read. A lead that lost its context uses it to resume a previously spawned subagent: pass task_id for one task's dispatches (omit for every task's), state=running (still open), parked (closed but resumable — a handle was kept), or all (the default). The reply carries {id, task_id, label, handle, started_at, ended_at} per row plus count/total, and declares any cap in `issues`.",
+	}, h.dispatchList)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_advance",

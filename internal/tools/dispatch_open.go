@@ -15,10 +15,16 @@ import (
 // a caption keeps the dashboard chip and the ETag hash input small.
 const maxLabelBytes = 200
 
+// maxHandleBytes caps the opaque resume handle. It is a longer token than a
+// caption (a session/agent id, a tmux target, a UUID) but still bounded — mago
+// only measures its bytes; it never parses it, so any harness's format fits.
+const maxHandleBytes = 512
+
 // dispatchOpenInput is the argument schema for dispatch_open.
 type dispatchOpenInput struct {
 	TaskID int64  `json:"task_id" jsonschema:"id of the task the subagent works on"`
 	Label  string `json:"label" jsonschema:"a short label (max 200 bytes) for the dispatched subagent — e.g. investigate, tdd-red, green, review:security, review:validity, review:coverage, consolidator"`
+	Handle string `json:"handle,omitempty" jsonschema:"OPTIONAL opaque agent handle (max 512 bytes) to resume this subagent with later — whatever token the lead's harness returns at spawn (a Claude Code Agent id, a tmux target, a UUID). Stored verbatim and never parsed; omit it when the lead cannot resume. Read it back with dispatch_list after a compaction."`
 }
 
 // dispatchOpen records a running build subagent for a task and returns its id.
@@ -34,8 +40,14 @@ func (h *handlers) dispatchOpen(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if len(label) > maxLabelBytes {
 		return reply.Emit(reply.Fail("invalid-argument", "keep the label short — it's a chip caption, not a report", "label exceeds 200 bytes"))
 	}
+	// The handle is opaque: measured in bytes, never trimmed or parsed, so a
+	// resume token round-trips byte-identical. Empty stays empty here and the
+	// store maps it to NULL (a lead that cannot resume).
+	if len(in.Handle) > maxHandleBytes {
+		return reply.Emit(reply.Fail("invalid-argument", "keep the handle short — it's an opaque resume token, not a report", "handle exceeds 512 bytes"))
+	}
 
-	id, err := h.store.OpenDispatch(ctx, in.TaskID, label)
+	id, err := h.store.OpenDispatch(ctx, in.TaskID, label, in.Handle)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.NotFound(in.TaskID))

@@ -4,15 +4,44 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 )
 
-// Dispatch is one open dispatch record — a build subagent the lead spawned and
-// has not yet closed. It carries only what the dashboard's 'agent running' chip
-// needs (the label) plus the id (the close key, and the ETag input).
+// Dispatch is one dispatch record — a build subagent the lead spawned. Under
+// the resume model it carries an opaque agent handle so a lead that lost its
+// context can wake it again, plus enough identity (task, label, when) to know
+// which agent it is. Handle and EndedAt are pointers because both are nullable:
+// Handle is nil when the lead opened without a resumable token, EndedAt is nil
+// while the dispatch is still running.
 type Dispatch struct {
-	ID        int64  `json:"id"`
-	Label     string `json:"label"`
-	StartedAt string `json:"started_at"`
+	ID        int64   `json:"id"`
+	TaskID    int64   `json:"task_id"`
+	Label     string  `json:"label"`
+	Handle    *string `json:"handle"`
+	StartedAt string  `json:"started_at"`
+	EndedAt   *string `json:"ended_at"`
+}
+
+// Dispatch states, derived from (ended_at, handle) — the vocabulary
+// ListDispatches filters on and the dashboard renders:
+//   - running: ended_at IS NULL — the agent is still working (an 'agent
+//     running' chip).
+//   - parked: closed but a handle was kept (ended_at IS NOT NULL AND handle IS
+//     NOT NULL) — a resumable warm agent.
+//   - all: every row, whatever its state (a closed handle-less "forgotten" row
+//     is neither running nor parked, so it appears only under all).
+const (
+	DispatchRunning = "running"
+	DispatchParked  = "parked"
+	DispatchAll     = "all"
+)
+
+// DispatchFilter selects which dispatches ListDispatches returns: TaskID scopes
+// to one task (0 means every task), State is one of the constants above ("" is
+// treated as all).
+type DispatchFilter struct {
+	TaskID int64
+	State  string
 }
 
 // maxOpenDispatches bounds a task's simultaneously-open dispatches. It sits far
@@ -33,7 +62,10 @@ var ErrTooManyDispatches = errors.New("too many open dispatches for the task")
 // and a closed task (ErrTaskClosed — completed OR abandoned): a dispatch tracks
 // in-flight work, and a closed task has none. Many may be open at once (the
 // review seats run in parallel), so there is no single-open guard.
-func (s *Store) OpenDispatch(ctx context.Context, taskID int64, label string) (int64, error) {
+// The handle is the opaque, harness-agnostic resume token: "" stores NULL (a
+// lead that cannot resume), anything else is inserted verbatim (never parsed).
+// The tool caps its byte length; the store only records it.
+func (s *Store) OpenDispatch(ctx context.Context, taskID int64, label, handle string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -62,7 +94,7 @@ func (s *Store) OpenDispatch(ctx context.Context, taskID int64, label string) (i
 	}
 
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO dispatches (task_id, label) VALUES (?, ?)`, taskID, label)
+		`INSERT INTO dispatches (task_id, label, handle) VALUES (?, ?, NULLIF(?, ''))`, taskID, label, handle)
 	if err != nil {
 		return 0, err
 	}
@@ -112,6 +144,51 @@ func (s *Store) ActiveDispatches(ctx context.Context, taskID int64) ([]Dispatch,
 	for rows.Next() {
 		var d Dispatch
 		if err := rows.Scan(&d.ID, &d.Label, &d.StartedAt); err != nil {
+			return nil, err
+		}
+		dispatches = append(dispatches, d)
+	}
+	return dispatches, rows.Err()
+}
+
+// ListDispatches returns a filtered set of dispatch records with their handle
+// and identity, in id order (empty slice, not nil, so it serializes as [] when
+// there are none). It is the post-compaction recovery read: a lead that lost
+// its context reads back which agents it spawned (running) and which are still
+// resumable (parked). State filters by the derived state — running (ended_at IS
+// NULL), parked (closed but a handle survived), or all (every row, including a
+// closed handle-less "forgotten" one that is in neither set). running and
+// parked are disjoint by ended_at, so the dashboard never renders one as the
+// other. TaskID == 0 spans every task (task 87 item 1's cross-task query).
+func (s *Store) ListDispatches(ctx context.Context, f DispatchFilter) ([]Dispatch, error) {
+	where := []string{}
+	args := []any{}
+	if f.TaskID != 0 {
+		where = append(where, "task_id = ?")
+		args = append(args, f.TaskID)
+	}
+	switch f.State {
+	case DispatchRunning:
+		where = append(where, "ended_at IS NULL")
+	case DispatchParked:
+		where = append(where, "ended_at IS NOT NULL AND handle IS NOT NULL")
+	}
+	q := `SELECT id, task_id, label, handle, started_at, ended_at FROM dispatches`
+	if len(where) > 0 {
+		q += " WHERE " + strings.Join(where, " AND ")
+	}
+	q += " ORDER BY id"
+
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	dispatches := []Dispatch{}
+	for rows.Next() {
+		var d Dispatch
+		if err := rows.Scan(&d.ID, &d.TaskID, &d.Label, &d.Handle, &d.StartedAt, &d.EndedAt); err != nil {
 			return nil, err
 		}
 		dispatches = append(dispatches, d)
