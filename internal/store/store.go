@@ -105,6 +105,35 @@ var ErrReviewIncomplete = errors.New("review round incomplete")
 // discretion, but only with the acknowledgment on the record (notes).
 var ErrUnacknowledgedFail = errors.New("round has fail verdicts and no acknowledging notes")
 
+// ErrReroundCap is returned by CloseReview when a 'revise' decision would open
+// a re-round past reroundCap. On the exact precedent of ErrUnacknowledgedFail
+// it is a gate-with-acknowledgment: the close is refused only while notes is
+// empty, so recording the human's decision in notes unblocks it (mago has no
+// human channel; the non-empty notes is the attestation it can verify). The
+// point is to stop a lead mechanically grinding a task through unbounded
+// re-rounds — each one paying a full review panel.
+var ErrReroundCap = errors.New("re-round cap reached: acknowledgment required in notes")
+
+// reroundCap is how many 'revise' closes a task may accumulate before the next
+// one is gated: the first two (opening rounds 2 and 3) are free; the third —
+// the close that would open round 4 — needs the acknowledgment in notes.
+const reroundCap = 2
+
+// ReroundCapError carries the prior-revise count out past ErrReroundCap so the
+// tools layer can name it in the refusal — the lead is told exactly how many
+// revises are already on record. It satisfies errors.Is(err, ErrReroundCap),
+// so the sibling gates' `errors.Is` matching keeps working unchanged.
+type ReroundCapError struct {
+	PriorRevise int // 'revise' closes already recorded on the task
+	Cap         int // reroundCap — the threshold that was reached
+}
+
+func (e *ReroundCapError) Error() string {
+	return fmt.Sprintf("re-round cap reached: %d prior revise closes (cap %d); acknowledgment required in notes", e.PriorRevise, e.Cap)
+}
+
+func (e *ReroundCapError) Is(target error) bool { return target == ErrReroundCap }
+
 // Store owns the single database handle. Every tool talks to the DB through it.
 type Store struct {
 	db *sql.DB

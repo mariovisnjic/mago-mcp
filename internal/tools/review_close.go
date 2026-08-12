@@ -50,6 +50,21 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		return reply.Emit(reply.Fail("no-consolidation", "spawn the consolidator over the round's reports (task_read returns them) and record its proposal with review_consolidate, then review_close — a report landing after a consolidation voids it, so the seat re-runs", err.Error()))
 	case errors.Is(err, store.ErrUnacknowledgedFail):
 		return reply.Emit(reply.Fail("unacknowledged-fail", "the round has fail verdicts — ship only with notes acknowledging them, or decide revise", err.Error()))
+	case errors.Is(err, store.ErrReroundCap):
+		// The re-round cap: name the count so this can't read as a generic
+		// error, demand the human decision, and forbid a mechanical next round.
+		// The count rides out on the typed error CloseReview returns.
+		var n, limit int
+		var capErr *store.ReroundCapError
+		if errors.As(err, &capErr) {
+			n, limit = capErr.PriorRevise, capErr.Cap
+		}
+		next := fmt.Sprintf("STOP — do not open another review round automatically. This task has already been "+
+			"revised %d times (cap %d); a %dth revise means the review is churning on nits or the approach is "+
+			"wrong. Take it to the human. To proceed only on an explicit human decision, re-issue "+
+			"review_close(decision=revise) with notes recording that decision.", n, limit, n+1)
+		issue := fmt.Sprintf("re-round cap reached: %d prior revise closes; acknowledgment required in notes.", n)
+		return reply.Emit(reply.Fail("reround-cap", next, issue))
 	case err != nil:
 		return reply.Emit(dbFail(err))
 	}

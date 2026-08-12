@@ -262,6 +262,27 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 		}
 	}
 
+	// The re-round cap (task 108): review_close(revise) may not repeat without
+	// limit. After reroundCap revise closes, the next 'revise' — the one that
+	// would open another round — is refused unless notes record the human's
+	// decision, mirroring the ship-only fail-ack gate above (app-level, no DB
+	// trigger). Placed after the ship-only gates: 'ship' and 'revise' are
+	// mutually exclusive, so this never fires on a ship, operative or later
+	// voided. The count is task-global (every historical revise paid a full
+	// panel) and filters decision='revise', so a ship — which persists but is
+	// never a re-round — can never inflate it and trip the cap early. The count
+	// is carried out typed so the tool layer can name it in the refusal.
+	if decision == "revise" && notes == "" {
+		var priorRevise int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM review_decisions WHERE task_id = ? AND decision = 'revise'`, id).Scan(&priorRevise); err != nil {
+			return round, nil, "", err
+		}
+		if priorRevise >= reroundCap {
+			return round, nil, "", &ReroundCapError{PriorRevise: priorRevise, Cap: reroundCap}
+		}
+	}
+
 	// Pin the decision to the same head; the completion trigger honors a ship
 	// only while this is still the task's latest stage_log row, and the
 	// review_decisions_fresh_reports / review_decisions_need_consolidation

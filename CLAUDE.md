@@ -186,7 +186,16 @@ always-visible home for the lane link; chat replies stay the fallback.
      proposal; overruling it is allowed but lands in `issues` on the record.
      Any `task_advance` after a ship voids it — the server only honors a ship
      made at the current stage head. Shipping over a `fail` verdict requires
-     the acknowledgment in `notes`.
+     the acknowledgment in `notes`. Re-rounds are capped, of the same shape: a
+     third `review_close(revise)` — the one that would open round 4 — is refused
+     (`reround-cap`) unless `notes` record an explicit human decision. The count
+     is `COUNT(review_decisions WHERE decision='revise')` — task-global, so a
+     `ship` (operative or later voided by a stage move) never counts and a
+     re-run seat never bumps it. The refusal is deliberate escalation: mago has
+     no human channel, so past the cap the review is churning on nits or the
+     approach is wrong, and the refusal names the count and stops the lead from
+     mechanically opening another round — do NOT re-issue with `notes` to get
+     past it unless a human actually decided round 4 is worth it.
 - Checker discipline (the false-positive screen, borrowed from team-harness):
   a finding must be narratable as a concrete failure ("X happens, then Y
   breaks") with a file:line citation, verified by reading the code — vague
