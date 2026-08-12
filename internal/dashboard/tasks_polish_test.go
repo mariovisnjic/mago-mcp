@@ -105,31 +105,48 @@ func TestTasksShowProjectColumn(t *testing.T) {
 	}
 }
 
-// TestTasksProjectFilterControls (criterion 6): a <details> disclosure with a
-// checkbox per distinct project, each carrying its data-project key. RED today —
-// there is no <details>/checkbox control on /tasks.
+// TestTasksProjectFilterControls (criterion 6, task 115): the project filter is a
+// native <select> listing the distinct projects as <option>s — each option's
+// value is the project key the JS reads. RED against the pre-115 accordion, which
+// rendered a <details>/checkbox control and no <select>.
 func TestTasksProjectFilterControls(t *testing.T) {
 	s := New(newStoreMultiRepo(t))
 	noDiff(s)
 	body := getTasksBody(t, s)
-	if !strings.Contains(body, "<details") {
-		t.Error("project filter dropdown (<details>) missing")
-	}
-	if !strings.Contains(body, "checkbox") {
-		t.Error("project filter checkboxes missing")
+	if !strings.Contains(body, "<select") {
+		t.Error("project filter <select> missing")
 	}
 	for _, name := range []string{"mago-mcp", "go-torrent", "unassigned"} {
-		if !strings.Contains(body, `data-project="`+name+`"`) {
-			t.Errorf(`project control missing data-project=%q`, name)
+		if !strings.Contains(body, `<option value="`+name+`"`) {
+			t.Errorf(`project select missing <option value=%q>`, name)
 		}
+	}
+}
+
+// TestTasksProjectSelectNotAccordion (task 115): the select REPLACES the accordion
+// — the /tasks page must no longer render the old <details> checkbox dropdown. A
+// native <select multiple> is an always-visible listbox (not an accordion the user
+// must expand), which is what the user asked for. RED against the pre-115 markup,
+// which is a <details> full of checkboxes.
+func TestTasksProjectSelectNotAccordion(t *testing.T) {
+	s := New(newStoreMultiRepo(t))
+	noDiff(s)
+	body := getTasksBody(t, s)
+	if !strings.Contains(body, "<select") {
+		t.Error("project filter <select> missing")
+	}
+	if strings.Contains(body, "<details") {
+		t.Error("/tasks still renders a <details> accordion; task 115 replaces the project filter with a <select>")
+	}
+	if strings.Contains(body, "checkbox") {
+		t.Error("/tasks still renders project checkboxes; task 115 replaces them with <option>s")
 	}
 }
 
 // TestTasksRowsCarryBothDataAttrs (criterion 7): every rendered row carries BOTH
 // data-state and data-project (the AND-composition markup contract, since
 // httptest runs no JS), and the two filter surfaces coexist — the state buttons
-// AND the project checkboxes. RED today — rows carry data-state but no
-// data-project, and there are no project checkboxes.
+// AND the project <select> (task 115; pre-115 this was a checkbox dropdown).
 func TestTasksRowsCarryBothDataAttrs(t *testing.T) {
 	s := New(newStoreMultiRepo(t))
 	noDiff(s)
@@ -155,8 +172,8 @@ func TestTasksRowsCarryBothDataAttrs(t *testing.T) {
 	if !strings.Contains(body, `data-filter="all"`) {
 		t.Error("state filter buttons missing")
 	}
-	if !strings.Contains(body, "<details") || !strings.Contains(body, "checkbox") {
-		t.Error("project checkbox dropdown missing")
+	if !strings.Contains(body, "<select") {
+		t.Error("project <select> filter missing")
 	}
 }
 

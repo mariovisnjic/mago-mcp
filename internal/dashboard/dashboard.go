@@ -363,10 +363,11 @@ const templates = `
   .filters { display: flex; gap: .35rem; flex-wrap: wrap; margin: .6rem 0 1rem; }
   .filter { font: inherit; font-size: .8rem; padding: .15rem .6rem; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--muted); cursor: pointer; }
   .filter.active { color: var(--fg); border-color: #8fbcff; }
-  .projects { margin: 0 0 1rem; font-size: .8rem; color: var(--muted); }
-  .projects summary { cursor: pointer; }
-  .projects label { display: inline-flex; align-items: center; gap: .25rem; margin: .3rem .7rem .1rem 0; }
-  .pfilter { accent-color: #8fbcff; }
+  .projects { margin: 0 0 1rem; font-size: .8rem; color: var(--muted); display: flex; align-items: flex-start; gap: .5rem; flex-wrap: wrap; }
+  .projects label { user-select: none; }
+  .projects select { font: inherit; font-size: .8rem; padding: .15rem .3rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--fg); min-width: 11rem; }
+  .projects option { padding: .05rem .3rem; }
+  .projects option:checked { background: #8fbcff; color: var(--bg); }
   .task-row { display: flex; gap: .5rem; align-items: baseline; padding: .3rem 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
   .task-row .subject { flex: 1 1 12rem; }
   .task-row .project { font-size: .8rem; }
@@ -384,33 +385,38 @@ const templates = `
   <button class="filter" data-filter="completed">completed ({{index .Counts "completed"}})</button>
   <button class="filter" data-filter="abandoned">abandoned ({{index .Counts "abandoned"}})</button>
 </div>
-<details class="projects"><summary>projects</summary>
-  {{range .Projects}}<label><input type="checkbox" class="pfilter" data-project="{{.Name}}" checked> {{.Name}} ({{.Count}})</label>{{end}}
-</details>
+{{if .Projects}}
+<div class="projects">
+  <label for="project-filter">projects <span class="muted">(none = all)</span></label>
+  <select id="project-filter" multiple size="{{len .Projects}}">
+    {{range .Projects}}<option value="{{.Name}}">{{.Name}} ({{.Count}})</option>{{end}}
+  </select>
+</div>
+{{end}}
 {{if not (or .Active .Done)}}<p class="empty">No tasks yet. Create one with task_create.</p>{{end}}
 {{range .Active}}{{template "taskrow" .}}{{end}}
 {{if and .Active .Done}}<div class="separator" id="task-separator">done / abandoned</div>{{end}}
 {{range .Done}}{{template "taskrow" .}}{{end}}
 <script>
 // Client-side filters: one render, no round-trip. A row is visible iff its state
-// matches the active state button ("all" matches every state) AND its project is
-// checked in the project dropdown. Both surfaces re-run apply().
+// matches the active state button ("all" matches every state) AND it passes the
+// project filter — where NOTHING selected in the project <select> means "show all"
+// (the unfiltered default) and one or more selected means "only those projects".
+// Both surfaces re-run apply().
 (function () {
   var rows = document.querySelectorAll('.task-row');
   var btns = document.querySelectorAll('.filter');
-  var checks = document.querySelectorAll('.pfilter');
+  var sel = document.getElementById('project-filter');
   var sep = document.getElementById('task-separator');
   var stateFilter = 'all';
-  var checkedProjects = new Set();
-  function rebuildChecked() {
-    checkedProjects.clear();
-    checks.forEach(function (c) { if (c.checked) checkedProjects.add(c.dataset.project); });
-  }
   function apply() {
+    // Read the selected options fresh each pass; an empty selection is the
+    // unfiltered default (every project shown).
+    var projectSet = new Set(sel ? [...sel.selectedOptions].map(function (o) { return o.value; }) : []);
     rows.forEach(function (row) {
-      var visible = (stateFilter === 'all' || row.dataset.state === stateFilter) &&
-        checkedProjects.has(row.dataset.project);
-      row.style.display = visible ? '' : 'none';
+      var stateOk = (stateFilter === 'all' || row.dataset.state === stateFilter);
+      var projectOk = (projectSet.size === 0) || projectSet.has(row.dataset.project);
+      row.style.display = (stateOk && projectOk) ? '' : 'none';
     });
     btns.forEach(function (b) { b.classList.toggle('active', b.dataset.filter === stateFilter); });
     // The two-group split is only meaningful under "all"; hide the divider when a
@@ -420,10 +426,7 @@ const templates = `
   btns.forEach(function (b) {
     b.addEventListener('click', function () { stateFilter = b.dataset.filter; apply(); });
   });
-  checks.forEach(function (c) {
-    c.addEventListener('change', function () { rebuildChecked(); apply(); });
-  });
-  rebuildChecked();
+  if (sel) sel.addEventListener('change', apply);
   apply();
 })();
 </script>
