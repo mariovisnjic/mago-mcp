@@ -57,12 +57,14 @@ var bodyKeys = map[string][]string{
 	"review_consolidations": {"report"},
 	"brief_addenda":         {"text"},
 	"findings":              {"narrative"},
+	"mutation_runs":         {"evidence"},
 }
 
 // multibyteSections is every section this file reads, in a stable order.
 var multibyteSections = []string{
 	"stage_log", "drift_checks", "verify_runs", "review_scopes",
 	"review_reports", "review_decisions", "review_consolidations", "findings",
+	"mutation_runs",
 }
 
 // multibyteEverything drives one task through the whole protocol with an em-dash
@@ -144,6 +146,22 @@ func multibyteEverything(t *testing.T, cs *mcp.ClientSession, id float64) {
 		"class":     "latent-note",
 		"narrative": "the residual names an owner action " + emDash + " then the next phase cannot find it",
 	})
+
+	// One mutation run with an em-dash in the evidence body — the tenth byte-count
+	// pair, so the parity, multibyte and assertEveryBodyIsMultibyte assertions
+	// inherit mutation_runs the same way they inherited findings. Recorded after
+	// the ship: RecordMutationRun takes a task in any status.
+	if env := callEnvelope(t, cs, "mutation_record", map[string]any{
+		"task_id":  id,
+		"round":    1,
+		"mutant":   "M" + emDash + "1",
+		"location": "internal/store/manifest.go:379",
+		"edit":     "swapped LENGTH(CAST(col AS BLOB)) " + emDash + " for LENGTH(col)",
+		"verdict":  "survived",
+		"evidence": "go test ./... " + emDash + " still green, so the byte-count site is unguarded",
+	}); env["ok"] != true {
+		t.Fatalf("mutation_record not ok: %v", env)
+	}
 }
 
 // pickReads returns the (verbatim, manifest) pair a section's rows come from.

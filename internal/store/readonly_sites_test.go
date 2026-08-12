@@ -26,26 +26,29 @@ import (
 //
 // The driver's only use of the flag is to SKIP the IMMEDIATE keyword
 // (tx.go:23). Nothing stops a write. So if a future change adds a write inside
-// one of the eight read-only functions, that function silently reverts to the
+// one of the read-only functions, that function silently reverts to the
 // deferred read-then-write shape this task exists to remove — with no compile
 // error, no runtime error, and no behavioural test that could notice. A
 // behavioural test cannot pin this invariant, because the runtime does not
 // enforce it. Reading the source does.
 
-// readOnlyTxFuncs are the eight functions that must hold a READ-ONLY
-// transaction. Keyed by NAME, deliberately not by file:line: the fix edits
+// readOnlyTxFuncs are the ten functions that must hold a READ-ONLY
+// transaction (task 86 added the two mutation_runs section readers to task 94's
+// original eight). Keyed by NAME, deliberately not by file:line: the fix edits
 // every one of these lines (and anchors.go gains a "database/sql" import that
 // shifts the rest of its file), so a line-keyed assertion would break on the
 // very change it is meant to check.
 var readOnlyTxFuncs = []string{
-	"ReadAnchors",           // anchors.go   — the task_read hot path
-	"ReportsHeadAt",         // consolidation.go
-	"ListFindings",          // findings.go
-	"ReviewLogManifest",     // manifest.go
-	"ListFindingsManifest",  // manifest.go
-	"ShipCurrent",           // review.go
-	"ReviewLog",             // review.go    — on the dashboard's 2s poll path
-	"RequiredRosterCurrent", // scope.go     — on the dashboard's 2s poll path
+	"ReadAnchors",              // anchors.go   — the task_read hot path
+	"ReportsHeadAt",            // consolidation.go
+	"ListFindings",             // findings.go
+	"ReviewLogManifest",        // manifest.go
+	"ListFindingsManifest",     // manifest.go
+	"ListMutationRunsManifest", // manifest.go  — task 86's mutation_runs section (manifest)
+	"ShipCurrent",              // review.go
+	"ReviewLog",                // review.go    — on the dashboard's 2s poll path
+	"RequiredRosterCurrent",    // scope.go     — on the dashboard's 2s poll path
+	"ListMutationRuns",         // mutation.go  — task 86's mutation_runs section (verbatim)
 }
 
 // writeSQL matches a SQL statement that MUTATES. The patterns are anchored on
@@ -154,7 +157,7 @@ func mutatingSQL(fd *ast.FuncDecl) []string {
 }
 
 // TestReadOnlySitesDeclareReadOnly pins the first half of the invariant: all
-// eight read-only transactions ask for ReadOnly: true.
+// ten read-only transactions ask for ReadOnly: true.
 //
 // Under `_txlock=immediate` that flag is what keeps these transactions
 // DEFERRED. Without it they take the write lock for their whole duration and
@@ -188,7 +191,7 @@ func TestReadOnlySitesDeclareReadOnly(t *testing.T) {
 // ReadOnly transaction may write.
 //
 // It is deliberately stated over EVERY function in the package that passes
-// ReadOnly: true, not just today's eight — a ninth read-only site added later
+// ReadOnly: true, not just today's ten — an eleventh read-only site added later
 // inherits the guard for free.
 func TestReadOnlyTxContainNoWrites(t *testing.T) {
 	_, funcs := storeFuncs(t)

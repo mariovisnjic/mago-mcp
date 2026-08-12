@@ -28,7 +28,7 @@ const (
 var readSections = []string{
 	"brief", "brief_addenda", "stage_log", "drift_checks", "verify_runs",
 	"review_scopes", "review_reports", "review_decisions", "review_consolidations",
-	"findings",
+	"findings", "mutation_runs",
 }
 
 // askedForByName are the sections a caller must select explicitly: they are
@@ -59,7 +59,14 @@ var readSections = []string{
 //     cannot answer at any price (finding_list does). The findings_open anchor is
 //     the ~20 bytes that tell a caller whether the section is worth asking for,
 //     and maxReadFindings bounds its ROW COUNT once it is.
-var askedForByName = map[string]bool{"brief_addenda": true, "findings": true}
+//
+// mutation_runs is here for the SIZE reason too, and more sharply: a per-round
+// sweep is an order of magnitude more numerous than findings (task 84's round 6 was
+// 54 mutations), so one round's section alone approaches the payload a real client
+// refused, before the rest of the reply. It is capped at maxReadMutationRuns, and
+// the heavy per-round analysis — the verdict-change diff — is mutation_regression's
+// job, which is where the cap declaration points.
+var askedForByName = map[string]bool{"brief_addenda": true, "findings": true, "mutation_runs": true}
 
 // maxReadFindings caps the findings section. A fixed internal bound and NOT a
 // parameter: the read that needs a caller-chosen cap is finding_list, which is
@@ -73,6 +80,15 @@ var askedForByName = map[string]bool{"brief_addenda": true, "findings": true}
 // section measured 185,365 B at manifest. Deliberately BELOW task 83's own 21 notes: a
 // declaration that only ever fires in a test is one no reader has ever seen.
 const maxReadFindings = 20
+
+// maxReadMutationRuns caps the mutation_runs section. A fixed internal bound, NOT a
+// parameter: the read that needs a caller-chosen cap AND the per-round verdict-change
+// analysis is mutation_regression, and a second `limit` vocabulary here would be a
+// second way to say one thing on a section already asked for by name. Deliberately
+// BELOW a real 54-row sweep (task 84's round 6), so the declaration fires on live
+// data instead of only ever in a test — and the declaration points the reader at
+// mutation_regression for the analysis this raw section deliberately does not do.
+const maxReadMutationRuns = 25
 
 // taskReadInput is the argument schema for task_read. Detail and Sections carry
 // no jsonschema tag: taskReadSchema declares them instead, because a `jsonschema`
@@ -144,7 +160,7 @@ func taskReadDescription() string {
 		"full = every row ever recorded, each gate-bearing one carrying `operative` — hundreds of KB on a task with several rounds. " +
 		"Non-operative means rows the gates no longer consult at the current stage head: a superseded drift or verify re-run, a scope declaration or checker report pinned to an older head or an older round, a consolidation a later report outran. " +
 		"findings are the exception, and carry no `operative` flag at any level: no gate consults a finding, so nothing there is ever superseded — the section is keyed on `status` instead, so at the operative level it returns the OUTSTANDING (still open) ones rather than the gate-consulted ones, and a finding survives every head move and outlives its task. " +
-		"`sections` narrows the payload to any of " + strings.Join(readSections, ", ") + "; omitted it returns the composed brief (the original plus every addendum, verbatim) and every history EXCEPT brief_addenda, whose text the composed brief already carries, and findings, which cost roughly as much again as a whole manifest read and must be asked for by name. An empty array is refused, and asking for brief AND brief_addenda together degrades the addenda to seq/text_bytes/created_at (declared in `issues`) so the text still ships once. " +
+		"`sections` narrows the payload to any of " + strings.Join(readSections, ", ") + "; omitted it returns the composed brief (the original plus every addendum, verbatim) and every history EXCEPT brief_addenda, whose text the composed brief already carries, and findings and mutation_runs, both far more numerous than the rest and so asked for BY NAME. mutation_runs is the raw per-round sweep, capped and keyed on round (operative = the current round's sweep); for the diff — which mutants changed verdict between rounds — use mutation_regression. An empty array is refused, and asking for brief AND brief_addenda together degrades the addenda to seq/text_bytes/created_at (declared in `issues`) so the text still ships once. " +
 		"Every reply carries stage_head, round (in progress), operative_round, required_roster, shipped_at_head and findings_open, so a reader can check the freshness verdict rather than trust it — and tell whether the findings section is worth asking for. Across tasks (\"what is outstanding on this repo?\") use finding_list instead."
 }
 
@@ -537,6 +553,43 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 					"way, and states plainly when a tail is past its ceiling. It is also the only surface that "+
 					"answers \"what is outstanding on this repo?\" across tasks",
 				count, total, rest))
+		}
+	}
+
+	// The mutation-runs history — like findings, no gate consults it, so it has no
+	// mask, no flag and no apply(). Its `operative` notion is the CURRENT round: at
+	// the operative level it returns the latest round's sweep (the round in play),
+	// at full and manifest every round. A per-round sweep is numerous, so the ROW
+	// COUNT is capped at maxReadMutationRuns and the cap points at mutation_regression
+	// — the raw rows live here, the verdict-change diff is that tool's job.
+	if want["mutation_runs"] {
+		currentRoundOnly := operativeOnly
+		var rows any
+		var count, total int
+		if manifest {
+			found, matched, err := h.store.ListMutationRunsManifest(ctx, id, currentRoundOnly, maxReadMutationRuns)
+			if err != nil {
+				return nil, nil, err
+			}
+			rows, count, total = found, len(found), matched
+		} else {
+			found, matched, err := h.store.ListMutationRuns(ctx, id, currentRoundOnly, maxReadMutationRuns)
+			if err != nil {
+				return nil, nil, err
+			}
+			rows, count, total = found, len(found), matched
+		}
+		out["mutation_runs"] = rows
+		// The cap declares itself and names the tool that answers the heavy question,
+		// the way the findings cap names finding_list. It is the third producer on the
+		// issues slice, which is why the slice is appended to rather than assigned.
+		if total > count {
+			issues = append(issues, fmt.Sprintf(
+				"mutation_runs capped at %d of %d: a fixed cap on the ROW COUNT, which claims nothing about the "+
+					"reply's size and is not raisable from here. For the per-round verdict-change analysis — which "+
+					"mutants changed verdict between rounds — use mutation_regression(task_id=%d); this section carries "+
+					"the raw rows, not the diff",
+				count, total, id))
 		}
 	}
 

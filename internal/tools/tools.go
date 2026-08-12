@@ -246,6 +246,23 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 		Description: findingListDescription(),
 	}, h.findingList)
 
+	// The mutation-runs surface. mutation_record's description and InputSchema teach
+	// the verdict vocabulary and that mago runs nothing, so it is composed in its own
+	// file (mutationRecordDescription) for the same reason task_read's and
+	// finding_record's are: the schema is the only documentation most agents read.
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "mutation_record",
+		Description: mutationRecordDescription(),
+	}, h.mutationRecord)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "mutation_regression",
+		Description: "The regression diff for one task's mutation runs: which mutants CHANGED verdict between rounds — the single most valuable question a review round can ask, because a mutant that stops being caught is a guard that silently stopped guarding. " +
+			"Returns a row per mutant with its {round, verdict} sequence, `changed` (true on any verdict variance), and `direction` naming the first→last transition — caught→survived (the dangerous signal) kept distinct from survived→caught or survived→equivalent (a survivor retired by proof). The newest run per (round, mutant) is taken, so a re-run supersedes. " +
+			"BOUNDED: `limit` defaults to 50 (max 200) mutant rows; `detail` defaults to lean (the verdict sequences) and full adds each run's location/edit/evidence. The reply carries `count` (rows returned) and `total` (mutants matching); when they differ the cap is declared in `issues`. " +
+			"Ordered by mutant, then round — deterministic across calls, so `limit` means the same thing each time. Task-scoped; mago runs nothing, it diffs the verdicts you recorded.",
+	}, h.mutationRegression)
+
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_start",
 		Description: "Open a lane for a task: compose a branch + worktree path, flip it to in_progress, and return the git 'worktree add' command plus a clickable dashboard link for its live diff. The server never runs git.",

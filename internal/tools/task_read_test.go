@@ -79,10 +79,11 @@ func TestFindingsIsSelectableButNotDefault(t *testing.T) {
 			"Measured: +7,075 B on the 5,183 B manifest read, a 137%% increase, paid by every caller on every " +
 			"task forever")
 	}
-	// Every other section stays in the default: this decision takes one section
-	// out, it does not change the rule for the rest.
+	// Every other section stays in the default: this decision takes the asked-for-by-name
+	// sections out (brief_addenda for duplication, findings and mutation_runs for size),
+	// it does not change the rule for the rest.
 	for _, s := range readSections {
-		want := s != "brief_addenda" && s != "findings"
+		want := s != "brief_addenda" && s != "findings" && s != "mutation_runs"
 		if got := wantedSections(nil)[s]; got != want {
 			t.Errorf("wantedSections(nil)[%q] = %v, want %v", s, got, want)
 		}

@@ -439,6 +439,64 @@ func (s *Store) ListFindingsManifest(ctx context.Context, f FindingFilter) ([]Fi
 	return findings, total, rows.Err()
 }
 
+// MutationRunManifest is one mutation run without its evidence — the tenth
+// verbatim/manifest pair. Like FindingManifest it carries no Freshness embed (no
+// gate consults a mutation run, migrations/0023_mutation_runs.sql), and it has no
+// nullable columns, so it is the verbatim MutationRun shape minus the evidence body
+// plus that body's byte count — the equality the manifest-parity test pins.
+type MutationRunManifest struct {
+	ID            int64  `json:"id"`
+	TaskID        int64  `json:"task_id"`
+	Round         int    `json:"round"`
+	Mutant        string `json:"mutant"`
+	Location      string `json:"location"`
+	Edit          string `json:"edit"`
+	Verdict       string `json:"verdict"`
+	EvidenceBytes int    `json:"evidence_bytes"`
+	CreatedAt     string `json:"created_at"`
+}
+
+// ListMutationRunsManifest is ListMutationRuns without the evidence bodies — same
+// WHERE, same order, same total, so the lean and the full section can never
+// disagree about which rows match. Sizes are LENGTH(CAST(evidence AS BLOB)): SQLite's
+// LENGTH() over TEXT counts CHARACTERS, and the count has to be BYTES to match what
+// the verbatim reply would cost (manifest.go's header says so).
+func (s *Store) ListMutationRunsManifest(ctx context.Context, taskID int64, currentRoundOnly bool, limit int) ([]MutationRunManifest, int, error) {
+	// ReadOnly keeps this DEFERRED under the DSN's _txlock=immediate, so a read
+	// never takes the write lock (see ListFindingsManifest). No writer belongs here.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback() // read-only; rollback is the cheap close
+
+	where, args := mutationSectionWhere(taskID, currentRoundOnly)
+	total, err := countMutationRuns(ctx, tx, where, args)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	lim, limArgs := mutationLimitClause(limit)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, task_id, round, mutant, location, edit, verdict, LENGTH(CAST(evidence AS BLOB)), created_at
+		FROM mutation_runs`+where+mutationRunsOrder+lim, append(args, limArgs...)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	runs := []MutationRunManifest{}
+	for rows.Next() {
+		var m MutationRunManifest
+		if err := rows.Scan(&m.ID, &m.TaskID, &m.Round, &m.Mutant, &m.Location, &m.Edit, &m.Verdict,
+			&m.EvidenceBytes, &m.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		runs = append(runs, m)
+	}
+	return runs, total, rows.Err()
+}
+
 // BriefAddendaManifest is BriefAddenda without the addendum text.
 func (s *Store) BriefAddendaManifest(ctx context.Context, id int64) ([]BriefAddendumManifest, error) {
 	rows, err := s.db.QueryContext(ctx,
