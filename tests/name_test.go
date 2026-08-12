@@ -14,11 +14,17 @@ func TestTaskCreateDerivesName(t *testing.T) {
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_create", map[string]any{
 		"subject": "Step 13: richer harness functionality"})
-	if env["name"] != "step-13-richer-harness-fu" {
+	// Task 111: DeriveName now prefers a word boundary over a mid-word cut, so
+	// the slug "step-13-richer-harness-functionality" backs up from the mid-word
+	// cut "…-fu" to the last hyphen within the 25-char budget. This UPDATES the
+	// old expected value ("step-13-richer-harness-fu", the mid-word cut) to the
+	// intended new behavior — a fix of the derivation, not a weakening of the
+	// test (the same class as the case-#1 update in internal/store/name_test.go).
+	if env["name"] != "step-13-richer-harness" {
 		t.Errorf("task_create should return the derived name, got %v", env["name"])
 	}
 	read := callEnvelope(t, cs, "task_read", map[string]any{"task_id": 1})
-	if read["name"] != "step-13-richer-harness-fu" {
+	if read["name"] != "step-13-richer-harness" {
 		t.Errorf("task_read should carry the name, got %v", read["name"])
 	}
 }

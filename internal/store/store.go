@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	_ "modernc.org/sqlite" // registers the pure-Go "sqlite" driver (no cgo)
@@ -178,14 +179,33 @@ func DeriveName(s string) string {
 			prevHyphen = true
 		}
 	}
-	name := strings.Trim(b.String(), "-")
-	if len(name) > 25 {
-		name = strings.Trim(name[:25], "-")
-	}
+	name := truncateSlug(b.String(), 25)
 	if name == "" {
 		name = "task"
 	}
 	return name
+}
+
+// truncateSlug caps an already-normalized slug (lowercase ASCII alnum runs
+// joined by single hyphens) at budget bytes, preferring a word boundary over a
+// mid-word cut and never leaving a trailing hyphen. When the cut would land
+// inside a word (the byte at budget is not a hyphen) it backs up to the last
+// hyphen within budget; a single unbroken word longer than budget has no
+// hyphen to back up to, so the hard cut stays. The slug is ASCII by
+// construction (DeriveName writes only [a-z0-9] and '-'), so byte-indexing and
+// LastIndexByte are sound — no rune can be split. Shared by DeriveName and the
+// collision suffix builder so there is one truncation rule.
+func truncateSlug(slug string, budget int) string {
+	if len(slug) <= budget {
+		return strings.Trim(slug, "-")
+	}
+	cut := slug[:budget]
+	if slug[budget] != '-' { // cut lands mid-word
+		if i := strings.LastIndexByte(cut, '-'); i >= 0 {
+			cut = cut[:i] // back up to the last boundary in budget; else hard cut stays
+		}
+	}
+	return strings.Trim(cut, "-")
 }
 
 // DisplayName is the task's obvious name: the stored slug when one was set
@@ -586,16 +606,43 @@ func readBackFault() error {
 // the caller is told did not land. Without that, a retry after a failed
 // read-back would insert a SECOND row (tasks has no uniqueness on subject).
 func (s *Store) CreateTask(ctx context.Context, subject, brief, name string) (Task, error) {
-	if name != "" {
-		name = DeriveName(name)
+	// base is the effective derived name this task would carry: from the
+	// explicit name when one was passed, else from the subject. An explicit
+	// name is STORED (storeName = base); an auto-named task stores '' and
+	// derives at read — unless it collides below, where the suffix must persist.
+	explicit := name != ""
+	base := DeriveName(subject)
+	if explicit {
+		base = DeriveName(name)
 	}
+	storeName := ""
+	if explicit {
+		storeName = base
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Task{}, err
 	}
 	defer tx.Rollback() // no-op once Commit has succeeded
 
-	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (subject, brief, name) VALUES (?, ?, ?)`, subject, brief, name)
+	// Collision pass: enumerate existing EFFECTIVE names — the same rule
+	// DisplayName applies at read (stored name when set, else the
+	// subject-derived slug), so the taken-set never drifts from what readers
+	// show — and, if base is already taken, disambiguate with a numeric suffix
+	// that is then stored. This runs in-tx BEFORE the INSERT, and BEGIN
+	// IMMEDIATE (_txlock=immediate) holds the write lock across the
+	// enumerate→insert window, so two concurrent creates cannot both claim the
+	// same suffix (no TOCTOU). Existing rows are only READ, never rewritten.
+	taken, err := takenNames(ctx, tx)
+	if err != nil {
+		return Task{}, err
+	}
+	if taken[base] {
+		storeName = disambiguate(base, taken)
+	}
+
+	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (subject, brief, name) VALUES (?, ?, ?)`, subject, brief, storeName)
 	if err != nil {
 		return Task{}, err
 	}
@@ -614,6 +661,56 @@ func (s *Store) CreateTask(ctx context.Context, subject, brief, name string) (Ta
 		return Task{}, err
 	}
 	return t, nil
+}
+
+// takenNames returns the set of EFFECTIVE names already in use, computed the
+// same way DisplayName renders one: the stored name when non-empty, else the
+// subject-derived slug. DeriveName is not SQL-expressible, so the auto-named
+// (empty-name) rows cannot be filtered in SQL — a full scan plus a DeriveName
+// per unnamed row is unavoidable, but task creation is a rare human event and n
+// is small, so the O(n) cost is fine. Runs on the caller's tx so the read sits
+// inside CreateTask's write-locked window.
+func takenNames(ctx context.Context, tx *sql.Tx) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name, subject FROM tasks`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	taken := make(map[string]bool)
+	for rows.Next() {
+		var name, subject string
+		if err := rows.Scan(&name, &subject); err != nil {
+			return nil, err
+		}
+		effective := name
+		if effective == "" {
+			effective = DeriveName(subject)
+		}
+		taken[effective] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return taken, nil
+}
+
+// disambiguate returns a unique name derived from base by appending a numeric
+// suffix (-2, -3, …), trimming base via truncateSlug so the assembled name
+// stays within the 25-char budget, and checking the FULL candidate against
+// taken (incrementing until free). Called only when taken[base] already holds,
+// so the counter starts at 2 — the un-suffixed base belongs to the first task.
+func disambiguate(base string, taken map[string]bool) string {
+	for n := 2; ; n++ {
+		suffix := "-" + strconv.Itoa(n)
+		candidate := base
+		if len(base)+len(suffix) > 25 {
+			candidate = truncateSlug(base, 25-len(suffix))
+		}
+		candidate += suffix
+		if !taken[candidate] {
+			return candidate
+		}
+	}
 }
 
 // GetTask returns one task by id, or ErrNotFound if there is no such task.
