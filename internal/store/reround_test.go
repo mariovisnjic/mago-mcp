@@ -244,6 +244,73 @@ func TestShipDoesNotCountTowardCap(t *testing.T) {
 			t.Fatalf("third revise after a voided ship: err = %v, want ErrReroundCap", err)
 		}
 	})
+
+	// (c) DISCRIMINATION: at priorRevise == 1 with an interleaved ship (total
+	// decisions == 2 == reroundCap), an empty-notes revise must be ALLOWED. This
+	// is the scenario that separates COUNT(decision='revise') from COUNT(*): the
+	// real filter counts one revise (below the cap, not gated); a regression to
+	// COUNT(*) would count two decisions and wrongly gate here. Without this
+	// subtest the ship-exclusion filter has no behavioral protection — a COUNT(*)
+	// mutant of the gate's count query passes every OTHER test in this suite
+	// (verified by mutation at round-1 review). This is task 108 criterion 4's
+	// "shown by test" for ship-exclusion.
+	t.Run("empty-notes revise allowed at one revise plus one ship", func(t *testing.T) {
+		st := scopedGreenTask(t)
+		ctx := context.Background()
+
+		// Revise #1 (round 1).
+		closeableReviseRound(t, st, ctx)
+		if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+			t.Fatalf("revise #1: %v", err)
+		}
+
+		// Ship (round 2), then void it with a stage move — a second decision row
+		// (decision='ship') that the revise filter must not count.
+		for _, c := range ValidCheckers {
+			if _, _, err := st.RecordReview(ctx, 1, c, "pass", "no findings"); err != nil {
+				t.Fatalf("ship round record %s: %v", c, err)
+			}
+		}
+		if _, _, err := st.RecordConsolidation(ctx, 1, "ship", "clean"); err != nil {
+			t.Fatalf("ship consolidation: %v", err)
+		}
+		if _, err := st.RecordVerify(ctx, 1, "static", "go test ./... green", "none", "pass"); err != nil {
+			t.Fatalf("record verify pass: %v", err)
+		}
+		if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
+			t.Fatalf("interleaved ship: %v", err)
+		}
+		if _, err := st.AdvanceStage(ctx, 1, "red", "reopen"); err != nil {
+			t.Fatalf("advance red: %v", err)
+		}
+		if _, err := st.AdvanceStage(ctx, 1, "green", "back to green"); err != nil {
+			t.Fatalf("advance green: %v", err)
+		}
+		if _, err := st.RecordDrift(ctx, 1, "pass", "no drift at the new head"); err != nil {
+			t.Fatalf("record drift at the new head: %v", err)
+		}
+
+		// Two decisions (revise, ship) but only ONE revise.
+		var all int
+		if err := st.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM review_decisions WHERE task_id = 1`).Scan(&all); err != nil {
+			t.Fatalf("count all decisions: %v", err)
+		}
+		if all != 2 {
+			t.Fatalf("total decisions = %d, want 2 (revise, ship)", all)
+		}
+		if n := reviseCount(t, st, ctx); n != 1 {
+			t.Fatalf("revise decisions = %d, want 1", n)
+		}
+
+		// priorRevise == 1 < reroundCap, so an empty-notes revise is ALLOWED —
+		// even though total decisions == 2 == reroundCap. A COUNT(*) regression
+		// gates here; the correct decision='revise' filter does not.
+		closeableReviseRound(t, st, ctx)
+		if _, _, _, err := st.CloseReview(ctx, 1, "revise", ""); err != nil {
+			t.Fatalf("empty-notes revise at priorRevise==1 (one ship interleaved): err = %v, want success — the ship must not count", err)
+		}
+	})
 }
 
 // C5: a re-run seat within a round — a re-run consolidation (same head,

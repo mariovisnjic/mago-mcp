@@ -60,9 +60,9 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 			n, limit = capErr.PriorRevise, capErr.Cap
 		}
 		next := fmt.Sprintf("STOP — do not open another review round automatically. This task has already been "+
-			"revised %d times (cap %d); a %dth revise means the review is churning on nits or the approach is "+
+			"revised %d times (cap %d); a %s revise means the review is churning on nits or the approach is "+
 			"wrong. Take it to the human. To proceed only on an explicit human decision, re-issue "+
-			"review_close(decision=revise) with notes recording that decision.", n, limit, n+1)
+			"review_close(decision=revise) with notes recording that decision.", n, limit, ordinal(n+1))
 		issue := fmt.Sprintf("re-round cap reached: %d prior revise closes; acknowledgment required in notes.", n)
 		return reply.Emit(reply.Fail("reround-cap", next, issue))
 	case err != nil:
@@ -105,4 +105,23 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		env["issues"] = []string{"the decision diverges from the consolidator's proposal (" + proposal + ")"}
 	}
 	return reply.Emit(env)
+}
+
+// ordinal renders an English ordinal — 1→"1st", 2→"2nd", 3→"3rd", 4→"4th" —
+// with the 11–13 exception ("11th"/"12th"/"13th"). The re-round-cap refusal uses
+// it so the message reads "a 3rd revise", not "a 3th revise"; n+1 can exceed 3
+// once the cap is acknowledged past, so the full rule is worth having.
+func ordinal(n int) string {
+	suffix := "th"
+	if n%100 < 11 || n%100 > 13 {
+		switch n % 10 {
+		case 1:
+			suffix = "st"
+		case 2:
+			suffix = "nd"
+		case 3:
+			suffix = "rd"
+		}
+	}
+	return fmt.Sprintf("%d%s", n, suffix)
 }

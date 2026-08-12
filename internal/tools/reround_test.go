@@ -114,6 +114,10 @@ func TestReviewCloseRerroundCapSurfacing(t *testing.T) {
 		if !strings.Contains(strings.ToLower(next), "human") {
 			t.Errorf("next does not demand the human decision: %q", next)
 		}
+		// The ordinal is grammatical: n+1 == 3 must render "3rd", not "3th".
+		if strings.Contains(next, "3th") || !strings.Contains(next, "3rd") {
+			t.Errorf("next uses a malformed ordinal (want \"3rd\", not \"3th\"): %q", next)
+		}
 		if issues, _ := env["issues"].([]any); len(issues) == 0 {
 			t.Errorf("issues is empty; the refusal must carry the machine-readable detail: %v", env)
 		}
