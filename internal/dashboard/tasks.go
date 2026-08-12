@@ -2,18 +2,47 @@ package dashboard
 
 import (
 	"net/http"
+	"path/filepath"
+	"sort"
 
 	"github.com/mariovisnjic/mago-mcp/internal/store"
 )
 
-// tasksData feeds the "tasks" template: every task (newest-first), the total,
-// and a per-state count keyed by status string for the filter-button labels.
-// Each store.Task exposes ID, Status, Stage, DisplayName(), Subject and
-// WorktreePath directly, so the template reuses the lane pills verbatim.
+// taskRow pairs a task with its handler-derived project label so the template
+// renders the project without recomputing filepath.Base per row.
+type taskRow struct {
+	Task    store.Task
+	Project string
+}
+
+// projectFacet is one entry in the project-filter dropdown: a distinct project
+// name and how many tasks carry it.
+type projectFacet struct {
+	Name  string
+	Count int
+}
+
+// tasksData feeds the "tasks" template: the actionable tasks (pending +
+// in_progress) first, then the done ones (completed + abandoned), each split so
+// the template can render a divider only when both groups are non-empty. Total
+// is the task count; Counts is a per-state count keyed by status for the filter
+// buttons; Projects is the distinct project set for the checkbox dropdown.
 type tasksData struct {
-	Tasks  []store.Task
-	Total  int
-	Counts map[string]int
+	Active   []taskRow
+	Done     []taskRow
+	Total    int
+	Counts   map[string]int
+	Projects []projectFacet
+}
+
+// projectLabel derives the human project name from a task's repo_path — the last
+// path element (filepath.Base), or the literal "unassigned" when the task has no
+// repo yet (an empty RepoPath, never Base("") == ".").
+func projectLabel(repoPath string) string {
+	if repoPath == "" {
+		return "unassigned"
+	}
+	return filepath.Base(repoPath)
 }
 
 // renderTasks serves /tasks: the all-tasks overview. Unlike the lanes view it
@@ -41,10 +70,52 @@ func (s *Server) renderTasks(w http.ResponseWriter, r *http.Request) {
 	for _, st := range store.ValidStatuses {
 		counts[st] = 0
 	}
+
+	// One pass over the already-reversed slice: tally state counts, tally the
+	// per-project counts, and partition into Active {pending,in_progress} vs Done
+	// {completed,abandoned} — a stable split that preserves newest-id-first
+	// within each group.
+	var active, done []taskRow
+	projCount := make(map[string]int)
 	for _, t := range tasks {
 		counts[t.Status]++
+		proj := projectLabel(t.RepoPath)
+		projCount[proj]++
+		row := taskRow{Task: t, Project: proj}
+		switch t.Status {
+		case "pending", "in_progress":
+			active = append(active, row)
+		default: // completed, abandoned
+			done = append(done, row)
+		}
+	}
+
+	// Build the project facets: distinct real project names sorted
+	// alphabetically, with "unassigned" appended LAST when present.
+	names := make([]string, 0, len(projCount))
+	hasUnassigned := false
+	for name := range projCount {
+		if name == "unassigned" {
+			hasUnassigned = true
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	projects := make([]projectFacet, 0, len(projCount))
+	for _, name := range names {
+		projects = append(projects, projectFacet{Name: name, Count: projCount[name]})
+	}
+	if hasUnassigned {
+		projects = append(projects, projectFacet{Name: "unassigned", Count: projCount["unassigned"]})
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = s.tmpl.ExecuteTemplate(w, "tasks", tasksData{Tasks: tasks, Total: len(tasks), Counts: counts})
+	_ = s.tmpl.ExecuteTemplate(w, "tasks", tasksData{
+		Active:   active,
+		Done:     done,
+		Total:    len(tasks),
+		Counts:   counts,
+		Projects: projects,
+	})
 }

@@ -221,6 +221,7 @@ const templates = `
   :root { --bg:#0f1115; --fg:#e6e9ef; --muted:#8b93a1; --border:#2a2f3a; --panel:#161a22; }
   body { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 1rem; background: var(--bg); color: var(--fg); }
   h1 { font-size: 1.15rem; }
+  a { color: #8fbcff; }
   .muted { color: var(--muted); }
   .branch { color: #8fbcff; }
   .lane { border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1rem 0; }
@@ -263,7 +264,7 @@ const templates = `
 </style>
 </head>
 <body>
-<h1>mago dashboard <span class="muted">· {{len .Lanes}} open lane(s)</span></h1>
+<h1>mago dashboard <span class="muted">· {{len .Lanes}} open lane(s)</span> · <a href="/tasks">all tasks →</a></h1>
 <div id="lanes" data-fp="{{.FP}}">{{template "lanes" .}}</div>
 <script>
 // No-flicker refresh: poll /fragment with the current fingerprint as an ETag.
@@ -362,9 +363,15 @@ const templates = `
   .filters { display: flex; gap: .35rem; flex-wrap: wrap; margin: .6rem 0 1rem; }
   .filter { font: inherit; font-size: .8rem; padding: .15rem .6rem; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--muted); cursor: pointer; }
   .filter.active { color: var(--fg); border-color: #8fbcff; }
+  .projects { margin: 0 0 1rem; font-size: .8rem; color: var(--muted); }
+  .projects summary { cursor: pointer; }
+  .projects label { display: inline-flex; align-items: center; gap: .25rem; margin: .3rem .7rem .1rem 0; }
+  .pfilter { accent-color: #8fbcff; }
   .task-row { display: flex; gap: .5rem; align-items: baseline; padding: .3rem 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
   .task-row .subject { flex: 1 1 12rem; }
+  .task-row .project { font-size: .8rem; }
   .task-row .status { font-size: .8rem; }
+  .separator { color: var(--muted); font-size: .8rem; margin: .8rem 0 .4rem; }
   .empty { color: var(--muted); }
 </style>
 </head>
@@ -377,34 +384,60 @@ const templates = `
   <button class="filter" data-filter="completed">completed ({{index .Counts "completed"}})</button>
   <button class="filter" data-filter="abandoned">abandoned ({{index .Counts "abandoned"}})</button>
 </div>
-{{if not .Tasks}}<p class="empty">No tasks yet. Create one with task_create.</p>{{end}}
-{{range .Tasks}}
-<div class="task-row" data-state="{{.Status}}">
-  <span class="stage {{.Stage}}">{{.Stage}}</span>
-  <span class="muted">#{{.ID}}</span>
-  {{if .WorktreePath}}<a href="/#lane-{{.ID}}">{{.DisplayName}}</a>{{else}}<span>{{.DisplayName}}</span>{{end}}
-  <span class="subject">{{.Subject}}</span>
-  <span class="status muted">{{.Status}}</span>
-</div>
-{{end}}
+<details class="projects"><summary>projects</summary>
+  {{range .Projects}}<label><input type="checkbox" class="pfilter" data-project="{{.Name}}" checked> {{.Name}} ({{.Count}})</label>{{end}}
+</details>
+{{if not (or .Active .Done)}}<p class="empty">No tasks yet. Create one with task_create.</p>{{end}}
+{{range .Active}}{{template "taskrow" .}}{{end}}
+{{if and .Active .Done}}<div class="separator" id="task-separator">done / abandoned</div>{{end}}
+{{range .Done}}{{template "taskrow" .}}{{end}}
 <script>
-// Client-side state filter: one render, no round-trip. Toggle row visibility by
-// comparing each row's data-state to the selected data-filter ("all" shows all).
+// Client-side filters: one render, no round-trip. A row is visible iff its state
+// matches the active state button ("all" matches every state) AND its project is
+// checked in the project dropdown. Both surfaces re-run apply().
 (function () {
   var rows = document.querySelectorAll('.task-row');
   var btns = document.querySelectorAll('.filter');
-  function apply(filter) {
+  var checks = document.querySelectorAll('.pfilter');
+  var sep = document.getElementById('task-separator');
+  var stateFilter = 'all';
+  var checkedProjects = new Set();
+  function rebuildChecked() {
+    checkedProjects.clear();
+    checks.forEach(function (c) { if (c.checked) checkedProjects.add(c.dataset.project); });
+  }
+  function apply() {
     rows.forEach(function (row) {
-      row.style.display = (filter === 'all' || row.dataset.state === filter) ? '' : 'none';
+      var visible = (stateFilter === 'all' || row.dataset.state === stateFilter) &&
+        checkedProjects.has(row.dataset.project);
+      row.style.display = visible ? '' : 'none';
     });
-    btns.forEach(function (b) { b.classList.toggle('active', b.dataset.filter === filter); });
+    btns.forEach(function (b) { b.classList.toggle('active', b.dataset.filter === stateFilter); });
+    // The two-group split is only meaningful under "all"; hide the divider when a
+    // specific state is selected (one of the two groups is then fully filtered).
+    if (sep) sep.style.display = (stateFilter === 'all') ? '' : 'none';
   }
   btns.forEach(function (b) {
-    b.addEventListener('click', function () { apply(b.dataset.filter); });
+    b.addEventListener('click', function () { stateFilter = b.dataset.filter; apply(); });
   });
-  apply('all');
+  checks.forEach(function (c) {
+    c.addEventListener('change', function () { rebuildChecked(); apply(); });
+  });
+  rebuildChecked();
+  apply();
 })();
 </script>
 </body>
 </html>{{end}}
+
+{{define "taskrow"}}
+<div class="task-row" data-state="{{.Task.Status}}" data-project="{{.Project}}">
+  <span class="stage {{.Task.Stage}}">{{.Task.Stage}}</span>
+  <span class="muted">#{{.Task.ID}}</span>
+  {{if .Task.WorktreePath}}<a href="/#lane-{{.Task.ID}}">{{.Task.DisplayName}}</a>{{else}}<span>{{.Task.DisplayName}}</span>{{end}}
+  <span class="subject">{{.Task.Subject}}</span>
+  <span class="project muted">{{.Project}}</span>
+  <span class="status muted">{{.Task.Status}}</span>
+</div>
+{{end}}
 `
