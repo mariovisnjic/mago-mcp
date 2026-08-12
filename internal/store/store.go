@@ -212,6 +212,144 @@ func checkDBPath(path string) error {
 	return nil
 }
 
+// ErrUnprotectedStore is returned by Open for a store file another local user
+// can read and that mago cannot tighten. The store is not merely data: it holds
+// the dashboard nonce (migration 0014) whose possession is the WHOLE of the
+// proof /healthz serves, so reading it is enough to be adopted as the dashboard
+// port-holder — verbatim the finding 0014 exists to close — and it holds the
+// findings ledger, i.e. verified still-unfixed defects narrated with file:line
+// citations and reproduction steps. A store mago cannot protect therefore fails
+// Open closed rather than serving those to whoever else is on the machine.
+var ErrUnprotectedStore = errors.New("store file is readable by other local users")
+
+// chmodFile is os.Chmod behind a package-level seam, so a test can make the
+// chmod fail without a foreign owner, a read-only mount or root: measured, a
+// chmod of a file we own succeeds even inside an r-x directory, so the refusal
+// below is not otherwise reachable from a `go test`. Same reasoning as diffFunc
+// in internal/dashboard/git.go — an indirection tests can stub instead of
+// invoking the real thing.
+var chmodFile = os.Chmod
+
+// protectStoreFile clears every group and other permission bit from the store
+// file and from the two WAL sidecars beside it, and refuses with
+// ErrUnprotectedStore if the store file is still readable by a non-owner
+// afterwards. SQLite asks for 0644 when it creates a database, and that request
+// is the driver's, not the umask's — measured identical under umask 022, 002 and
+// 000 — so without this the store is world-readable wherever the caller's own
+// directory does not happen to hide it.
+//
+// WHY THE CALL SITS BETWEEN Open's TWO HANDLES. SQLite propagates the database
+// file's mode to the -wal and -shm it creates beside it, and the migration
+// handle's clean close DELETES those two. Tightening the file after that close
+// and before the live handle opens therefore gets the sidecars for free: the
+// live handle recreates them at the file's new mode. Earlier is impossible — the
+// file does not exist until the first handle creates it (chmod ENOENT). Later is
+// worse than it looks: a chmod after Open returns leaves store.db at 0600 and
+// both sidecars at 0644, and the nonce physically lives in the -wal (store.db
+// does not contain its bytes until a checkpoint), so `strings store.db-wal`
+// still hands over the secret. The explicit sidecar pass below covers the one
+// residual propagation cannot reach: a second connection to the same database
+// still open, whose sidecars the migration handle's close did not delete.
+// Tightening files that connection has open is measured safe for it — the mode
+// is checked at open, not per read.
+//
+// WHY THE SIDECAR NAMES COME FROM THE RESOLVED PATH. SQLite resolves symlinks
+// before it names the files it creates beside the database, so when the final
+// component of the path is a symlink — MAGO_DB=~/.mago-mcp/store.db pointing at
+// /data/mago/target.db, the shape `ln -s` and dotfile management produce — the
+// sidecars are target.db-wal and target.db-shm, names no concatenation onto the
+// UNRESOLVED path can build. This is not a safe case, contrary to what task
+// 98's design evidence claimed: round 1's loop concatenated onto the path as
+// given, stat-ed two names nothing had created, skipped both, and left the
+// nonce-bearing -wal at 0644 while Open reported success. Only the SIDECAR
+// PREFIX is resolved. The db-file half deliberately keeps the path as given:
+// os.Stat and os.Chmod follow symlinks, so the target is already the file whose
+// mode is read and written, and the refusal should name the path the operator
+// configured rather than one they never typed. EvalSymlinks fails only on a
+// path component that does not exist, a dangling link, or a symlink loop, none
+// of them reachable from this call site — SQLite has created the file and
+// migrate() has written through it — so the fallback to the unresolved path is
+// there to preserve exactly the old behaviour should that ever stop holding,
+// not because an error is expected.
+//
+// WHY THE BITS ARE CLEARED RATHER THAN SET TO 0600. perm &^ 0o077 is exactly the
+// invariant's repair and never GRANTS anything. Measured, Open succeeds on a
+// 0444 store (nothing writes when no migration is pending), so a literal 0600
+// would take a write permission mago demonstrably does not need and would
+// silently un-freeze a deliberately read-only store; the mask leaves 0444 as
+// 0400.
+//
+// WHY THE RE-STAT DECIDES AND NOT THE CHMOD'S ERROR. Some filesystems ignore or
+// refuse a mode they cannot represent (FAT/exFAT mounted with fmask=, some FUSE
+// mounts). Trusting a nil error there is a false accept, and failing on an error
+// is a false refusal on a store that is not exposed at all; only the bits the
+// filesystem reports back answer the question actually asked, and they answer it
+// in both directions — a mount reporting 0600 despite an EPERM passes, one
+// reporting 0644 is refused, correctly, because the nonce really is readable
+// there. (On Windows, where os.Chmod only toggles the read-only bit, that same
+// re-stat would refuse. Nothing in the repo targets Windows and the 0700
+// literals in Open already commit this function to Unix mode semantics, so a
+// build tag here would be speculative structure for a platform mago does not
+// support.)
+func protectStoreFile(path string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		// Error discarded on purpose: the re-stat below is the verdict.
+		_ = chmodFile(path, perm&^0o077)
+	}
+	// Best effort, and only for sidecars already on disk: normally the migration
+	// handle's close removed them and the live handle inherits the file's mode.
+	// What keeps a loose pair alive across that close is a second CONNECTION to
+	// the same inode — SQLite's unix VFS tracks the other connections and does
+	// not unlink while one of them is open. In-process that is a second handle
+	// on the same file (how the concurrent-holder tests reproduce it
+	// hermetically); out of process it is a third-party C-SQLite client:
+	// `sqlite3 $MAGO_DB` left open, a DB browser, python's sqlite3, a backup
+	// script. It is NOT a second mago process — measured, that process's own
+	// Close() unlinks the pair and the live handle recreates it at the tight
+	// mode, with this loop present and with it removed alike. A sidecar that
+	// cannot be tightened is not a refusal on its own — the file is the store's
+	// identity, and the next open with no holder left recreates the pair from it.
+	//
+	// The names are built from the RESOLVED path (see above): SQLite names the
+	// sidecars after the symlink's target, so concatenating onto the path as
+	// given would stat two files that do not exist and skip the -wal the nonce
+	// is in. The fallback keeps the pre-resolution behaviour if EvalSymlinks
+	// ever fails here, which at this call site it cannot.
+	sidecarPrefix := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		sidecarPrefix = resolved
+	}
+	for _, sidecar := range []string{sidecarPrefix + "-wal", sidecarPrefix + "-shm"} {
+		sfi, err := os.Stat(sidecar)
+		if err != nil {
+			continue
+		}
+		if perm := sfi.Mode().Perm(); perm&0o077 != 0 {
+			_ = chmodFile(sidecar, perm&^0o077)
+		}
+	}
+	fi, err = os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("re-stat %s: %w", path, err)
+	}
+	// The message has to stand on its own: Open does not know whether the path
+	// came from MAGO_DB or from the default branch, so it names the absolute path
+	// (unambiguous either way) instead of blaming the environment variable. %q
+	// rather than %s, like the checkDBPath refusal this one models itself on: the
+	// path is an operator-supplied value being written to a terminal, and
+	// quoting it keeps a newline or an ANSI escape inside MAGO_DB from splitting
+	// the log line or colouring the operator's screen.
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf("%w: %q is mode %04o and could not be tightened to %04o — another local user can read it, and it carries the dashboard nonce that authenticates the dashboard port-holder as well as the findings ledger. mago could not change the mode: most likely the file belongs to another user, or it sits on a filesystem that does not keep Unix modes. Either chmod it to 0600 as its owner, or point the store at a path you own (set MAGO_DB, or unset it for ~/.mago-mcp/store.db)",
+			ErrUnprotectedStore, path, perm, perm&^0o077)
+	}
+	return nil
+}
+
 // dsn composes the DSN for one handle: the store's own parameters, plus
 // extraPragmas applied after them (see Open for what each buys).
 //
@@ -345,6 +483,14 @@ func Open(path string) (*Store, error) {
 	}
 	if err := mdb.Close(); err != nil {
 		return nil, fmt.Errorf("close migration handle: %w", err)
+	}
+
+	// Here and nowhere else: the migration handle's close has just deleted the
+	// -wal and -shm, and the live handle below will recreate them at whatever mode
+	// the file has when it does. See protectStoreFile for why neither side of this
+	// line works, and why a refusal is the right answer when it cannot be done.
+	if err := protectStoreFile(path); err != nil {
+		return nil, err
 	}
 
 	// foreign_keys(ON) — enforce FK constraints (off by default in SQLite).
