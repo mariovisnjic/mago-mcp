@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,18 +34,21 @@ func writeMkFor(t *testing.T, dir string) func(name, body string) {
 	}
 }
 
-// diffPaths runs the real gitFullDiff + parseUnifiedDiff and indexes the result
-// by Path, returning the raw diff too so a failure can quote what git emitted.
+// diffPaths runs the real gitFullDiff and indexes the parsed result by Path,
+// surfacing any per-file errors so a failure can quote what git emitted.
 func diffPaths(t *testing.T, dir string) (byPath map[string]fileDiff, paths []string, raw string) {
 	t.Helper()
-	raw, err := gitFullDiff(dir)
+	files, ferrs, err := gitFullDiff(dir)
 	if err != nil {
 		t.Fatalf("gitFullDiff(%s): %v", dir, err)
 	}
 	byPath = make(map[string]fileDiff)
-	for _, f := range parseUnifiedDiff(raw) {
+	for _, f := range files {
 		byPath[f.Path] = f
 		paths = append(paths, f.Path)
+	}
+	for _, fe := range ferrs {
+		raw += fmt.Sprintf("file error: %s: %s\n", fe.Path, fe.Msg)
 	}
 	return byPath, paths, raw
 }

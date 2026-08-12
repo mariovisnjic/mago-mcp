@@ -47,15 +47,15 @@ func getBody(t *testing.T, s *Server) string {
 
 func TestDashboardRendersSideBySide(t *testing.T) {
 	s := New(newStoreWithLane(t))
-	s.diff = func(string) (string, error) {
-		return `diff --git a/README.md b/README.md
+	s.diff = func(string) ([]fileDiff, []fileErr, error) {
+		return parseUnifiedDiff(`diff --git a/README.md b/README.md
 --- a/README.md
 +++ b/README.md
 @@ -1,2 +1,2 @@
  keep
 -old line
 +new line
-`, nil
+`), nil, nil
 	}
 	body := getBody(t, s)
 	for _, want := range []string{
@@ -75,8 +75,8 @@ func TestDashboardRendersSideBySide(t *testing.T) {
 // yields 304 (so the client leaves the DOM alone).
 func TestFragmentETag(t *testing.T) {
 	s := New(newStoreWithLane(t))
-	s.diff = func(string) (string, error) {
-		return "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n", nil
+	s.diff = func(string) ([]fileDiff, []fileErr, error) {
+		return parseUnifiedDiff("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"), nil, nil
 	}
 
 	first := httptest.NewRecorder()
@@ -111,8 +111,8 @@ func TestDashboardEmpty(t *testing.T) {
 
 func TestDashboardShowsGitError(t *testing.T) {
 	s := New(newStoreWithLane(t))
-	s.diff = func(string) (string, error) {
-		return "", errors.New("not a git repository")
+	s.diff = func(string) ([]fileDiff, []fileErr, error) {
+		return nil, nil, errors.New("not a git repository")
 	}
 	if body := getBody(t, s); !strings.Contains(body, "not a git repository") {
 		t.Errorf("dashboard should surface the git error")
@@ -185,6 +185,11 @@ func TestEnsureRefusesForeignPort(t *testing.T) {
 // throwaway repo: a modified tracked file and an untracked new file both appear.
 func TestGitFullDiffOnRealRepo(t *testing.T) {
 	dir := t.TempDir()
+	// This builder's git helper inherits the process env via os.Environ(), so
+	// drop git's four repository-discovery vars first — otherwise, under
+	// criterion 4's exported-vars run, init/add/commit operate on the alien repo
+	// the ambient env points at instead of this fixture.
+	discoveryVarsNeutralized(t)
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -210,18 +215,36 @@ func TestGitFullDiffOnRealRepo(t *testing.T) {
 	write("a.txt", "one\ntwo\n") // modify tracked
 	write("b.txt", "new\n")      // untracked
 
-	raw, err := gitFullDiff(dir)
+	files, _, err := gitFullDiff(dir)
 	if err != nil {
 		t.Fatalf("gitFullDiff: %v", err)
 	}
-	for _, want := range []string{"a.txt", "two", "b.txt", "new"} {
-		if !strings.Contains(raw, want) {
-			t.Errorf("full diff missing %q\n---\n%s", want, raw)
-		}
-	}
 
-	// And it should parse into two files.
-	if files := parseUnifiedDiff(raw); len(files) != 2 {
-		t.Errorf("parsed %d files from real diff, want 2", len(files))
+	// A modified tracked file and an untracked new file both appear, and the
+	// diff parses into exactly those two files.
+	if len(files) != 2 {
+		t.Fatalf("parsed %d files from real diff, want 2 (%q)", len(files), diffPathsOf(files))
+	}
+	byPath := make(map[string]fileDiff, len(files))
+	for _, f := range files {
+		byPath[f.Path] = f
+	}
+	addedText := func(f fileDiff) string {
+		var b strings.Builder
+		for _, r := range f.Rows {
+			b.WriteString(r.NewText)
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
+	if f, ok := byPath["a.txt"]; !ok {
+		t.Errorf("modified tracked file a.txt missing; got %q", diffPathsOf(files))
+	} else if !strings.Contains(addedText(f), "two") {
+		t.Errorf("a.txt diff missing the added line %q", "two")
+	}
+	if f, ok := byPath["b.txt"]; !ok {
+		t.Errorf("untracked file b.txt missing; got %q", diffPathsOf(files))
+	} else if !strings.Contains(addedText(f), "new") {
+		t.Errorf("b.txt diff missing the added line %q", "new")
 	}
 }

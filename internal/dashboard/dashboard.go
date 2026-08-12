@@ -43,7 +43,8 @@ type laneView struct {
 	Dispatches []dispatchChip // running build subagents ('agent running' chips), at any stage
 	Revise     *reviseView    // why the lane looped back, when the last round said revise
 	Files      []fileDiff
-	Err        string // non-empty if git failed for this worktree
+	FileErrs   []fileErr // per-file diff failures, shown alongside Files (never a silent drop)
+	Err        string    // non-empty if git failed for this worktree as a whole
 }
 
 type pageData struct {
@@ -118,12 +119,27 @@ func (s *Server) snapshot() (pageData, error) {
 			fmt.Fprintf(h, "D%d|%s|%d|%q\n", d.Round, d.Decision, d.StageLogID, d.Notes)
 		}
 
-		if raw, derr := s.diff(t.WorktreePath); derr != nil {
+		if files, ferrs, derr := s.diff(t.WorktreePath); derr != nil {
 			v.Err = derr.Error()
 			fmt.Fprintf(h, "L%d|%s|%s|ERR:%q\n", t.ID, t.Status, t.Stage, v.Err)
 		} else {
-			v.Files = parseUnifiedDiff(raw)
-			fmt.Fprintf(h, "L%d|%s|%s|%q|%q|%q\n", t.ID, t.Status, t.Stage, t.DisplayName(), t.Subject, raw)
+			v.Files = files
+			v.FileErrs = ferrs
+			// Fingerprint exactly what renders: the lane header, then every
+			// file (Path/Added/Removed/Binary and each row's fields) and every
+			// per-file error (Path/Msg). A per-file error appearing or clearing
+			// must bust the ETag, so it is hashed too. %q the free text so a
+			// value carrying the pipe/newline delimiter can't alias a boundary.
+			fmt.Fprintf(h, "L%d|%s|%s|%q|%q\n", t.ID, t.Status, t.Stage, t.DisplayName(), t.Subject)
+			for _, f := range files {
+				fmt.Fprintf(h, "F|%q|%d|%d|%v\n", f.Path, f.Added, f.Removed, f.Binary)
+				for _, r := range f.Rows {
+					fmt.Fprintf(h, "r|%d|%d|%d|%q|%q|%q\n", r.Kind, r.OldNum, r.NewNum, r.OldText, r.NewText, r.HunkTxt)
+				}
+			}
+			for _, fe := range ferrs {
+				fmt.Fprintf(h, "FE|%q|%q\n", fe.Path, fe.Msg)
+			}
 		}
 		views = append(views, v)
 	}
@@ -276,9 +292,11 @@ const templates = `
   {{end}}
   {{if .Err}}
     <pre class="err">{{.Err}}</pre>
-  {{else if not .Files}}
-    <p class="empty">no changes</p>
   {{else}}
+    {{if .FileErrs}}
+    <div class="file-errs">{{range .FileErrs}}<p class="err">{{.Path}}: {{.Msg}}</p>{{end}}</div>
+    {{end}}
+    {{if and (not .Files) (not .FileErrs)}}<p class="empty">no changes</p>{{end}}
     {{range .Files}}
     <details class="file" open data-path="{{.Path}}">
       <summary>{{.Path}} <span class="muted"><span class="stat-add">+{{.Added}}</span> <span class="stat-del">&minus;{{.Removed}}</span></span></summary>

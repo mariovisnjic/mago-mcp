@@ -66,7 +66,7 @@ func laneServer(t *testing.T, name, subject, diff string) *Server {
 		t.Fatalf("start lane: %v", err)
 	}
 	s := New(st)
-	s.diff = func(string) (string, error) { return diff, nil }
+	s.diff = func(string) ([]fileDiff, []fileErr, error) { return parseUnifiedDiff(diff), nil, nil }
 	return s
 }
 

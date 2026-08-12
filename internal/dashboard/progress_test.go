@@ -16,7 +16,7 @@ import (
 // denied and why — written before the implementation, per the workflow.
 
 // noDiff stubs git so progress tests exercise only the timeline rendering.
-func noDiff(s *Server) { s.diff = func(string) (string, error) { return "", nil } }
+func noDiff(s *Server) { s.diff = func(string) ([]fileDiff, []fileErr, error) { return nil, nil, nil } }
 
 // getFragmentETag returns the current /fragment fingerprint.
 func getFragmentETag(t *testing.T, s *Server) string {

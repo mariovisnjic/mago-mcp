@@ -7,8 +7,10 @@ import (
 	"testing"
 )
 
-// overlongLineBytes is comfortably past parseUnifiedDiff's 8 MiB scanner token
-// cap (diff.go:108), so a single diff line of this width aborts the scan.
+// overlongLineBytes is comfortably past the 8 MiB token cap parseUnifiedDiff
+// once scanned with (a bufio.Scanner, since replaced by strings.Lines), so a
+// single diff line of this width would have aborted the old capped scan. These
+// tests guard against a regression back to a capped line splitter.
 const overlongLineBytes = 9 * 1024 * 1024
 
 // diffPathsOf lists the parsed file paths in order — the thing that silently
@@ -23,12 +25,13 @@ func diffPathsOf(files []fileDiff) []string {
 
 // TestGitFullDiffSurvivesOverlongLine is the end-to-end pin, through real git.
 //
-// parseUnifiedDiff scans with an 8 MiB token cap and never checks sc.Err()
-// (diff.go:107-108, 169-170), so one over-cap line ends the scan and every file
-// after it vanishes from the dashboard with no error and no banner. gitFullDiff
-// writes the tracked `git diff HEAD` first and appends the untracked per-file
-// diffs after (git.go:18-41), so a single minified tracked file can hide the
-// whole rest of the page — including untracked work.
+// Before the fix, parseUnifiedDiff scanned with an 8 MiB bufio.Scanner token cap
+// and never checked sc.Err(), so one over-cap line ended the scan and every file
+// after it vanished from the dashboard with no error and no banner. gitFullDiff
+// parses the tracked `git diff HEAD` first and the untracked per-file diffs
+// after, so a single minified tracked file could hide the whole rest of the page
+// — including untracked work. parseUnifiedDiff now splits with strings.Lines (no
+// cap); this pins that it stays uncapped.
 //
 // The names are chosen so the long-lined file sorts FIRST: aaa-bundle.min.js
 // (tracked, one 9 MiB line) < bbb-tracked.txt (tracked) < ccc-untracked.txt
@@ -48,18 +51,17 @@ func TestGitFullDiffSurvivesOverlongLine(t *testing.T) {
 	write("bbb-tracked.txt", "bbb modified\n")
 	write("ccc-untracked.txt", "ccc untracked body\n")
 
-	raw, err := gitFullDiff(dir)
+	files, _, err := gitFullDiff(dir)
 	if err != nil {
 		t.Fatalf("gitFullDiff: %v", err)
 	}
 
-	files := parseUnifiedDiff(raw)
 	got := diffPathsOf(files)
 	want := []string{"aaa-bundle.min.js", "bbb-tracked.txt", "ccc-untracked.txt"}
-	// The raw diff is ~9 MiB, so failures report its length, never its body.
+	// The parsed diff carries a ~9 MiB line, so failures report file counts, not bodies.
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("parseUnifiedDiff dropped files after the overlong line\n got %q (%d files)\nwant %q (%d files)\n(raw diff was %d bytes)",
-			got, len(got), want, len(want), len(raw))
+		t.Fatalf("gitFullDiff dropped files after the overlong line\n got %q (%d files)\nwant %q (%d files)",
+			got, len(got), want, len(want))
 	}
 
 	byPath := make(map[string]fileDiff, len(files))
@@ -161,11 +163,11 @@ index 555..666 100644
 }
 
 // TestParseUnifiedDiffLineSplittingParity is a characterization guard, not a red
-// test: it PASSES on today's bufio.Scanner code by design. Lifting the token cap
-// means replacing the scanner with a different line splitter, so this pins the
-// three edges where the splitting behaviour could silently change underneath the
-// parser — a missing final newline, empty input, and CRLF line endings (which
-// bufio.ScanLines strips the trailing CR from).
+// test: it pins the line-splitting behaviour parseUnifiedDiff must preserve.
+// Replacing the old bufio.Scanner with a different line splitter (strings.Lines)
+// could silently change three edges where the splitting behaviour matters — a
+// missing final newline, empty input, and CRLF line endings (which
+// bufio.ScanLines stripped the trailing CR from) — so this locks them down.
 func TestParseUnifiedDiffLineSplittingParity(t *testing.T) {
 	const body = `diff --git a/f.txt b/f.txt
 index 111..222 100644
