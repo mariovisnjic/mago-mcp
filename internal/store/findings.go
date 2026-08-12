@@ -129,7 +129,22 @@ type FindingFilter struct {
 	Status   string
 	Required bool
 	Limit    int
+	// AfterTaskID / AfterID are the keyset cursor: the (task_id, id) of the LAST row
+	// of the previous page. Set TOGETHER (hasCursor) as a forward anchor in the
+	// (task_id, id) order, they are the pagination mechanism — the read RESUMES after
+	// that row. They are deliberately NOT a findingAxis: an axis partitions the answer
+	// into subsets a caller narrows between (which is what Axes() reports and what a
+	// remedy offers), and a cursor does neither. So where() applies them alongside the
+	// filters but Axes() never reports them, and no caller-facing clause offers them.
+	AfterTaskID int64
+	AfterID     int64
 }
+
+// hasCursor reports whether an after cursor is set — both halves present. The
+// finding_list handler validates that the two are passed together and non-negative
+// before ever reaching here; a zero half means "no cursor", because task and
+// finding ids both start at 1 (AUTOINCREMENT), so 0 is never a real anchor.
+func (f FindingFilter) hasCursor() bool { return f.AfterTaskID > 0 && f.AfterID > 0 }
 
 // FindingAxisReach is where the rows ANOTHER value of an axis would return sit
 // relative to the answer a filter is reading now. It is the difference between a
@@ -263,6 +278,18 @@ func (f FindingFilter) where() (string, []any) {
 		clause, clauseArgs := a.clause(f)
 		clauses = append(clauses, clause)
 		args = append(args, clauseArgs...)
+	}
+	// The keyset anchor, applied in the SAME conjunction as the filters but not as a
+	// findingAxis (see FindingFilter): it names the row the forward scan resumes
+	// after, not a subset. Decomposed as `(task_id > ?) OR (task_id = ? AND id > ?)`
+	// — the row-value comparison (f.task_id, f.id) > (?, ?) written out, so it does
+	// not depend on the driver's row-value support. Because countFindings walks
+	// where() too, `total` is the rows remaining AFTER the cursor, which is what keeps
+	// `total > count` the exact "more remains" signal on every page rather than only
+	// the first.
+	if f.hasCursor() {
+		clauses = append(clauses, "((f.task_id > ?) OR (f.task_id = ? AND f.id > ?))")
+		args = append(args, f.AfterTaskID, f.AfterTaskID, f.AfterID)
 	}
 	if len(clauses) == 0 {
 		return "", nil

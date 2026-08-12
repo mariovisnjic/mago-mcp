@@ -1230,126 +1230,435 @@ func TestFindingListDeclaresItsCapAndItsOrder(t *testing.T) {
 	}
 }
 
-// TestFindingListStatesWhatIsNotReachableAtItsCeiling is the band the fixture
-// above cannot reach: the caller ALREADY AT the ceiling. Everything asserted about
-// the cap declaration so far was measured at limit=2, where raising `limit` works
-// and every remedy the declaration could offer is true; the interesting question is
-// the one nobody had a fixture for, and four rounds were spent wording an answer to
-// it that does not exist.
+// TestFindingListOffersACursorPastItsCeiling is a RE-PURPOSE of a defect-codifying
+// test, not a weakening of it. Its predecessor —
+// TestFindingListStatesWhatIsNotReachableAtItsCeiling — asserted that AT the ceiling
+// the declaration says the tail is "NOT REACHABLE ... There is no offset and no
+// cursor", which was the TRUE and only thing to say while finding_list had no
+// mechanism to page past its cap. Task 91 supplies that mechanism, so the exact
+// property the old test codified is the one this task removes: at total > count the
+// reply now hands the caller a keyset cursor (next_cursor = {after_task_id,
+// after_id}) and a pasteable next-page call in `next`, instead of the dead end. The
+// two ceiling cells therefore assert the OPPOSITE of what they used to.
 //
-// findingListInput has no offset and no cursor, and `status` / `required` are
-// FILTERS — they return other subsets, never the tail of this one. So at
-// limit == the ceiling there is NO true sentence of the form "here is how to reach
-// the dropped rows", and the tool's job is to say that rather than to invent one.
-// Three bands, three different true sentences, and the discriminator is `limit`
-// against the ceilings and nothing else:
-//
-//	limit < this projection's ceiling   raising `limit` returns more rows. Offer it.
-//	limit == full's ceiling (50)        raising is REFUSED here; lean's ceiling is
-//	                                    higher, so lean returns more rows.
-//	limit == lean's ceiling (120)       nothing this tool offers returns another row.
-//	                                    Say THAT, and name only what changes the
-//	                                    answer — which at repo scope includes
-//	                                    narrowing `task_id` and at task scope does
-//	                                    NOT, task_id being set already.
-//
-// The one assertion that carries the round: "Raise `limit`" appears IF AND ONLY IF
-// raising is legal. An inert remedy is worse than none — the caller runs it, is
-// refused by the same tool, and the refusal's own advice sends it back.
-func TestFindingListStatesWhatIsNotReachableAtItsCeiling(t *testing.T) {
+// The cross-product coverage is kept — the three bands (below a projection's
+// ceiling, at full's ceiling, at lean's ceiling) across task and repo scope — and
+// the cheaper same-projection advice still stands where it is true: "Raise `limit`"
+// below a ceiling, the detail=lean redirect at full's ceiling. What changes is that
+// the ceiling is no longer a dead end: the cursor is the universal fallback, present
+// whenever a tail exists.
+func TestFindingListOffersACursorPastItsCeiling(t *testing.T) {
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "past every ceiling", "brief": "the ask."})
 	startLaneIn(t, cs, 1, repo)
-	// One past lean's ceiling, which is the highest this tool has: the only fixture
-	// that can ask what the declaration says when there is nothing left to offer.
-	const recorded = 121
+	// One past lean's ceiling — the highest this tool has — so at limit=120 exactly
+	// one row is over the cap and every band has a tail the cursor must point at.
+	const recorded = leanCeiling + 1
 	for i := 1; i <= recorded; i++ {
-		openFinding(t, cs, 1, fmt.Sprintf("note %03d", i), nil)
+		recordOne(t, cs, 1, fmt.Sprintf("note %03d", i), nil)
 	}
 
 	for _, c := range []struct {
 		name string
 		args map[string]any
-		// raise: "Raise `limit`" is offered — legal only below this projection's ceiling.
-		// lean: the declaration redirects to detail=lean, which needs lean's ceiling to be
-		// the higher one. nothing: the terminal statement, that the tail is unreachable.
-		// partition: narrowing `task_id` is named, which is a remedy only at repo scope.
-		raise, lean, nothing, partition bool
+		// raise: "Raise `limit`" is offered — true only below this projection's ceiling.
+		// lean: the declaration redirects to detail=lean — true only at full's ceiling,
+		// lean's being the higher one.
+		raise, lean bool
 	}{
-		{"below the ceiling at lean", map[string]any{"task_id": 1, "detail": "lean", "limit": 2}, true, false, false, false},
-		{"below the ceiling at full", map[string]any{"task_id": 1, "detail": "full", "limit": 2}, true, false, false, false},
-		{"at full's ceiling", map[string]any{"task_id": 1, "detail": "full", "limit": 50}, false, true, false, false},
-		{"at full's ceiling by DEFAULT, no `limit` passed", map[string]any{"task_id": 1, "detail": "full"}, false, true, false, false},
-		{"at lean's ceiling, task-scoped", map[string]any{"task_id": 1, "detail": "lean", "limit": 120}, false, false, true, false},
-		{"at lean's ceiling, repo-scoped", map[string]any{"repo_path": repo, "detail": "lean", "limit": 120}, false, false, true, true},
+		{"below the ceiling at lean", map[string]any{"task_id": 1, "detail": "lean", "limit": 2}, true, false},
+		{"below the ceiling at full", map[string]any{"task_id": 1, "detail": "full", "limit": 2}, true, false},
+		{"at full's ceiling", map[string]any{"task_id": 1, "detail": "full", "limit": fullCeiling}, false, true},
+		{"at full's ceiling by DEFAULT, no `limit` passed", map[string]any{"task_id": 1, "detail": "full"}, false, true},
+		{"at lean's ceiling, task-scoped", map[string]any{"task_id": 1, "detail": "lean", "limit": leanCeiling}, false, false},
+		{"at lean's ceiling, repo-scoped", map[string]any{"repo_path": repo, "detail": "lean", "limit": leanCeiling}, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			env := callEnvelope(t, cs, "finding_list", c.args)
 			if env["ok"] != true {
-				t.Fatalf("finding_list(%v) not ok: %v — every one of these is a LEGAL call at its ceiling", c.args, env)
+				t.Fatalf("finding_list(%v) not ok: %v — every one of these is a LEGAL call at its band", c.args, env)
 			}
+			rows := rowsOf(t, env, "findings")
 			iss := issuesOf(t, env)
 			joined := strings.Join(iss, " | ")
-			// Non-vacuity: the cap has to have fired at all, or every assertion below
-			// passes on an empty declaration.
-			if int(num(t, env, "total")) <= int(num(t, env, "count")) || len(iss) == 0 {
-				t.Fatalf("finding_list(%v) returned count=%v of total=%v with issues=%v — this fixture records %d "+
-					"findings precisely so the cap fires, and with no declaration there is nothing to assert on",
-					c.args, env["count"], env["total"], iss, recorded)
+			// Non-vacuity: the cap must have fired, or the cursor assertions below prove
+			// nothing.
+			if int(num(t, env, "total")) <= int(num(t, env, "count")) || len(rows) == 0 {
+				t.Fatalf("finding_list(%v) returned count=%v of total=%v — this fixture records %d findings so every "+
+					"band caps and a cursor is owed", c.args, env["count"], env["total"], recorded)
 			}
+
+			// THE FLIP. The dead-end text the predecessor asserted at the ceiling is
+			// exactly what 91 deletes: at total > count there is now a way to reach the
+			// tail, so no reply may state there is none.
+			for _, dead := range []string{"NOT REACHABLE", "no offset", "no cursor"} {
+				if strings.Contains(joined, dead) {
+					t.Errorf("%s: the declaration still says %q: %v — task 91 supplies the offset-free keyset the old "+
+						"text said did not exist, so the dead end is now a false statement", c.name, dead, iss)
+				}
+			}
+
+			// The structured cursor is present and anchored on the LAST row returned —
+			// the (task_id, id) a caller passes back to get the next page.
+			at, ai, present := nextCursor(t, env)
+			if !present {
+				t.Fatalf("%s: total > count and no next_cursor — the ceiling is no longer a dead end, so a cursor is "+
+					"owed here; its absence is the whole defect this task removes", c.name)
+			}
+			last := rows[len(rows)-1]
+			if at != num(t, last, "task_id") || ai != num(t, last, "id") {
+				t.Errorf("%s: next_cursor = {after_task_id:%v, after_id:%v}, want the last row's (%v, %v) — the keyset "+
+					"anchor is the last row of THIS page", c.name, at, ai, last["task_id"], last["id"])
+			}
+
+			// The pasteable next-page call the reply names picks up exactly where this
+			// page stopped — proven by re-issuing it and reading CONTIGUOUS ids, not by a
+			// substring match.
+			call, page2 := pageVia(t, cs, env)
+			if page2["ok"] != true {
+				t.Errorf("%s: the reply named %s and this same tool refused it: %v", c.name, call, page2)
+			}
+			next2 := rowsOf(t, page2, "findings")
+			if len(next2) == 0 {
+				t.Errorf("%s: the next-page call %s returned no rows — the cursor pointed past a tail that exists", c.name, call)
+			}
+			for i, row := range next2 {
+				if got := num(t, row, "id"); got <= ai {
+					t.Errorf("%s: the next page's row %d has id %v, not past the cursor's after_id=%v — a keyset page "+
+						"must not re-return rows at or before its anchor", c.name, i, got, ai)
+				}
+			}
+			if len(next2) > 0 {
+				if got := num(t, next2[0], "id"); got != ai+1 {
+					t.Errorf("%s: the next page starts at id %v, want %v — contiguous with the last row of this page, "+
+						"no gap", c.name, got, ai+1)
+				}
+			}
+
+			// The cheaper advice still stands where it is true, and only there.
 			if got := strings.Contains(joined, "Raise `limit`"); got != c.raise {
-				t.Errorf("%s: the declaration offers to raise `limit` = %v, want %v: %v\n"+
-					"a remedy the same tool refuses is worse than no remedy — the caller runs it, gets "+
-					"\"limit out of range\", and that refusal's own advice points back here",
-					c.name, got, c.raise, iss)
-			}
-			// RE-DERIVED in round 6, because the version this replaces MANDATED a false
-			// sentence and so refused the fix. It asserted the literal "narrow by task_id
-			// / status / required" IF AND ONLY IF the caller was below the ceiling — and
-			// every cell in this table passes task_id=1, so the mandated list names an
-			// axis the caller ALREADY SET (an inert remedy, the exact shape the iff above
-			// it exists to forbid) and names `status`, which PARTITIONS rather than
-			// narrows: it returns a DISJOINT set, never this answer's tail
-			// (internal/tools/finding_list.go:227-229 says so and the sentence contradicts
-			// it). The half worth keeping is the ABSENCE — `status` and `required` are
-			// never a route to this call's tail — and it holds at EVERY band, not only
-			// above the ceiling, so it is asserted unconditionally now. The presence half
-			// is replaced by the derived property: whatever narrowing is offered names
-			// only axes this caller left unset.
-			if m := narrowsByStatusOrRequired.FindString(joined); m != "" {
-				t.Errorf("%s: the declaration offers `status` or `required` as a narrowing: %q in %v — both return "+
-					"OTHER subsets rather than this one's tail (status partitions into a disjoint set; required "+
-					"cannot be turned off through this schema at all), so offering either as a way to reach the "+
-					"dropped rows is a dead end the caller cannot tell from a remedy", c.name, m, iss)
-			}
-			if got := strings.Contains(joined, "task_id"); got != c.partition {
-				t.Errorf("%s: the declaration names `task_id` = %v, want %v: %v — narrowing by task_id partitions the "+
-					"same rows and is a real route at REPO scope, but every other cell here SET task_id already, and "+
-					"naming an axis the caller has pinned is an inert remedy whatever band it is offered in",
-					c.name, got, c.partition, iss)
+				t.Errorf("%s: offers to raise `limit` = %v, want %v: %v — raising is a real remedy only below this "+
+					"projection's ceiling", c.name, got, c.raise, iss)
 			}
 			if got := strings.Contains(joined, "detail=lean"); got != c.lean {
-				t.Errorf("%s: the declaration redirects to detail=lean = %v, want %v: %v — lean's ceiling is the "+
-					"higher one, so that redirect is a real path from full's ceiling and from nowhere else",
-					c.name, got, c.lean, iss)
-			}
-			if c.lean && !strings.Contains(joined, "120") {
-				t.Errorf("%s: it names detail=lean without lean's own ceiling: %v — a remedy whose bound is "+
-					"unstated is the same dead end one projection over", c.name, iss)
-			}
-			if got := strings.Contains(joined, "NOT REACHABLE"); got != c.nothing {
-				t.Errorf("%s: the declaration states the tail is unreachable = %v, want %v: %v\n"+
-					"at lean's ceiling there is no offset, no cursor and no higher ceiling, so this is the only "+
-					"true thing left to say; four rounds went into wording a remedy instead",
-					c.name, got, c.nothing, iss)
-			}
-			if got := strings.Contains(joined, "narrowing `task_id`"); got != c.partition {
-				t.Errorf("%s: the terminal statement names narrowing `task_id` = %v, want %v: %v — it partitions the "+
-					"same rows at REPO scope, and at task scope task_id is already set, so naming it there is one "+
-					"more inert remedy", c.name, got, c.partition, iss)
+				t.Errorf("%s: redirects to detail=lean = %v, want %v: %v — lean's ceiling is the higher one, so that "+
+					"redirect is a real path only from full's ceiling", c.name, got, c.lean, iss)
 			}
 		})
+	}
+}
+
+// TestFindingListPagesTheWholeTailWithoutAWrite is criterion 1's headline and the
+// property task 84 measured the ABSENCE of: with 130 findings on one task, ids
+// 121-130 were unreachable by every documented READ, and the only call that
+// surfaced them was a WRITE (resolving the first ten). The keyset cursor makes the
+// whole tail reachable through reads alone — page, follow next_cursor, repeat — and
+// this walks it end to end, proving the union of the pages is every id with no
+// gaps, no repeats, and no mutating call in between.
+func TestFindingListPagesTheWholeTailWithoutAWrite(t *testing.T) {
+	cs := newTestClient(t)
+	repo := repoDir(t, "mago-mcp")
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "one task, a long tail", "brief": "the ask."})
+	startLaneIn(t, cs, 1, repo)
+	const recorded = 130 // the brief's own measured scenario: 130 findings on ONE task
+	for i := 1; i <= recorded; i++ {
+		recordOne(t, cs, 1, fmt.Sprintf("note %03d", i), nil)
+	}
+
+	seen := map[int]bool{}
+	pages := 0
+	args := map[string]any{"task_id": float64(1), "detail": "lean", "limit": float64(leanCeiling)}
+	for {
+		env := callEnvelope(t, cs, "finding_list", args)
+		if env["ok"] != true {
+			t.Fatalf("finding_list(%v) not ok: %v — every page of a keyset walk is a legal read", args, env)
+		}
+		pages++
+		if pages > recorded {
+			t.Fatalf("the walk made %d calls without terminating — a cursor that never clears is an endless loop, "+
+				"not a paged read", pages)
+		}
+		for _, row := range rowsOf(t, env, "findings") {
+			id := int(num(t, row, "id"))
+			if seen[id] {
+				t.Fatalf("id %d was returned on two different pages — a keyset walk on (task_id, id) must never "+
+					"repeat a row it already passed", id)
+			}
+			seen[id] = true
+		}
+		at, ai, present := nextCursor(t, env)
+		if !present {
+			break
+		}
+		args["after_task_id"] = at
+		args["after_id"] = ai
+	}
+
+	if len(seen) != recorded {
+		t.Fatalf("the walk reached %d of %d findings — the tail past the first page has to be reachable through "+
+			"READS alone, which is the property the brief measured the absence of (ids 121-130 unreachable by every "+
+			"documented read, the only path a WRITE)", len(seen), recorded)
+	}
+	for i := 1; i <= recorded; i++ {
+		if !seen[i] {
+			t.Errorf("id %d never appeared in any page — the union of the pages must be every matching row, no gaps", i)
+		}
+	}
+	// And prove the walk was READ-ONLY: nothing was resolved to make the next page
+	// appear — the exact anti-property criterion 1 forbids. Every finding is still
+	// open.
+	still := callEnvelope(t, cs, "finding_list", map[string]any{
+		"task_id": float64(1), "status": "resolved", "limit": float64(1)})
+	if got := int(num(t, still, "total")); got != 0 {
+		t.Errorf("%d findings are resolved after a read-only walk — paging must not require a write, and this test "+
+			"issued none", got)
+	}
+}
+
+// TestPagingIsStableUnderConcurrentResolve is criterion 2's justification made
+// executable: the findings set is mutated concurrently by review seats, and the
+// keyset was chosen OVER an offset precisely because an offset over a set that
+// shrinks in the middle silently SKIPS a row. Page 1, resolve a row BEHIND the
+// cursor (out of the open set), page 2 by the cursor — and the tail comes back
+// whole. An OFFSET of 120 into the now-129-row open set would return ids 122-130
+// and skip 121; the keyset, anchored on the last id rather than a count, does not.
+func TestPagingIsStableUnderConcurrentResolve(t *testing.T) {
+	cs := newTestClient(t)
+	repo := repoDir(t, "mago-mcp")
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "mutated mid-walk", "brief": "the ask."})
+	startLaneIn(t, cs, 1, repo)
+	const recorded = 130
+	ids := make([]float64, 0, recorded)
+	for i := 1; i <= recorded; i++ {
+		ids = append(ids, recordOne(t, cs, 1, fmt.Sprintf("note %03d", i), nil))
+	}
+
+	env := callEnvelope(t, cs, "finding_list", map[string]any{
+		"task_id": float64(1), "detail": "lean", "limit": float64(leanCeiling)})
+	if env["ok"] != true {
+		t.Fatalf("page 1 not ok: %v", env)
+	}
+	at, ai, present := nextCursor(t, env)
+	if !present {
+		t.Fatalf("page 1 (120 of 130) offered no next_cursor: %v — without it there is no second page and the "+
+			"middle-resolve anomaly cannot even be posed", env)
+	}
+
+	// A row BEHIND the cursor leaves the open set. It is the 60th recorded — deep in
+	// page 1, far below the id the cursor is anchored on.
+	middle := ids[59]
+	if r := resolveFinding(t, cs, map[string]any{
+		"finding_id": middle, "status": "resolved", "resolution": "closed mid-walk by a concurrent seat"}); r["ok"] != true {
+		t.Fatalf("resolving the middle row not ok: %v", r)
+	}
+
+	page2 := callEnvelope(t, cs, "finding_list", map[string]any{
+		"task_id": float64(1), "detail": "lean", "limit": float64(leanCeiling),
+		"after_task_id": at, "after_id": ai})
+	if page2["ok"] != true {
+		t.Fatalf("page 2 not ok: %v", page2)
+	}
+	got := map[int]bool{}
+	for _, row := range rowsOf(t, page2, "findings") {
+		got[int(num(t, row, "id"))] = true
+	}
+	for i := leanCeiling + 1; i <= recorded; i++ {
+		if !got[i] {
+			t.Errorf("id %d is missing from page 2 after a row behind the cursor was resolved — an OFFSET would skip "+
+				"it (the open set shrank), which is the anomaly the keyset was chosen to avoid; the cursor is anchored "+
+				"on the last id, not a row count", i)
+		}
+	}
+	if len(got) != recorded-leanCeiling {
+		t.Errorf("page 2 returned %d rows, want the %d of the tail — no row skipped and none repeated",
+			len(got), recorded-leanCeiling)
+	}
+}
+
+// TestFindingListNextPageIsPasteable is criterion 3 made executable, the lesson
+// task 84 round 4 shipped wrong: it emitted finding_list(task_id=1, status=open|
+// resolved|withdrawn, limit=…) in a caller-facing string, and pasted, that answered
+// ok=false. So the next-page call the reply names is proven by MAKING it — and not
+// by a substring match, but by re-issuing it and asserting it returns the next
+// CONTIGUOUS ids, which a template with a hole in it cannot.
+func TestFindingListNextPageIsPasteable(t *testing.T) {
+	cs := newTestClient(t)
+	repo := repoDir(t, "mago-mcp")
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "pasteable next page", "brief": "the ask."})
+	startLaneIn(t, cs, 1, repo)
+	const recorded = 130
+	for i := 1; i <= recorded; i++ {
+		recordOne(t, cs, 1, fmt.Sprintf("note %03d", i), nil)
+	}
+
+	env := callEnvelope(t, cs, "finding_list", map[string]any{
+		"task_id": float64(1), "detail": "lean", "limit": float64(leanCeiling)})
+	if env["ok"] != true {
+		t.Fatalf("page 1 not ok: %v", env)
+	}
+	next, _ := env["next"].(string)
+	call := namedCall.FindString(next)
+	if call == "" {
+		t.Fatalf("page 1's `next` names no finding_list(...) next-page call: %q — when total > count the reply has "+
+			"to hand the caller the call that pages on, or the cursor is a value it cannot spend", next)
+	}
+	// (ii) every argument value the call emits is one the tool validates on.
+	for _, m := range namedStatus.FindAllStringSubmatch(call, -1) {
+		if !store.IsValidFindingStatus(m[1]) {
+			t.Errorf("the next-page call emits status=%q, not one of %v: %s", m[1], store.ValidFindingStatuses, call)
+		}
+	}
+	for _, m := range namedDetail.FindAllStringSubmatch(call, -1) {
+		if m[1] != "lean" && m[1] != "full" {
+			t.Errorf("the next-page call emits detail=%q, which is neither lean nor full: %s", m[1], call)
+		}
+	}
+
+	args, ok := pasteArgs(t, "next-page", call)
+	if !ok {
+		t.Fatalf("the next-page call is not pasteable: %s", call)
+	}
+	page2 := callEnvelope(t, cs, "finding_list", args)
+	if page2["ok"] != true {
+		t.Fatalf("pasting the next-page call the reply named is REFUSED by the same tool: %s -> %v", call, page2)
+	}
+	got := rowsOf(t, page2, "findings")
+	if len(got) != recorded-leanCeiling {
+		t.Fatalf("the pasted next page returned %d rows, want the %d of the tail", len(got), recorded-leanCeiling)
+	}
+	// CONTIGUOUS, not a substring: the pasted page picks up exactly where page 1
+	// stopped — first id 121, then 122… with no gap and no overlap with page 1.
+	for i, row := range got {
+		if id, want := int(num(t, row, "id")), leanCeiling+1+i; id != want {
+			t.Errorf("the pasted next page's row %d has id %d, want %d — the cursor has to continue the (task_id, "+
+				"id) order, not restart it or skip into it", i, id, want)
+		}
+	}
+}
+
+// TestNextCursorPresentIffMoreRemains is criterion 4: termination is unambiguous
+// from the cursor's PRESENCE, with no second call that returns zero rows. The
+// cursor is emitted exactly when total > count and withheld on the last page
+// (total == count), across task, repo and unscoped reads.
+func TestNextCursorPresentIffMoreRemains(t *testing.T) {
+	cs := newTestClient(t)
+	repo := repoDir(t, "mago-mcp")
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "a long tail", "brief": "the ask."})
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "a short one, same repo", "brief": "the ask."})
+	startLaneIn(t, cs, 1, repo)
+	startLaneIn(t, cs, 2, repo)
+	const longTail = 130
+	for i := 1; i <= longTail; i++ {
+		recordOne(t, cs, 1, fmt.Sprintf("note %03d", i), nil)
+	}
+	const shortTail = 5
+	for i := 1; i <= shortTail; i++ {
+		recordOne(t, cs, 2, fmt.Sprintf("short %03d", i), nil)
+	}
+
+	for _, sc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"task", map[string]any{"task_id": float64(1)}},
+		{"repo", map[string]any{"repo_path": repo}},
+		{"unscoped", map[string]any{}},
+	} {
+		t.Run(sc.name, func(t *testing.T) {
+			// A first page that caps: the cursor is present, because more remains.
+			first := map[string]any{"detail": "lean", "limit": float64(leanCeiling)}
+			for k, v := range sc.args {
+				first[k] = v
+			}
+			env := callEnvelope(t, cs, "finding_list", first)
+			if env["ok"] != true {
+				t.Fatalf("%s: first page not ok: %v", sc.name, env)
+			}
+			if int(num(t, env, "total")) <= int(num(t, env, "count")) {
+				t.Fatalf("%s: the first page did not cap (count=%v total=%v) — this fixture is sized so it does",
+					sc.name, env["count"], env["total"])
+			}
+			at, ai, present := nextCursor(t, env)
+			if !present {
+				t.Fatalf("%s: total > count and no next_cursor — presence is the \"there is more\" signal, and its "+
+					"absence would force the zero-row probe criterion 4 forbids", sc.name)
+			}
+			// The last page, reached by the cursor: total == count, and the cursor is
+			// WITHHELD — the caller learns it is done WITHOUT a further zero-row call.
+			last := map[string]any{"detail": "lean", "limit": float64(leanCeiling), "after_task_id": at, "after_id": ai}
+			for k, v := range sc.args {
+				last[k] = v
+			}
+			env2 := callEnvelope(t, cs, "finding_list", last)
+			if env2["ok"] != true {
+				t.Fatalf("%s: last page not ok: %v", sc.name, env2)
+			}
+			if c := int(num(t, env2, "count")); c == 0 {
+				t.Errorf("%s: the page the cursor pointed at is EMPTY — the cursor must not point past the end; a "+
+					"zero-row page is exactly the probe termination is supposed to avoid", sc.name)
+			}
+			if got, want := int(num(t, env2, "total")), int(num(t, env2, "count")); got != want {
+				t.Errorf("%s: the last page still reports total=%d > count=%d — the walk did not reach the end in the "+
+					"pages the fixture sizes", sc.name, got, want)
+			}
+			if _, _, present := nextCursor(t, env2); present {
+				t.Errorf("%s: total == count on the last page and a next_cursor is STILL emitted — the caller cannot "+
+					"tell \"done\" from \"more\", which is the ambiguity criterion 4 removes", sc.name)
+			}
+		})
+	}
+}
+
+// TestCursorTriggersOnPositionNotTheDefaultCeilingCoincidence is criterion 5's live
+// guard against the coincidence that bit task 84 twice: defaultFindingLimit ==
+// maxFindingLimitFull == 50. At detail=full the default IS the ceiling, so a trigger
+// keyed on "limit < ceiling" or "limit != default" would never fire there. The
+// cursor's trigger is total > count — POSITION in the order, not the limit's
+// relation to a constant — so at detail=full, limit=50, with more than 50 matching,
+// the cursor still offers the next page. (The compile-time invariant guards at
+// internal/tools/finding_list.go:72/:82 stay; this is the behaviour they cannot
+// see.)
+func TestCursorTriggersOnPositionNotTheDefaultCeilingCoincidence(t *testing.T) {
+	cs := newTestClient(t)
+	repo := repoDir(t, "mago-mcp")
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "full at its ceiling", "brief": "the ask."})
+	startLaneIn(t, cs, 1, repo)
+	const recorded = 60 // more than full's ceiling of 50, so the page caps AT the default
+	for i := 1; i <= recorded; i++ {
+		recordOne(t, cs, 1, fmt.Sprintf("note %03d", i), nil)
+	}
+
+	env := callEnvelope(t, cs, "finding_list", map[string]any{
+		"task_id": float64(1), "detail": "full", "limit": float64(fullCeiling)})
+	if env["ok"] != true {
+		t.Fatalf("finding_list(detail=full, limit=%d) not ok: %v", fullCeiling, env)
+	}
+	if got := int(num(t, env, "count")); got != fullCeiling {
+		t.Fatalf("count = %d, want the %d the ceiling caps at", got, fullCeiling)
+	}
+	if int(num(t, env, "total")) <= fullCeiling {
+		t.Fatalf("total = %v, want more than full's ceiling so the cursor has a tail to point at", env["total"])
+	}
+	at, ai, present := nextCursor(t, env)
+	if !present {
+		t.Fatalf("at detail=full, limit=%d (== the default == full's ceiling), total > count and NO next_cursor: %v\n"+
+			"the trigger is position (total > count), not limit < ceiling — a cursor withheld here is the "+
+			"default==maxFull coincidence deciding reachability again", fullCeiling, env)
+	}
+	page2 := callEnvelope(t, cs, "finding_list", map[string]any{
+		"task_id": float64(1), "detail": "full", "limit": float64(fullCeiling), "after_task_id": at, "after_id": ai})
+	if page2["ok"] != true {
+		t.Fatalf("page 2 not ok: %v", page2)
+	}
+	got := rowsOf(t, page2, "findings")
+	if len(got) != recorded-fullCeiling {
+		t.Fatalf("page 2 returned %d rows, want the %d past full's ceiling", len(got), recorded-fullCeiling)
+	}
+	for i, row := range got {
+		if id, want := int(num(t, row, "id")), fullCeiling+1+i; id != want {
+			t.Errorf("page 2 row %d has id %d, want %d — contiguous past the ceiling", i, id, want)
+		}
 	}
 }
 
@@ -1878,6 +2187,16 @@ func TestTaskReadBoundsItsFindingsSectionAndDeclaresIt(t *testing.T) {
 				"truncated section that says nothing is the silent cap criterion 4 forbids, and finding_list is "+
 				"where the rest is readable", detail, iss, recorded)
 		}
+		// Criterion 6: task_read's findings section stays a deliberate PREVIEW and its
+		// pointer names finding_list as the COMPLETE, PAGED surface. Task 91 gives
+		// finding_list a keyset cursor, so "read the rest there" is now "page through
+		// the rest there"; the pre-91 pointer stopped at "states plainly when a tail is
+		// past its ceiling", which described the dead end this task removes.
+		if !regexp.MustCompile(`(?i)\bpage`).MatchString(joined) {
+			t.Errorf("detail=%s issues = %v, want the finding_list pointer to name it as the COMPLETE, PAGED surface "+
+				"— a caller can now page the whole tail there, so the pointer must say so rather than describe the "+
+				"pre-91 ceiling as a place a tail is left unreachable", detail, iss)
+		}
 		// And the pointer has to reach the rows THIS level dropped. The filter carries
 		// status=open only at operative; at full and manifest the section counts every
 		// status while finding_list defaults to open, so a pointer with no `status` is a
@@ -2272,11 +2591,14 @@ func replyText(t *testing.T, env map[string]any) (next, declaration string) {
 	return next, strings.Join(parts, " | ")
 }
 
-// mustPasteable runs a finding_list call a reply pointed the caller at. Property
-// (ii) of the round's rule — "every call named in the emitted text is one this
-// tool actually accepts" — is not checkable by reading the string; it is checkable
-// by MAKING the call, which is what a caller does with it.
-func mustPasteable(t *testing.T, cs *mcp.ClientSession, cell, call string) {
+// pasteArgs parses a finding_list(...) call a reply named into the argument map a
+// caller would paste, or reports that it is not pasteable — a template with a hole
+// in it, or an argument this tool does not take. The int cases include
+// after_task_id and after_id — task 91's keyset cursor — beside task_id and limit,
+// so a next-page call the reply emits round-trips through the same parser a caller's
+// paste goes through: a cursor field the schema refuses would surface here as
+// "finding_list takes no after_task_id argument".
+func pasteArgs(t *testing.T, cell, call string) (map[string]any, bool) {
 	t.Helper()
 	inner := call[strings.Index(call, "(")+1 : len(call)-1]
 	args := map[string]any{}
@@ -2289,37 +2611,92 @@ func mustPasteable(t *testing.T, cs *mcp.ClientSession, cell, call string) {
 		if !ok {
 			t.Errorf("%s: the reply names %s, which is not a call a caller can paste — %q is not an argument",
 				cell, call, part)
-			return
+			return nil, false
 		}
 		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
 		switch k {
-		case "task_id", "limit":
+		case "task_id", "limit", "after_task_id", "after_id":
 			n, err := strconv.Atoi(v)
 			if err != nil {
 				t.Errorf("%s: the reply names %s, whose %s=%q is not a number — a template with a hole in it is "+
 					"refused before the call is made", cell, call, k, v)
-				return
+				return nil, false
 			}
 			args[k] = float64(n)
 		case "required":
 			b, err := strconv.ParseBool(v)
 			if err != nil {
 				t.Errorf("%s: the reply names %s, whose required=%q is not a boolean", cell, call, v)
-				return
+				return nil, false
 			}
 			args[k] = b
 		case "status", "detail", "repo_path":
 			args[k] = v
 		default:
 			t.Errorf("%s: the reply names %s, but finding_list takes no %q argument", cell, call, k)
-			return
+			return nil, false
 		}
+	}
+	return args, true
+}
+
+// mustPasteable runs a finding_list call a reply pointed the caller at. Property
+// (ii) of the round's rule — "every call named in the emitted text is one this
+// tool actually accepts" — is not checkable by reading the string; it is checkable
+// by MAKING the call, which is what a caller does with it.
+func mustPasteable(t *testing.T, cs *mcp.ClientSession, cell, call string) {
+	t.Helper()
+	args, ok := pasteArgs(t, cell, call)
+	if !ok {
+		return
 	}
 	if env := callEnvelope(t, cs, "finding_list", args); env["ok"] != true {
 		t.Errorf("%s: the reply points the caller at %s, and this same tool REFUSES it: %v\n"+
 			"a remedy the emitting tool rejects is worse than no remedy — the caller runs it and the refusal's own "+
 			"advice points back here", cell, call, env)
 	}
+}
+
+// nextCursor reads the structured keyset cursor task 91 adds to a finding_list
+// reply: next_cursor = {after_task_id, after_id}, present exactly when total >
+// count. Absent (or nil) is the last-page signal, so `present` is returned rather
+// than fataled on; a malformed cursor (wrong shape, non-numeric fields) is a real
+// defect and fatals.
+func nextCursor(t *testing.T, env map[string]any) (afterTaskID, afterID float64, present bool) {
+	t.Helper()
+	raw, ok := env["next_cursor"]
+	if !ok || raw == nil {
+		return 0, 0, false
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		t.Fatalf("next_cursor = %v (%T), want an object {after_task_id, after_id}", raw, raw)
+	}
+	at, ok1 := m["after_task_id"].(float64)
+	ai, ok2 := m["after_id"].(float64)
+	if !ok1 || !ok2 {
+		t.Fatalf("next_cursor = %v, want numeric after_task_id and after_id — the two fields a caller passes back "+
+			"as the keyset anchor", m)
+	}
+	return at, ai, true
+}
+
+// pageVia re-issues the pasteable next-page call a reply names in its `next` line —
+// the paste a caller performs to advance the keyset. It returns the call text (to
+// assert on) and the envelope the paste produced.
+func pageVia(t *testing.T, cs *mcp.ClientSession, env map[string]any) (string, map[string]any) {
+	t.Helper()
+	next, _ := env["next"].(string)
+	call := namedCall.FindString(next)
+	if call == "" {
+		t.Fatalf("the reply's `next` names no finding_list(...) next-page call: %q — when total > count the next "+
+			"line has to end with the call that pages on (the caller's filters plus after_task_id/after_id)", next)
+	}
+	args, ok := pasteArgs(t, "next-page", call)
+	if !ok {
+		t.Fatalf("the next-page call is not pasteable: %s", call)
+	}
+	return call, callEnvelope(t, cs, "finding_list", args)
 }
 
 // TestFindingListSaysOnlyWhatTheCallersArgumentsMakeTrue is round 6's spine: ONE
@@ -2348,13 +2725,17 @@ func TestFindingListSaysOnlyWhatTheCallersArgumentsMakeTrue(t *testing.T) {
 	// Every rule, with WHY it is a rule. Ordered, so the red reads the same way
 	// twice.
 	order := []string{
-		"cap-did-not-fire", "wrong-acceptance", "inert-axis", "status-is-a-partition",
+		"cap-did-not-fire", "cursor-iff-more", "wrong-acceptance", "inert-axis", "status-is-a-partition",
 		"resolve-clause-at-non-open", "no-remedy-at-the-terminal-band", "own-detail-offered",
 		"route-that-works", "offer-that-changes-nothing", "illegal-value",
 	}
 	why := map[string]string{
 		"cap-did-not-fire": "the fixture records " + fmt.Sprint(perStatus) + " findings per status precisely so every " +
 			"cell caps; with nothing declared there is nothing to assert on and every rule below passes vacuously",
+		"cursor-iff-more": "task 91's keyset cursor. next_cursor is present exactly when total > count — the " +
+			"unambiguous last-page signal (present = more remains, absent = this is the last page) — and it is the " +
+			"machine-readable half of the pasteable next-page call the text carries. A cursor that lied about whether " +
+			"more remained would send the caller into an endless zero-row probe or off the end early",
 		"wrong-acceptance": "`limit` is legal up to THIS projection's ceiling and refused above it — the accepted " +
 			"surface is a fact about the caller's position, and a cell that is refused when it should not be (or " +
 			"vice versa) makes the text assertions read the wrong branch",
@@ -2461,9 +2842,38 @@ func TestFindingListSaysOnlyWhatTheCallersArgumentsMakeTrue(t *testing.T) {
 								fmt.Sprintf("count=%v total=%v issues=%q", env["count"], env["total"], declaration))
 							continue
 						}
+
+						// cursor-iff-more: task 91's keyset. next_cursor is present exactly when
+						// a tail exists (total > count), and it is the machine-readable half of
+						// the pasteable next-page call the text carries. Asserted on accepted
+						// cells — a refusal returned no rows and so has no cursor to hand out.
+						if accepted {
+							raw, ok := env["next_cursor"]
+							hasCursor := ok && raw != nil
+							if wantCursor := int(num(t, env, "total")) > int(num(t, env, "count")); hasCursor != wantCursor {
+								fail("cursor-iff-more", cell, fmt.Sprintf(
+									"next_cursor present=%v, want %v (count=%v total=%v)",
+									hasCursor, wantCursor, env["count"], env["total"]))
+							}
+						}
+
 						// A refusal's remedy lives in `next`; a success's lives in `issues`.
 						// Both are "what you did not get and what to do about it", so the
 						// rules that judge a remedy read whichever one is carrying it.
+						//
+						// The pasteable next-page call finding_list emits when a cursor is
+						// available echoes the caller's OWN filters (task_id, detail, …) plus
+						// after_task_id/after_id — that verbatim echo is what makes it a paste,
+						// so it is judged by EXECUTION (mustPasteable) and by cursor-iff-more,
+						// not by the prose rules. The prose rules judge the human remedy
+						// sentences, where naming an axis the caller already set is the defect; a
+						// paste of the caller's own call is not that. So the call is lifted out
+						// before those scans — the same split property (ii) already draws between
+						// a value the text CLAIMS and a call the caller PASTES. rawText keeps it
+						// for mustPasteable.
+						rawText := next + " | " + declaration
+						strip := func(s string) string { return strings.TrimSpace(namedCall.ReplaceAllString(s, "")) }
+						next, declaration = strip(next), strip(declaration)
 						remedy := declaration
 						if !accepted {
 							remedy = next + " | " + declaration
@@ -2568,7 +2978,7 @@ func TestFindingListSaysOnlyWhatTheCallersArgumentsMakeTrue(t *testing.T) {
 						if strings.Contains(text, "…") {
 							fail("illegal-value", cell, "carries an ellipsis, which is not a value a caller can paste")
 						}
-						for _, call := range namedCall.FindAllString(text, -1) {
+						for _, call := range namedCall.FindAllString(rawText, -1) {
 							mustPasteable(t, cs, cell, call)
 						}
 					}

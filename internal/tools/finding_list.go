@@ -246,11 +246,14 @@ func (p findingPosition) capRemedy(dropped int) string {
 		return out
 	}
 	// At this projection's ceiling with no projection accepting the limit: this
-	// caller is at the highest ceiling any of them has, derived from the two
-	// branches above rather than restated as a number.
-	out := fmt.Sprintf("`limit` is at %d, the highest ceiling any projection here has, so no `limit` and no "+
-		"`detail` returns another row: the remaining %d are NOT REACHABLE through finding_list at this scope. "+
-		"There is no offset and no cursor", p.limit, dropped)
+	// caller is at the highest ceiling any of them has, derived from the two branches
+	// above rather than restated as a number. Neither raising `limit` nor switching
+	// `detail` reaches more — but this is no longer a dead end: the keyset cursor
+	// emitted in `next` pages the whole tail (task 91), so the terminal branch states
+	// the ceiling fact and adds only what CHANGES the answer here (the axes left open,
+	// the status lifecycle), complementary to paging rather than a substitute for it.
+	out := fmt.Sprintf("`limit` is at %d, the highest ceiling any projection here has, so neither raising `limit` "+
+		"nor switching `detail` returns more — page the tail with the next-page call in `next`", p.limit)
 	changes := []string{}
 	if n := p.narrowing(); n != "" {
 		changes = append(changes, n)
@@ -259,9 +262,9 @@ func (p findingPosition) capRemedy(dropped int) string {
 		changes = append(changes, e)
 	}
 	if len(changes) == 0 {
-		return out + ", and nothing this tool takes brings them back within reach"
+		return out
 	}
-	return out + ". What changes the answer: " + strings.Join(changes, ", or ")
+	return out + ". What also changes the answer: " + strings.Join(changes, ", or ")
 }
 
 // limitRefusal is the same three positions seen from above the ceiling: the legal
@@ -291,6 +294,12 @@ type findingListInput struct {
 	Required bool   `json:"required,omitempty" jsonschema:"only the items a review_close(revise) demanded — with status=open, the next round's check-off list"`
 	Detail   string `json:"detail,omitempty" jsonschema:"lean (the default — every field except the narrative, which is the heavy one) | full (adds the narrated failure)"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"max rows to return (default 50; ceiling is per projection — 120 at detail=lean, 50 at detail=full, the narrative being the heavy column, so at full the default IS the ceiling and the next rows are read at detail=lean); when more match, total says how many and issues says what is reachable and what is not"`
+	// The keyset cursor. When total > count the reply hands back next_cursor =
+	// {after_task_id, after_id} (the last returned row's (task_id, id)); pass BOTH back
+	// to read the next page. They are applied together as one anchor — a half cursor
+	// is refused.
+	AfterTaskID int64 `json:"after_task_id,omitempty" jsonschema:"keyset cursor, with after_id: pass back next_cursor.after_task_id from a capped reply to read the next page (the two go together)"`
+	AfterID     int64 `json:"after_id,omitempty" jsonschema:"keyset cursor, with after_task_id: pass back next_cursor.after_id from a capped reply to read the next page (the two go together)"`
 }
 
 // findingListDescription is finding_list's tool description. It lives here rather
@@ -313,7 +322,7 @@ func findingListDescription() string {
 	return "List findings — the cross-task query no other tool can answer: pass repo_path for \"what is still outstanding on THIS repo?\" across every task that ever opened a lane in it, or task_id for one task's. " +
 		"`status` defaults to open, because a resolved finding is history rather than an answer to what is outstanding; pass resolved or withdrawn to read those back. `required` narrows to the items a review_close(revise) demanded, which is how the next round checks them off. " +
 		"BOUNDED: `detail` defaults to the lean projection, every field except the narrative (the heavy column); detail=full adds it for the ones you will act on. `limit` defaults to 50 and its ceiling is per projection — 120 at lean, 50 at full, so at full the default IS the ceiling: the next rows are read at detail=lean, not by raising `limit`. The reply carries TWO numbers — `count` = rows returned, `total` = rows matching the filter. " +
-		fmt.Sprintf("When total > count the cap is declared in `issues` — with the remedy that works from where you are, or with the fact that there is none: there is no offset and no cursor here, and `status` / `required` are filters returning other subsets rather than this one's tail, so past the highest ceiling (%d) the rest is NOT reachable through this tool and the declaration says so instead of inventing a way. No row is ever hidden silently. ", maxFindingLimitAny) +
+		"When total > count the cap declares itself in `issues`, and the reply hands back a keyset cursor — next_cursor = {after_task_id, after_id}, the last returned row's (task_id, id) — plus a pasteable next-page finding_list(...) call in `next`. Pass the cursor back to read the next page; the whole tail is reachable through reads alone, and next_cursor's ABSENCE is the unambiguous last page (no zero-row probe). `status` / `required` are filters over other subsets, not the cursor. No row is ever hidden silently. Paging bounds reachability, not the reply's BYTES: a single oversized field can still exceed the transport, which is a separate concern. " +
 		"Ordered by task_id then id — oldest finding first within each task — so `limit` means the same thing across calls."
 }
 
@@ -375,12 +384,31 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		}
 	}
 
+	// The keyset cursor: after_task_id and after_id are the (task_id, id) of the last
+	// row of the previous page — the next_cursor a capped reply hands back. They are
+	// ONE anchor, applied together: a half cursor (one without the other) cannot form
+	// a keyset predicate, and both must be non-negative (task and finding ids start at
+	// 1). Validated up front so a mistyped cursor names the pair rather than silently
+	// reading from row 0.
+	if in.AfterTaskID < 0 || in.AfterID < 0 {
+		return reply.Emit(reply.Fail("invalid-argument",
+			"after_task_id and after_id are the keyset cursor a capped reply hands back — pass both as non-negative ids, or neither",
+			fmt.Sprintf("cursor ids must be non-negative: after_task_id=%d, after_id=%d", in.AfterTaskID, in.AfterID)))
+	}
+	if (in.AfterTaskID == 0) != (in.AfterID == 0) {
+		return reply.Emit(reply.Fail("invalid-argument",
+			"after_task_id and after_id are one keyset cursor and go together — pass BOTH (the next_cursor a capped reply returns), or neither",
+			fmt.Sprintf("half a cursor: after_task_id=%d, after_id=%d", in.AfterTaskID, in.AfterID)))
+	}
+
 	filter := store.FindingFilter{
-		TaskID:   in.TaskID,
-		RepoPath: repo,
-		Status:   status,
-		Required: in.Required,
-		Limit:    limit,
+		TaskID:      in.TaskID,
+		RepoPath:    repo,
+		Status:      status,
+		Required:    in.Required,
+		Limit:       limit,
+		AfterTaskID: in.AfterTaskID,
+		AfterID:     in.AfterID,
 	}
 	// The filter is composed BEFORE the `limit` screen, because the refusal is
 	// derived from it too: which axes this caller has already narrowed by decides
@@ -395,18 +423,28 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 
 	var rows any
 	var count, total int
+	// The keyset anchor for the NEXT page is the last row of THIS one — captured from
+	// the concrete slice before it is boxed into `rows any`, at both projections since
+	// the two return different row types.
+	var lastTaskID, lastID int64
 	if detail == findingFull {
 		found, matched, err := h.store.ListFindings(ctx, filter)
 		if err != nil {
 			return reply.Emit(dbFail(err))
 		}
 		rows, count, total = found, len(found), matched
+		if n := len(found); n > 0 {
+			lastTaskID, lastID = found[n-1].TaskID, found[n-1].ID
+		}
 	} else {
 		found, matched, err := h.store.ListFindingsManifest(ctx, filter)
 		if err != nil {
 			return reply.Emit(dbFail(err))
 		}
 		rows, count, total = found, len(found), matched
+		if n := len(found); n > 0 {
+			lastTaskID, lastID = found[n-1].TaskID, found[n-1].ID
+		}
 	}
 
 	// This reply has TWO declarations to make, so the slice is built once and
@@ -461,6 +499,17 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 	if o := pos.other(); count > 0 && limit <= o.max {
 		next += fmt.Sprintf(" — detail=%s %s", o.name, o.shift)
 	}
+	// total > count is the exact "more remains" signal (countFindings applies the
+	// same cursor, so total is the rows AFTER it). When it holds, the reply ends
+	// `next` with the pasteable next-page call — the caller's own filters plus the
+	// keyset anchored on the last returned row — and carries the same anchor as the
+	// structured next_cursor below. The pasteable call lives in `next`, NOT `issues`:
+	// it echoes `detail=`, which the below-ceiling cap declaration in issues must stay
+	// free of. Its absence is the unambiguous last page — no zero-row probe.
+	more := total > count
+	if more {
+		next += " — next page: " + nextPageCall(filter, detail, lastTaskID, lastID)
+	}
 	env := reply.OK(next, reply.Envelope{
 		"findings": rows,
 		"count":    count,
@@ -469,8 +518,37 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		"detail":   detail,
 		"limit":    limit,
 	})
+	if more {
+		env["next_cursor"] = map[string]any{"after_task_id": lastTaskID, "after_id": lastID}
+	}
 	if len(issues) > 0 {
 		env["issues"] = issues
 	}
 	return reply.Emit(env)
+}
+
+// nextPageCall renders the pasteable finding_list(...) that advances the keyset: the
+// SAME filters this call carried (only the ones actually set, so a caller pastes back
+// exactly what it passed) plus after_task_id/after_id anchored on the last returned
+// row. Every value is one the tool validates on — status ∈ ValidFindingStatuses,
+// detail one of the projection names, the rest ints — so the paste is a call this
+// tool accepts and returns the next contiguous page for, not a template with a hole.
+func nextPageCall(f store.FindingFilter, detail string, afterTaskID, afterID int64) string {
+	parts := []string{}
+	if f.TaskID != 0 {
+		parts = append(parts, fmt.Sprintf("task_id=%d", f.TaskID))
+	}
+	if f.RepoPath != "" {
+		parts = append(parts, "repo_path="+f.RepoPath)
+	}
+	parts = append(parts, "status="+f.Status)
+	if f.Required {
+		parts = append(parts, "required=true")
+	}
+	parts = append(parts,
+		"detail="+detail,
+		fmt.Sprintf("limit=%d", f.Limit),
+		fmt.Sprintf("after_task_id=%d", afterTaskID),
+		fmt.Sprintf("after_id=%d", afterID))
+	return "finding_list(" + strings.Join(parts, ", ") + ")"
 }

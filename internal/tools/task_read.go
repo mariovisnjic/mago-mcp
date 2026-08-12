@@ -549,9 +549,9 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 			}
 			issues = append(issues, fmt.Sprintf(
 				"findings capped at %d of %d: a fixed cap on the ROW COUNT, which claims nothing about the reply's "+
-					"size and is not raisable from here. Read on with %s. That tool declares its own cap the same "+
-					"way, and states plainly when a tail is past its ceiling. It is also the only surface that "+
-					"answers \"what is outstanding on this repo?\" across tasks",
+					"size and is not raisable from here. Read on with %s — the COMPLETE, PAGED surface for a task's "+
+					"findings (and the only one that answers \"what is outstanding on this repo?\" across tasks): it "+
+					"declares its own cap the same way and hands back a keyset cursor to page the whole tail",
 				count, total, rest))
 		}
 	}
