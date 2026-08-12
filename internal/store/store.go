@@ -198,6 +198,18 @@ func (t Task) DisplayName() string {
 	return DeriveName(t.Subject)
 }
 
+// LaneOpen reports whether the task has an OPEN lane: a worktree AND still
+// in_progress. It is the Go mirror of ListLanes' WHERE clause (see the SELECT
+// in ListLanes), the same way ValidStatuses mirrors the status CHECK — one
+// definition of "open lane" that every enumeration site shares. worktree_path
+// is never cleared once StartLane writes it, so a completed/abandoned task
+// keeps a non-empty WorktreePath; checking the path ALONE would leak lane
+// affordances (task_list's lane fields, the dashboard's /#lane-N deep-link)
+// onto tasks that no longer have a lane on the dashboard.
+func (t Task) LaneOpen() bool {
+	return t.WorktreePath != "" && t.Status == "in_progress"
+}
+
 // taskColumns is the SELECT list shared by GetTask and ListTasks, kept in one
 // place so the column order always matches the Scan order below.
 const taskColumns = `id, subject, name, brief, status, stage, branch, worktree_path, repo_path, created_at, updated_at`

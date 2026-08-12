@@ -53,7 +53,7 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 			"status":  t.Status,
 			"stage":   t.Stage,
 		}
-		if in.Lane && t.WorktreePath != "" {
+		if in.Lane && t.LaneOpen() {
 			item["branch"] = t.Branch
 			item["worktree_path"] = t.WorktreePath
 			item["watch_command"] = watchCommand(t.WorktreePath)

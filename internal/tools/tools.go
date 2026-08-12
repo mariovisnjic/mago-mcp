@@ -154,7 +154,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "task_list",
 		Description: "List all tasks, optionally filtered by status: a lean row per task (task_id, name, subject, status, stage). " +
-			"Pass lane:true to add each open lane's branch, worktree_path, watch_command and dashboard_url — ~650 bytes more per lane, which is what pushed the full list past the client's token ceiling; unfiltered it is back above the payload that refusal came from, so pair lane:true with a status filter (status=in_progress is under 2 KB). " +
+			"Pass lane:true to add each OPEN lane's branch, worktree_path, watch_command and dashboard_url (~472 bytes per open lane). Lane fields ride ONLY on open lanes — in_progress with a worktree — of which there is a handful at once, not one per completed task, so even unfiltered the list stays bounded; a status filter narrows it further. " +
 			"No row cap: every matching task is always returned, and any cap ever applied would be declared in `issues`.",
 	}, h.taskList)
 

@@ -192,3 +192,25 @@ func TestTasksLinkThrough(t *testing.T) {
 		t.Error("abandoned row (no lane) must not link to a lane anchor")
 	}
 }
+
+// TestTasksNoDeepLinkForClosedLane pins task 87 (item 10) on the dashboard side.
+// TestTasksLinkThrough above only covers rows that NEVER had a lane. This covers
+// the defect's actual shape: a task that HAD a lane (worktree_path set at
+// StartLane, never cleared) and then left in_progress. The taskrow template
+// (dashboard.go:437) gates the /#lane-N deep-link on .Task.WorktreePath alone,
+// so such a task renders an anchor pointing at a lane the lanes page (/) does
+// not show — ListLanes filters in_progress — a DANGLING link. RED until the
+// template switches to .Task.LaneOpen (worktree_path AND in_progress).
+func TestTasksNoDeepLinkForClosedLane(t *testing.T) {
+	st := newStoreWithLane(t) // task 1: "Dashboard me", lane started, in_progress
+	abandoned := "abandoned"
+	if _, err := st.UpdateTask(context.Background(), 1, nil, &abandoned); err != nil {
+		t.Fatalf("abandon task 1: %v", err)
+	}
+	s := New(st)
+	noDiff(s)
+	body := getTasksBody(t, s)
+	if strings.Contains(body, `/#lane-1`) {
+		t.Error("abandoned task (closed lane) rendered a /#lane-1 deep-link — the anchor does not exist on the lanes page (ListLanes filters in_progress), so the link dangles")
+	}
+}

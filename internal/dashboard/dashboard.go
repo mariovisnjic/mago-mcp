@@ -434,7 +434,7 @@ const templates = `
 <div class="task-row" data-state="{{.Task.Status}}" data-project="{{.Project}}">
   <span class="stage {{.Task.Stage}}">{{.Task.Stage}}</span>
   <span class="muted">#{{.Task.ID}}</span>
-  {{if .Task.WorktreePath}}<a href="/#lane-{{.Task.ID}}">{{.Task.DisplayName}}</a>{{else}}<span>{{.Task.DisplayName}}</span>{{end}}
+  {{if .Task.LaneOpen}}<a href="/#lane-{{.Task.ID}}">{{.Task.DisplayName}}</a>{{else}}<span>{{.Task.DisplayName}}</span>{{end}}
   <span class="subject">{{.Task.Subject}}</span>
   <span class="project muted">{{.Project}}</span>
   <span class="status muted">{{.Task.Status}}</span>

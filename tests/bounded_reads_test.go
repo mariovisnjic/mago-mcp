@@ -1602,6 +1602,73 @@ func TestTaskListLeanByDefault(t *testing.T) {
 	}
 }
 
+// laneRowByID returns the task_list row whose task_id == id, failing if absent.
+// task_list's order is not part of its contract, so lane assertions pick the row
+// by id rather than by position.
+func laneRowByID(t *testing.T, env map[string]any, id float64) map[string]any {
+	t.Helper()
+	for _, row := range rowsOf(t, env, "tasks") {
+		if num(t, row, "task_id") == id {
+			return row
+		}
+	}
+	t.Fatalf("no task_list row with task_id %v", id)
+	return nil
+}
+
+// TestTaskListLaneFieldsOnlyForOpenLanes pins task 87 (item 10): the open-lane
+// predicate. worktree_path is written at task_start and NEVER cleared, so a task
+// that once had a lane keeps a non-empty worktree_path after it leaves
+// in_progress. The lane fields (branch/worktree_path/watch_command/dashboard_url)
+// must ride only on an OPEN lane — worktree_path set AND status still
+// in_progress — not on every task that was ever a lane. task_list.go:56 gates
+// them on worktree_path alone today, so an abandoned ex-lane still leaks all
+// four; RED until store.Task.LaneOpen() lands and task_list applies it.
+func TestTaskListLaneFieldsOnlyForOpenLanes(t *testing.T) {
+	cs := newTestClient(t)
+	repo := t.TempDir()
+	// Two laned tasks in the same repo (the branch/worktree stem carries the id,
+	// so the two lanes don't collide). Task 1 is then flipped to abandoned — an
+	// UNGATED status flip (only completion is gated), which exercises the exact
+	// defect: the predicate treats abandoned the same as completed, a
+	// non-in_progress task that still has a worktree_path. Task 2 stays
+	// in_progress as the regression guard.
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "abandoned ex-lane"})
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "still open lane"})
+	callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": repo})
+	callEnvelope(t, cs, "task_start", map[string]any{"task_id": 2, "repo_path": repo})
+	if env := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "abandoned"}); env["ok"] != true {
+		t.Fatalf("abandon task 1 not ok: %v", env)
+	}
+
+	laneFields := []string{"branch", "worktree_path", "watch_command", "dashboard_url"}
+
+	list := callEnvelope(t, cs, "task_list", map[string]any{"lane": true})
+	if c := num(t, list, "count"); c != 2 {
+		t.Fatalf("count = %v, want 2 — the predicate must not hide a task, only drop its lane fields", c)
+	}
+	closed := laneRowByID(t, list, 1) // abandoned ex-lane
+	open := laneRowByID(t, list, 2)   // still in_progress
+
+	if closed["status"] != "abandoned" {
+		t.Fatalf("task 1 status = %v, want abandoned (fixture precondition)", closed["status"])
+	}
+	// The defect: a closed lane must carry NONE of the lane affordances. Fails
+	// today — task_list.go:56's worktree_path-alone gate leaks all four.
+	for _, f := range laneFields {
+		if v, present := closed[f]; present {
+			t.Errorf("abandoned ex-lane carries %q = %v — a closed lane must offer no lane affordances (keys: %v)", f, v, keysOf(closed))
+		}
+	}
+	// The regression guard: an OPEN in_progress lane still carries all four
+	// (passes today and after the fix).
+	for _, f := range laneFields {
+		if _, present := open[f]; !present {
+			t.Errorf("open in_progress lane is missing %q (keys: %v) — the fix must not strip open lanes", f, keysOf(open))
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // criterion 1 — backward compatibility of the default reply
 // ---------------------------------------------------------------------------
