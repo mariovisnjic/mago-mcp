@@ -255,7 +255,11 @@ always-visible home for the lane link; chat replies stay the fallback.
   frame first and state which. The store's `created_at` is UTC; a filesystem
   `stat` mtime is LOCAL — comparing them raw manufactures a phantom skew (task 83
   round 3 invented a +2h gap that three seats then spent effort rebutting).
-  Likewise the numstat itself: a line-COUNT declaration cannot see a SAME-LENGTH
-  content change (an equal-length line swap shows +0/-0), so together with the
-  untracked-files omission there are two independent ways the declared numstat
-  can misrepresent the lane — never treat it as the whole truth of the diff.
+  Likewise the declared numstat is a line COUNT, not the content: a same-length
+  content change is NOT hidden — it shows as +1/-1 churn — but the counts alone
+  cannot tell WHICH content moved, and a line edited in one round then reverted
+  to its base value shows +0/-0 against `main` even though real churn happened
+  between rounds (the per-round delta paste exists for exactly this net-zero
+  reversion). So together with the untracked-files omission there are two
+  independent ways the declared numstat can misrepresent the lane — never treat
+  it as the whole truth of the diff.
