@@ -172,6 +172,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// One plain-text line for the Claude Code status line — see
 		// statusline.go and scripts/mago-statusline.sh.
 		s.serveStatusline(w, r)
+	case "/tasks":
+		// The all-tasks overview — every task (not just open lanes),
+		// filterable by state. A cheap on-demand render, no diff/ETag/poll;
+		// see tasks.go.
+		s.renderTasks(w, r)
 	case healthPath:
 		// Prove possession of the claimed nonce WITHOUT disclosing it: answer
 		// the caller's challenge with HMAC(nonce, challenge). A poller can't
@@ -339,4 +344,67 @@ const templates = `
 </div>
 {{end}}
 {{end}}
+
+{{define "tasks"}}<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>mago tasks</title>
+<style>
+  :root { --bg:#0f1115; --fg:#e6e9ef; --muted:#8b93a1; --border:#2a2f3a; --panel:#161a22; }
+  body { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 1rem; background: var(--bg); color: var(--fg); }
+  h1 { font-size: 1.15rem; }
+  a { color: #8fbcff; }
+  .muted { color: var(--muted); }
+  .stage { font-size: .8rem; padding: .05rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
+  .stage.red { color: #ff7b72; border-color: #ff7b72; }
+  .stage.green { color: #7ee787; border-color: #7ee787; }
+  .filters { display: flex; gap: .35rem; flex-wrap: wrap; margin: .6rem 0 1rem; }
+  .filter { font: inherit; font-size: .8rem; padding: .15rem .6rem; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--muted); cursor: pointer; }
+  .filter.active { color: var(--fg); border-color: #8fbcff; }
+  .task-row { display: flex; gap: .5rem; align-items: baseline; padding: .3rem 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .task-row .subject { flex: 1 1 12rem; }
+  .task-row .status { font-size: .8rem; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>mago tasks <span class="muted">· {{.Total}} task(s)</span> · <a href="/#">lanes →</a></h1>
+<div class="filters">
+  <button class="filter active" data-filter="all">all ({{.Total}})</button>
+  <button class="filter" data-filter="pending">pending ({{index .Counts "pending"}})</button>
+  <button class="filter" data-filter="in_progress">in_progress ({{index .Counts "in_progress"}})</button>
+  <button class="filter" data-filter="completed">completed ({{index .Counts "completed"}})</button>
+  <button class="filter" data-filter="abandoned">abandoned ({{index .Counts "abandoned"}})</button>
+</div>
+{{if not .Tasks}}<p class="empty">No tasks yet. Create one with task_create.</p>{{end}}
+{{range .Tasks}}
+<div class="task-row" data-state="{{.Status}}">
+  <span class="stage {{.Stage}}">{{.Stage}}</span>
+  <span class="muted">#{{.ID}}</span>
+  {{if .WorktreePath}}<a href="/#lane-{{.ID}}">{{.DisplayName}}</a>{{else}}<span>{{.DisplayName}}</span>{{end}}
+  <span class="subject">{{.Subject}}</span>
+  <span class="status muted">{{.Status}}</span>
+</div>
+{{end}}
+<script>
+// Client-side state filter: one render, no round-trip. Toggle row visibility by
+// comparing each row's data-state to the selected data-filter ("all" shows all).
+(function () {
+  var rows = document.querySelectorAll('.task-row');
+  var btns = document.querySelectorAll('.filter');
+  function apply(filter) {
+    rows.forEach(function (row) {
+      row.style.display = (filter === 'all' || row.dataset.state === filter) ? '' : 'none';
+    });
+    btns.forEach(function (b) { b.classList.toggle('active', b.dataset.filter === filter); });
+  }
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () { apply(b.dataset.filter); });
+  });
+  apply('all');
+})();
+</script>
+</body>
+</html>{{end}}
 `
