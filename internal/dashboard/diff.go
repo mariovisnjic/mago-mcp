@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"bufio"
 	"regexp"
 	"strconv"
 	"strings"
@@ -104,10 +103,14 @@ func parseUnifiedDiff(text string) []fileDiff {
 		cur = nil
 	}
 
-	sc := bufio.NewScanner(strings.NewReader(text))
-	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
+	// Iterate the lines directly rather than through a bufio.Scanner: text is
+	// already fully in memory, so a scanner's token cap bounded nothing except
+	// how much of it got parsed — one over-cap line (a minified bundle) ended
+	// the scan and silently dropped every file after it.
+	for raw := range strings.Lines(text) {
+		// strings.Lines yields the terminating newline; bufio.ScanLines did not,
+		// and also dropped a trailing CR. Match that exactly.
+		line := strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
 
 		if strings.HasPrefix(line, "diff --git ") {
 			finishFile()
