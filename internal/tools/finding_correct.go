@@ -6,21 +6,57 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/mariovisnjic/mago-mcp/internal/reply"
 	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// findingCorrectInput is the argument schema for finding_correct. `author` is
-// deliberately NOT a schema enum, unlike finding_record's `seat`: an enum is
-// validated by the SDK BEFORE the handler runs, and its refusal is a raw
-// validation error rather than an envelope — the handler validates instead, so
-// the refusal can name the legal seats from the one shared list
-// (store.ValidFindingSeats) and echo the rejected value bounded (truncEcho).
+// findingCorrectInput is the argument shape for finding_correct. Like
+// findingRecordInput the fields carry no jsonschema tags: findingCorrectSchema
+// declares them, because the author vocabulary has to be COMPOSED from
+// store.ValidFindingSeats and a struct tag is a compile-time literal that can
+// only ever be a hand-copy — round 1's finding 74 was exactly that copy going
+// stale (seven seats advertised while the slice held eight).
 type findingCorrectInput struct {
-	FindingID int64  `json:"finding_id" jsonschema:"id of the CLOSED finding whose account this corrects (the finding_id finding_record returned)"`
-	Text      string `json:"text" jsonschema:"the better account — what the close should have said (a corrected figure, a sharpened scope), citing where the truth was measured. Appended verbatim; the close's own evidence is never touched"`
-	Author    string `json:"author" jsonschema:"the seat that speaks: security | validity | coverage | drift | consolidator | verify | author — the same vocabulary a finding's own seat draws from"`
+	FindingID int64  `json:"finding_id"`
+	Text      string `json:"text"`
+	Author    string `json:"author"`
+}
+
+// findingCorrectSchema is the repo's third explicit InputSchema (task_read and
+// finding_record have the others), for finding_record's reason with one
+// deliberate difference: the author property carries the seat vocabulary in
+// its DESCRIPTION, composed from the shared slice — and deliberately NO Enum.
+// An enum is validated by the SDK BEFORE the handler runs, and its refusal is
+// a raw validation error rather than an envelope; the handler validates
+// instead, so the refusal names the legal seats from the same shared list and
+// echoes the rejected value bounded (truncEcho). One slice feeds the field
+// text, the tool description and the refusal — none of the three can go stale
+// against the others.
+func findingCorrectSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{
+		Type: "object",
+		Properties: map[string]*jsonschema.Schema{
+			"finding_id": {
+				Type:        "integer",
+				Description: "id of the CLOSED finding whose account this corrects (the finding_id finding_record returned)",
+			},
+			"text": {
+				Type:        "string",
+				Description: "the better account — what the close should have said (a corrected figure, a sharpened scope), citing where the truth was measured. Appended verbatim; the close's own evidence is never touched",
+			},
+			"author": {
+				Type:        "string",
+				Description: "the seat that speaks: " + strings.Join(store.ValidFindingSeats, " | ") + " — the same vocabulary a finding's own seat draws from",
+			},
+		},
+		Required: []string{"finding_id", "text", "author"},
+		// The inferred schemas the other tools carry disallow unknown
+		// properties; keep that here so a typo'd parameter name is still
+		// refused rather than ignored (findingRecordSchema's rule).
+		AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
+	}
 }
 
 // findingCorrectDescription is finding_correct's tool description, composed

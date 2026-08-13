@@ -386,12 +386,15 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 			"mago is git-blind: a commit subject is text you pass, never something the server looks up. Works regardless of the task's status — a carried note is usually closed long after its task shipped.",
 	}, h.findingResolve)
 
-	// finding_correct's description is composed in its own file
-	// (findingCorrectDescription): it names the seat vocabulary, which has to be
-	// the shared list joined rather than a hand-copied one.
+	// finding_correct's description AND InputSchema are composed in its own file
+	// (findingCorrectDescription, findingCorrectSchema): both name the seat
+	// vocabulary, which has to be the shared list joined rather than a
+	// hand-copied one — the field-level copy going stale was round 1's
+	// finding 74.
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "finding_correct",
 		Description: findingCorrectDescription(),
+		InputSchema: findingCorrectSchema(),
 	}, h.findingCorrect)
 
 	// finding_list's description is composed in its own file too, for a third

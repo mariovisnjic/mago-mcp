@@ -130,6 +130,50 @@ func canonJSON(t *testing.T, v any) string {
 }
 
 // ---------------------------------------------------------------------------
+// 0 — the advertised author vocabulary is the shared list, wherever it appears
+// ---------------------------------------------------------------------------
+
+// TestFindingCorrectAuthorSchemaNamesEverySeat is finding 74 (task 93 round 1,
+// validity, required): the author FIELD's advertised schema text hand-enumerated
+// seven seats while store.ValidFindingSeats has eight — the handler accepts
+// `refuter` and the tool description lists it (both compose from the shared
+// slice), but a schema-guided client reads the FIELD description, and the field
+// said seven. A refuter-seat client either avoids the tool or mislabels its
+// correction, and a mislabeled author on the append-only trail is falsified
+// provenance nothing can amend — the exact class this tool exists to close.
+//
+// Pinned at the ADVERTISED schema — what a client actually receives — not at
+// the struct tag, which is an implementation detail the fix may remove. The
+// wanted seats are the slice ITERATED, never hand-listed: a hand-listed test
+// is the same staleness class one file over, green until the ninth seat lands
+// and then lying about it.
+func TestFindingCorrectAuthorSchemaNamesEverySeat(t *testing.T) {
+	cs := newTestClient(t)
+	byName := advertised(t, cs)
+	tool, ok := byName["finding_correct"]
+	if !ok {
+		t.Fatalf("the server advertises no finding_correct tool")
+	}
+	props, _ := toolSchema(t, tool)["properties"].(map[string]any)
+	author, _ := props["author"].(map[string]any)
+	if author == nil {
+		t.Fatalf("finding_correct's advertised schema has no `author` property (properties: %v) — the field this "+
+			"test pins is gone", keysOf(props))
+	}
+	field := string(mustJSON(t, author))
+	for _, seat := range store.ValidFindingSeats {
+		if !strings.Contains(field, seat) {
+			t.Errorf("finding_correct's advertised author-field schema does not name the %q seat:\n%s\n"+
+				"store.ValidFindingSeats has %d members and the field-level text is the vocabulary a "+
+				"schema-guided client reads — a seat missing HERE is a seat that cannot label its correction, "+
+				"whatever the handler accepts. The field text has to be composed from the shared slice the way "+
+				"the description and the refusal already are, not hand-enumerated beside them",
+				seat, field, len(store.ValidFindingSeats))
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
 // 1 — the append, and what it must not touch
 // ---------------------------------------------------------------------------
 
