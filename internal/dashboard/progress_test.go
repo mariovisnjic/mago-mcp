@@ -105,6 +105,7 @@ func TestReviseBannerNamesDenierAndWhy(t *testing.T) {
 	report(t, st, "security", "fail", "concrete injection hole in lane.go")
 	report(t, st, "validity", "pass", "no findings")
 	report(t, st, "coverage", "pass", "all cases covered")
+	report(t, st, "refuter", "pass", "tried and could not")
 	consolidateStore(t, st, "revise")
 	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix the injection before re-review"); err != nil {
 		t.Fatalf("close revise: %v", err)
@@ -155,7 +156,7 @@ func TestShippedShowsDone(t *testing.T) {
 	ctx := context.Background()
 	advance(t, st, "design", "red", "green")
 	driftPass(t, st)
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range store.ValidCheckers {
 		report(t, st, c, "pass", "no findings")
 	}
 	consolidateStore(t, st, "ship")

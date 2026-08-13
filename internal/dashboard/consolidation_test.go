@@ -25,7 +25,7 @@ func TestConsolidatorChipPendingUntilProposal(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red", "green")
 	driftPass(t, st)
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range store.ValidCheckers {
 		report(t, st, c, "pass", "no findings")
 	}
 	s := New(st)
@@ -47,7 +47,7 @@ func TestConsolidatorChipStaleAfterCodeMoved(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red", "green")
 	driftPass(t, st)
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range store.ValidCheckers {
 		report(t, st, c, "pass", "no findings")
 	}
 	consolidateStore(t, st, "ship")
@@ -76,6 +76,7 @@ func TestConsolidatorChipStaleAfterLateReport(t *testing.T) {
 	}
 	report(t, st, "security", "pass", "no findings")
 	report(t, st, "validity", "pass", "no findings")
+	report(t, st, "refuter", "pass", "tried and could not")
 	consolidateStore(t, st, "ship")
 	report(t, st, "coverage", "fail", "case X uncovered") // the straggler
 	s := New(st)
@@ -96,7 +97,7 @@ func TestFragmentETagChangesOnConsolidation(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red", "green")
 	driftPass(t, st)
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range store.ValidCheckers {
 		report(t, st, c, "pass", "no findings")
 	}
 	s := New(st)

@@ -54,11 +54,12 @@ type NewFinding struct {
 }
 
 // ValidFindingSeats is the set of seats a finding can be raised by, mirroring the
-// CHECK constraint in migrations/0020_findings.sql the way ValidCheckers mirrors
-// its own. Deliberately WIDER than ValidCheckers: 6 of task 83's 21 notes came
-// from the consolidator's own analysis and 2 from the drift seat, and 'author' is
-// the seat of a note raised outside any review round at all.
-var ValidFindingSeats = []string{"security", "validity", "coverage", "drift", "consolidator", "verify", "author"}
+// CHECK constraint in migrations/0024_refuter_seat.sql the way ValidCheckers
+// mirrors its own. Deliberately WIDER than ValidCheckers: 6 of task 83's 21 notes
+// came from the consolidator's own analysis and 2 from the drift seat, and
+// 'author' is the seat of a note raised outside any review round at all. The
+// refuter (task 114) is a checker seat, so its findings carry its own name.
+var ValidFindingSeats = []string{"security", "validity", "coverage", "refuter", "drift", "consolidator", "verify", "author"}
 
 // IsValidFindingSeat reports whether s is a seat a finding can be raised by.
 func IsValidFindingSeat(s string) bool { return slices.Contains(ValidFindingSeats, s) }

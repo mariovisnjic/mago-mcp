@@ -13,19 +13,20 @@ import (
 // reviewReportInput is the argument schema for review_report.
 type reviewReportInput struct {
 	TaskID  int64  `json:"task_id" jsonschema:"id of the task under review"`
-	Checker string `json:"checker" jsonschema:"which checker this report is from: security | validity | coverage"`
+	Checker string `json:"checker" jsonschema:"which checker this report is from: security | validity | coverage | refuter (the adversarial seat: 'this code has a bug; find it')"`
 	Verdict string `json:"verdict" jsonschema:"the checker's verdict: pass | fail"`
 	Report  string `json:"report" jsonschema:"the checker's full report, verbatim — findings, or an explicit 'no findings'"`
 }
 
 // reviewReport records one checker's report for the task's current review
-// round. The closing step spawns the three checkers (security, validity,
-// coverage against the task's brief), collects their reports, and records
-// each here verbatim before deciding the round with review_close.
+// round. The closing step spawns the roster's checkers — security, validity,
+// coverage (against the task's brief), and the refuter (adversarial: "this
+// code has a bug; find it") — collects their reports, and records each here
+// verbatim before deciding the round with review_close.
 func (h *handlers) reviewReport(ctx context.Context, _ *mcp.CallToolRequest, in reviewReportInput) (*mcp.CallToolResult, any, error) {
 	checker := strings.TrimSpace(in.Checker)
 	if !store.IsValidChecker(checker) {
-		return reply.Emit(reply.Fail("invalid-argument", "use checker security, validity, or coverage", "unknown checker: "+truncEcho(checker)))
+		return reply.Emit(reply.Fail("invalid-argument", "use checker security, validity, coverage, or refuter", "unknown checker: "+truncEcho(checker)))
 	}
 	verdict := strings.TrimSpace(in.Verdict)
 	if !store.IsValidVerdict(verdict) {

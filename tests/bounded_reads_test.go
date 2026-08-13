@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -259,7 +260,7 @@ func twoRoundsOneHead(t *testing.T, cs *mcp.ClientSession, id float64) {
 	toGreen(t, cs, id)
 	driftPass(t, cs, id)
 
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range store.ValidCheckers {
 		env := callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": id, "checker": c, "verdict": "pass", "report": "round 1 report from " + c})
 		if env["ok"] != true {
@@ -274,7 +275,7 @@ func twoRoundsOneHead(t *testing.T, cs *mcp.ClientSession, id float64) {
 	}
 
 	// Round 2 at the SAME head. Not duplicates — the round moved, the head did not.
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range store.ValidCheckers {
 		env := callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": id, "checker": c, "verdict": "pass", "report": "round 2 report from " + c})
 		if env["ok"] != true {
@@ -295,7 +296,7 @@ func twoRoundsOneHead(t *testing.T, cs *mcp.ClientSession, id float64) {
 // same-head kind: a drift fail and a verify fail re-run at the CURRENT head
 // (superseded without the head moving), and a docs-only scope declaration left
 // behind at the OLD head — whose staleness widens the required roster back to
-// all three checkers (store/scope.go requiredRoster's fail-safe).
+// the full ValidCheckers (store/scope.go requiredRoster's fail-safe).
 //
 // One body carries an em-dash on purpose. Every other fixture in the suite is
 // pure ASCII, and over ASCII SQLite's LENGTH(col) equals LENGTH(CAST(col AS
@@ -344,8 +345,8 @@ func headMovedRounds(t *testing.T, cs *mcp.ClientSession, id float64) {
 	callEnvelope(t, cs, "verify", map[string]any{
 		"task_id": id, "tier": "static", "evidence": "suite green at head 2", "residual": "none", "verdict": "pass"})
 
-	// No scope is declared at the new head, so round 2 owes all three reports.
-	for _, c := range []string{"security", "validity", "coverage"} {
+	// No scope is declared at the new head, so round 2 owes the full roster.
+	for _, c := range store.ValidCheckers {
 		env := callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": id, "checker": c, "verdict": "pass", "report": "round 2 report from " + c + " at head 2"})
 		if env["ok"] != true {
@@ -461,8 +462,8 @@ func TestTaskReadOperativeKeepsLastClosedRoundsReports(t *testing.T) {
 			"in-progress round, which is empty at rest — operative_round is the highest round " +
 			"with a report at stage_head")
 	}
-	if len(got) != 3 {
-		t.Fatalf("review_reports = %v, want the 3 reports of round 2", got)
+	if len(got) != len(store.ValidCheckers) {
+		t.Fatalf("review_reports = %v, want round 2's full-roster reports", got)
 	}
 	for _, r := range got {
 		if !strings.HasPrefix(r, "round 2 report from ") {
@@ -520,9 +521,9 @@ func TestTaskReadOperativeRoundIsTheFreshRoundMidReview(t *testing.T) {
 		}
 	}
 
-	// All eight rows share one head, so under full only the round separates them.
+	// All ten rows share one head, so under full only the round separates them.
 	if f := flags(t, readAt(t, cs, 1, "full"), "review_reports"); !sameBools(f,
-		false, false, false, false, false, false, true, true) {
+		false, false, false, false, false, false, false, false, true, true) {
 		t.Errorf("full review_reports operative flags = %v, want only round 3's two rows true", f)
 	}
 }
@@ -576,10 +577,10 @@ func TestTaskReadOperativeRoundFallsBackWhenTheHeadJustMoved(t *testing.T) {
 		t.Errorf("shipped_at_head = %v, want false after the move", env["shipped_at_head"])
 	}
 
-	// detail=full loses nothing: all six reports come back, every one flagged
+	// detail=full loses nothing: all eight reports come back, every one flagged
 	// non-operative.
 	full := readAt(t, cs, 1, "full")
-	if f := flags(t, full, "review_reports"); !sameBools(f, false, false, false, false, false, false) {
+	if f := flags(t, full, "review_reports"); !sameBools(f, false, false, false, false, false, false, false, false) {
 		t.Errorf("full review_reports operative flags = %v, want all false", f)
 	}
 	if f := flags(t, full, "review_consolidations"); !sameBools(f, false, false) {
@@ -589,8 +590,8 @@ func TestTaskReadOperativeRoundFallsBackWhenTheHeadJustMoved(t *testing.T) {
 
 // TestTaskReadReportsNeedRoundAndHead pins the report predicate's ROUND half.
 // Two closed rounds share one stage head here, so a "current head" filter
-// alone returns both rounds' reports — six rows where two of the round's three
-// checkers are the same seats reporting twice.
+// alone returns both rounds' reports — eight rows where every seat of the
+// round's roster reports twice.
 func TestTaskReadReportsNeedRoundAndHead(t *testing.T) {
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
@@ -599,22 +600,22 @@ func TestTaskReadReportsNeedRoundAndHead(t *testing.T) {
 	full := readAt(t, cs, 1, "full")
 	head := num(t, full, "stage_head")
 	rows := rowsOf(t, full, "review_reports")
-	if len(rows) != 6 {
-		t.Fatalf("full review_reports = %d rows, want 6 (3 per round, both at one head)", len(rows))
+	if len(rows) != 8 {
+		t.Fatalf("full review_reports = %d rows, want 8 (4 per round, both at one head)", len(rows))
 	}
 	for i, row := range rows {
 		if h := num(t, row, "stage_log_id"); h != head {
 			t.Fatalf("review_reports[%d].stage_log_id = %v, want the fixture's single head %v", i, h, head)
 		}
 	}
-	if f := flags(t, full, "review_reports"); !sameBools(f, false, false, false, true, true, true) {
-		t.Errorf("review_reports operative flags = %v, want [false false false true true true]: "+
+	if f := flags(t, full, "review_reports"); !sameBools(f, false, false, false, false, true, true, true, true) {
+		t.Errorf("review_reports operative flags = %v, want round 1's four false then round 2's four true: "+
 			"round 1's rows sit at the CURRENT head and are still superseded — the predicate is round AND head", f)
 	}
 
 	op := readAt(t, cs, 1, "operative")
-	if got := strsOf(t, op, "review_reports", "report"); len(got) != 3 {
-		t.Errorf("operative review_reports = %v, want only round 2's 3 reports", got)
+	if got := strsOf(t, op, "review_reports", "report"); len(got) != 4 {
+		t.Errorf("operative review_reports = %v, want only round 2's 4 reports", got)
 	}
 }
 
@@ -635,20 +636,20 @@ func TestTaskReadReportsNeedHeadNotJustRound(t *testing.T) {
 		t.Errorf("operative_round = %v, want 2", r)
 	}
 	rows := rowsOf(t, full, "review_reports")
-	if len(rows) != 4 {
-		t.Fatalf("full review_reports = %d rows, want 4 (1 in round 1 at head 1, 3 in round 2 at head 2)", len(rows))
+	if len(rows) != 5 {
+		t.Fatalf("full review_reports = %d rows, want 5 (1 in round 1 at head 1, 4 in round 2 at head 2)", len(rows))
 	}
 	if h := num(t, rows[0], "stage_log_id"); h == head {
 		t.Fatalf("round 1's report should be pinned to the OLD head, got the current head %v", h)
 	}
-	if f := flags(t, full, "review_reports"); !sameBools(f, false, true, true, true) {
-		t.Errorf("review_reports operative flags = %v, want [false true true true]", f)
+	if f := flags(t, full, "review_reports"); !sameBools(f, false, true, true, true, true) {
+		t.Errorf("review_reports operative flags = %v, want [false true true true true]", f)
 	}
 
 	op := readAt(t, cs, 1, "operative")
 	got := strsOf(t, op, "review_reports", "report")
-	if len(got) != 3 {
-		t.Fatalf("operative review_reports = %v, want round 2's 3 reports at the current head", got)
+	if len(got) != 4 {
+		t.Fatalf("operative review_reports = %v, want round 2's 4 reports at the current head", got)
 	}
 	for _, r := range got {
 		if !strings.HasSuffix(r, "at head 2") {
@@ -766,7 +767,7 @@ func TestTaskReadStaleScopeWidensRequiredRoster(t *testing.T) {
 		t.Errorf("review_scopes operative flags = %v, want [false] — it was declared at the old head", f)
 	}
 
-	want := []string{"security", "validity", "coverage"}
+	want := store.ValidCheckers
 	if got := strList(t, full, "required_roster"); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("required_roster = %v, want %v: a STALE scope widens the roster, it does not remove it", got, want)
 	}

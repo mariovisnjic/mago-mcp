@@ -30,6 +30,8 @@ func TestReviewScopeCarriesForwardFailedSeat(t *testing.T) {
 		"task_id": 1, "checker": "validity", "verdict": "pass", "report": "no findings"})
 	callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "coverage", "verdict": "fail", "report": "criterion 3 uncovered"})
+	callEnvelope(t, cs, "review_report", map[string]any{
+		"task_id": 1, "checker": "refuter", "verdict": "pass", "report": "tried and could not"})
 	callEnvelope(t, cs, "review_consolidate", map[string]any{
 		"task_id": 1, "proposal": "revise", "report": "coverage failed"})
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
@@ -67,7 +69,7 @@ func TestReviewScopeRoundDeltaNarrows(t *testing.T) {
 	// carry-forward, so round 2's roster is the delta's class alone).
 	big := "120\t40\tinternal/store/store.go\n80\t10\tinternal/tools/lane.go\n30\t5\tinternal/dashboard/dashboard.go"
 	callEnvelope(t, cs, "review_scope", map[string]any{"task_id": 1, "numstat": big})
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range []string{"security", "validity", "coverage", "refuter"} {
 		callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": c, "verdict": "pass", "report": "no findings"})
 	}
@@ -86,7 +88,7 @@ func TestReviewScopeRoundDeltaNarrows(t *testing.T) {
 		t.Fatalf("round-2 small delta over a large cumulative: want class small (delta-derived), got %v", scope)
 	}
 	roster, _ := scope["roster"].([]any)
-	if len(roster) != 2 || roster[0] != "security" || roster[1] != "validity" {
-		t.Fatalf("round-2 roster = %v, want [security validity] (the delta's class)", scope["roster"])
+	if len(roster) != 3 || roster[0] != "security" || roster[1] != "validity" || roster[2] != "refuter" {
+		t.Fatalf("round-2 roster = %v, want [security validity refuter] (the delta's class)", scope["roster"])
 	}
 }

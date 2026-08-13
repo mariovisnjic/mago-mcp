@@ -23,7 +23,7 @@ const maxHandleBytes = 512
 // dispatchOpenInput is the argument schema for dispatch_open.
 type dispatchOpenInput struct {
 	TaskID int64  `json:"task_id" jsonschema:"id of the task the subagent works on"`
-	Label  string `json:"label" jsonschema:"a short label (max 200 bytes) for the dispatched subagent — e.g. investigate, tdd-red, green, review:security, review:validity, review:coverage, consolidator"`
+	Label  string `json:"label" jsonschema:"a short label (max 200 bytes) for the dispatched subagent — e.g. investigate, tdd-red, green, review:security, review:validity, review:coverage, review:refuter, consolidator"`
 	Handle string `json:"handle,omitempty" jsonschema:"OPTIONAL opaque agent handle (max 512 bytes) to resume this subagent with later — whatever token the lead's harness returns at spawn (a Claude Code Agent id, a tmux target, a UUID). Stored verbatim and never parsed; omit it when the lead cannot resume. Read it back with dispatch_list after a compaction."`
 }
 

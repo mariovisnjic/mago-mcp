@@ -4,11 +4,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // These tests define the consolidator seat (step 12): once every required
-// checker of the round has reported, a fourth agent reads the verbatim
+// checker of the round has reported, an independent reader reads the verbatim
 // reports, applies the FP screen, and records a proposed decision with
 // review_consolidate. review_close is refused until the current round has a
 // consolidation at the current stage head, and the close reply carries the
@@ -18,7 +19,7 @@ import (
 // at the current head — the state consolidation scenarios start from.
 func allReports(t *testing.T, cs *mcp.ClientSession, id float64) {
 	t.Helper()
-	for _, checker := range []string{"security", "validity", "coverage"} {
+	for _, checker := range store.ValidCheckers {
 		env := callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": id, "checker": checker, "verdict": "pass", "report": "no findings"})
 		if env["ok"] != true {
@@ -245,10 +246,10 @@ func TestLateReportSupersedesConsolidation(t *testing.T) {
 	toGreen(t, cs, 1)
 	driftPass(t, cs, 1)
 
-	// Small scope: the roster is security + validity only.
+	// Small scope: the roster is security + validity + refuter — no coverage.
 	callEnvelope(t, cs, "review_scope", map[string]any{
 		"task_id": 1, "numstat": "3\t1\tinternal/store/store.go"})
-	for _, c := range []string{"security", "validity"} {
+	for _, c := range []string{"security", "validity", "refuter"} {
 		callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": c, "verdict": "pass", "report": "no findings"})
 	}

@@ -4,14 +4,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // These tests define the review gate that closes a task: after green, a
-// closing step spawns three checkers — security, validity, coverage (against
-// the task's brief) — records each report with review_report, then records a
-// ship/revise decision with review_close. Completion requires the latest
-// decision to be 'ship'. Written before the implementation, per the workflow.
+// closing step spawns the roster's checkers — security, validity, coverage
+// (against the task's brief), and the adversarial refuter — records each
+// report with review_report, then records a ship/revise decision with
+// review_close. Completion requires the latest decision to be 'ship'.
+// Written before the implementation, per the workflow.
 
 // toGreen opens the task's lane (the enforced first step) and walks it
 // through the TDD stages so review can start.
@@ -45,13 +47,14 @@ func verifyPass(t *testing.T, cs *mcp.ClientSession, id float64) {
 	}
 }
 
-// reviewAndShip records a passing report from every checker, the
-// consolidator's proposal, and closes the round with ship — the happy close
-// protocol other tests reuse.
+// reviewAndShip records a passing report from every checker (the full
+// fail-safe roster — store.ValidCheckers, so a widened roster is picked up
+// here once, not in every caller), the consolidator's proposal, and closes
+// the round with ship — the happy close protocol other tests reuse.
 func reviewAndShip(t *testing.T, cs *mcp.ClientSession, id float64) {
 	t.Helper()
 	driftPass(t, cs, id)
-	for _, checker := range []string{"security", "validity", "coverage"} {
+	for _, checker := range store.ValidCheckers {
 		env := callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": id, "checker": checker, "verdict": "pass", "report": "no findings"})
 		if env["ok"] != true {
@@ -65,7 +68,7 @@ func reviewAndShip(t *testing.T, cs *mcp.ClientSession, id float64) {
 	}
 	verifyPass(t, cs, id)
 	env = callEnvelope(t, cs, "review_close", map[string]any{
-		"task_id": id, "decision": "ship", "notes": "all three checkers pass"})
+		"task_id": id, "decision": "ship", "notes": "every roster checker passes"})
 	if env["ok"] != true {
 		t.Fatalf("review_close not ok: %v", env)
 	}
@@ -177,6 +180,8 @@ func TestReviseBlocksThenFreshRoundShips(t *testing.T) {
 	}
 	callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "coverage", "verdict": "fail", "report": "edge case from brief not covered"})
+	callEnvelope(t, cs, "review_report", map[string]any{
+		"task_id": 1, "checker": "refuter", "verdict": "pass", "report": "tried and could not"})
 	callEnvelope(t, cs, "review_consolidate", map[string]any{
 		"task_id": 1, "proposal": "revise", "report": "coverage's finding survives the FP screen"})
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
@@ -241,7 +246,7 @@ func TestShipOverFailNeedsNotes(t *testing.T) {
 	driftPass(t, cs, 1)
 	callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "security", "verdict": "fail", "report": "finding: X"})
-	for _, c := range []string{"validity", "coverage"} {
+	for _, c := range []string{"validity", "coverage", "refuter"} {
 		callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": c, "verdict": "pass", "report": "no findings"})
 	}
@@ -303,7 +308,7 @@ func TestStaleReportsBlockClose(t *testing.T) {
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
 	driftPass(t, cs, 1)
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range store.ValidCheckers {
 		callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": c, "verdict": "pass", "report": "reviewed v1"})
 	}
@@ -320,7 +325,7 @@ func TestStaleReportsBlockClose(t *testing.T) {
 
 	// The same checkers re-report on the current code — the stale rows don't
 	// block re-recording, they're simply no longer the round's reports.
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range store.ValidCheckers {
 		env := callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": c, "verdict": "pass", "report": "reviewed v2"})
 		if env["ok"] != true {
@@ -348,8 +353,8 @@ func TestTaskReadShowsReviewLog(t *testing.T) {
 
 	read := callEnvelope(t, cs, "task_read", map[string]any{"task_id": 1})
 	reports, ok := read["review_reports"].([]any)
-	if !ok || len(reports) != 3 {
-		t.Fatalf("review_reports = %v, want 3 entries", read["review_reports"])
+	if !ok || len(reports) != len(store.ValidCheckers) {
+		t.Fatalf("review_reports = %v, want one entry per roster checker", read["review_reports"])
 	}
 	first := reports[0].(map[string]any)
 	if first["round"].(float64) != 1 || first["report"] != "no findings" {

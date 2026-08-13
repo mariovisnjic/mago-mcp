@@ -126,11 +126,14 @@ func TestScopeTriggerHonorsLeafRoster(t *testing.T) {
 		t.Fatalf("decision missing coverage: err = %v, want the review-gate refusal", err)
 	}
 
-	// validity + coverage satisfy a leaf round — no security seat needed —
-	// for the consolidation (whose trigger walks the same reduced roster)
-	// and then, straight into the table, for the decision.
+	// validity + coverage + refuter satisfy a leaf round — no security seat
+	// needed — for the consolidation (whose trigger walks the same reduced
+	// roster) and then, straight into the table, for the decision.
 	if _, _, err := st.RecordReview(ctx, 1, "coverage", "pass", "brief covered"); err != nil {
 		t.Fatalf("record coverage report: %v", err)
+	}
+	if _, _, err := st.RecordReview(ctx, 1, "refuter", "pass", "tried and could not"); err != nil {
+		t.Fatalf("record refuter report: %v", err)
 	}
 	if _, _, err := st.RecordConsolidation(ctx, 1, "ship", "leaf roster clean"); err != nil {
 		t.Fatalf("consolidation over a satisfied leaf roster should land: %v", err)

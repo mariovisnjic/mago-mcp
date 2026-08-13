@@ -20,8 +20,8 @@ type driftCheckInput struct {
 // driftCheck records the cheap post-green pass that gates the review round:
 // criteria coverage vs the brief, scope, test fidelity. Review reports are
 // refused until the current stage head has a passing drift check, so the
-// three checkers' effort is never spent on drifted code. A re-run at the
-// same head supersedes — the newest verdict is what gates.
+// checkers' effort is never spent on drifted code. A re-run at the same head
+// supersedes — the newest verdict is what gates.
 func (h *handlers) driftCheck(ctx context.Context, _ *mcp.CallToolRequest, in driftCheckInput) (*mcp.CallToolResult, any, error) {
 	verdict := strings.TrimSpace(in.Verdict)
 	if !store.IsValidVerdict(verdict) {
@@ -47,7 +47,7 @@ func (h *handlers) driftCheck(ctx context.Context, _ *mcp.CallToolRequest, in dr
 		return reply.Emit(dbFail(err))
 	}
 
-	next := "drift pass — spawn the three checker agents (security, validity, coverage) and record each with review_report"
+	next := "drift pass — spawn the roster's checker agents (security, validity, coverage, and the refuter with its adversarial framing: 'this code has a bug; find it') and record each with review_report"
 	if verdict == "fail" {
 		next = "drift fail — fix the drift (a fresh red→green cycle if code changes), then re-run drift_check"
 	}

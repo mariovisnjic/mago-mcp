@@ -345,17 +345,17 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_scope",
-		Description: "Declare the lane diff's shape (verbatim `git diff --numstat --no-renames` output; optionally the matching `git diff --name-status --no-renames` as name_status) and get back the derived checker roster for the round: docs-only → coverage; small code diff → security + validity; additions-only code diff proven by name_status → validity + coverage (leaf); else all three. Recorded at the current stage head; no declaration means the full roster.",
+		Description: "Declare the lane diff's shape (verbatim `git diff --numstat --no-renames` output; optionally the matching `git diff --name-status --no-renames` as name_status) and get back the derived checker roster for the round: docs-only → coverage; small code diff → security + validity + refuter; additions-only code diff proven by name_status → validity + coverage + refuter (leaf); else all four. The refuter — the adversarial red-team seat — joins every roster containing a code seat; a docs-only round has no code to refute. Recorded at the current stage head; no declaration means the full roster.",
 	}, h.reviewScope)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_report",
-		Description: "Record one checker's review report (verbatim) for the task's current review round: security, validity, or coverage (vs the task's brief). Review starts once the task is green and the current code has a passing drift_check.",
+		Description: "Record one checker's review report (verbatim) for the task's current review round: security, validity, coverage (vs the task's brief), or refuter (the adversarial seat, spawned with 'this code has a bug; find it' — a fail means it narrated a concrete failure, a pass means it tried and could not). Review starts once the task is green and the current code has a passing drift_check.",
 	}, h.reviewReport)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_consolidate",
-		Description: "Record the consolidator seat's output for the current round: after every required checker reported, a fourth agent reads the verbatim reports (task_read returns them), applies the FP screen, and proposes the closing decision (ship|revise). review_close is refused until this is the round's last word — a stage move or any later report voids it.",
+		Description: "Record the consolidator seat's output for the current round: after every required checker reported, an independent reader reads the verbatim reports (task_read returns them), applies the FP screen, and proposes the closing decision (ship|revise). review_close is refused until this is the round's last word — a stage move or any later report voids it.",
 	}, h.reviewConsolidate)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -365,7 +365,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_close",
-		Description: "Close the current review round with a decision once every required checker reported (the review_scope roster; all three when none was declared) and the consolidator's proposal is recorded (review_consolidate): 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after).",
+		Description: "Close the current review round with a decision once every required checker reported (the review_scope roster; all four when none was declared) and the consolidator's proposal is recorded (review_consolidate): 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after).",
 	}, h.reviewClose)
 
 	// The findings surface. finding_record's description and InputSchema are both

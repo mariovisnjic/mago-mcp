@@ -114,7 +114,7 @@ func multibyteEverything(t *testing.T, cs *mcp.ClientSession, id float64) {
 		t.Fatalf("review_scope not ok: %v", env)
 	}
 
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range []string{"security", "validity", "coverage", "refuter"} {
 		env := callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": id, "checker": c, "verdict": "pass",
 			"report": c + " read the diff " + emDash + " no finding survives the false-positive screen"})

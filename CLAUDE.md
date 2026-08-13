@@ -97,8 +97,8 @@ always-visible home for the lane link; chat replies stay the fallback.
   | investigate | resume | single agent, no independence stakes |
   | tdd-red author | resume | re-authoring after scope grows benefits from context |
   | implementer (green) | resume | it is the author; warm context is the point |
-  | security / validity / coverage — targeted re-review of a fix to a finding the SAME seat raised | resume | "did my concern get addressed?" is the warm-context question — checking a named fix, not forming a fresh verdict |
-  | security / validity / coverage — a brand-new round after `revise` where the diff moved broadly | cold | a fresh read beats a verdict-anchored report when the whole change moved |
+  | security / validity / coverage / refuter — targeted re-review of a fix to a finding the SAME seat raised | resume | "did my concern get addressed?" is the warm-context question — checking a named fix, not forming a fresh verdict |
+  | security / validity / coverage / refuter — a brand-new round after `revise` where the diff moved broadly | cold | a fresh read beats a verdict-anchored report when the whole change moved; for the refuter the case is stronger still — an adversary that already "tried and could not" carries a pass-anchored prior into the next round, and fresh eyes are the seat's whole point |
   | consolidator | cold across rounds; resume only for an in-round re-run | this is the "independent reader, not the author, weighs findings" seat: across rounds it would carry its prior ship/revise proposal (the anchoring the rule prevents); within one round, re-reading the same pile is the same synthesis, not a new verdict |
 
 - The dashboard while a subagent runs: the live git-diff is the in-flight
@@ -134,10 +134,12 @@ always-visible home for the lane link; chat replies stay the fallback.
      task 83, 79% of the added lines — 1,639 of 2,078 across 3 new files — were
      invisible until `git add -A`). The server derives and records
      the round's roster: docs-only → coverage; small code diff → security +
-     validity; additions-only code diff (declare
+     validity + refuter; additions-only code diff (declare
      `git diff --name-status --no-renames main` too; ≤ 3 new files, ≤ 200
-     added lines) → validity + coverage; anything else (binary included) →
-     all three. No declaration means all three. On a **re-round** (round ≥ 2,
+     added lines) → validity + coverage + refuter; anything else (binary
+     included) → all four. The refuter joins every roster containing a code
+     seat; a docs-only round has no code to refute. No declaration means all
+     four. On a **re-round** (round ≥ 2,
      after a `review_close(revise)`), ALSO paste the round DELTA — the verbatim
      `git diff --numstat --no-renames <prev-round-commit>` (and its
      `--name-status`) as `delta_numstat` / `delta_name_status` — so the roster
@@ -168,7 +170,12 @@ always-visible home for the lane link; chat replies stay the fallback.
      (correctness, transactions, migrations, idioms), **coverage** (does the
      implementation cover every case in the task's `brief` — the initial ask
      or ticket text passed to `task_create`, plus any `task_amend_brief`
-     addenda; `task_read` returns the composed brief).
+     addenda; `task_read` returns the composed brief), and — on every roster
+     containing a code seat — the **refuter**, spawned with a purely
+     adversarial framing: "this code has a bug; your job is to find it". The
+     refuter is a red-team pass over the lane's diff hunting for a concrete
+     failure the lens seats' domain framing might miss; a `fail` means it
+     found and narrated one, a `pass` means it tried and could not.
   4. Record each report verbatim with `review_report` (verdict pass/fail).
   5. Consolidate — a reader applies the false-positive screen over the round's
      verbatim reports (`task_read` returns them) and proposes the decision,
@@ -205,9 +212,11 @@ always-visible home for the lane link; chat replies stay the fallback.
   a finding must be narratable as a concrete failure ("X happens, then Y
   breaks") with a file:line citation, verified by reading the code — vague
   unease, style preferences the sibling code doesn't follow either, and
-  paraphrased claims are dropped by the checker itself. Exception: the
-  security checker never self-drops — it reports everything ranked and the
-  consolidator triages.
+  paraphrased claims are dropped by the checker itself. The refuter obeys this
+  same discipline — its adversarial framing changes what it hunts, not the
+  evidence bar. Exception: the security checker never self-drops — it reports
+  everything ranked and the consolidator triages; that exception stays the
+  security seat's alone.
 - Latent-finding triage (the consolidator's ship-vs-revise line): once a
   finding survives the screen (it is a real, verified failure), decide by where
   it fails. A finding reachable by VALID input — input that honours the task's

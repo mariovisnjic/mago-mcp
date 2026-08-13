@@ -30,12 +30,12 @@ func TestDeriveScopeRound1Unchanged(t *testing.T) {
 		wantRoster []string
 	}{
 		{"docs-only", "2\t1\tREADME.md", "", "docs-only", []string{"coverage"}},
-		{"small", "3\t1\tinternal/store/store.go", "", "small", []string{"security", "validity"}},
-		{"leaf", "112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go", "leaf", []string{"validity", "coverage"}},
+		{"small", "3\t1\tinternal/store/store.go", "", "small", []string{"security", "validity", "refuter"}},
+		{"leaf", "112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go", "leaf", []string{"validity", "coverage", "refuter"}},
 		{
 			"full",
 			"120\t40\tinternal/store/store.go\n80\t10\tinternal/tools/lane.go\n30\t5\tinternal/dashboard/dashboard.go",
-			"", "full", []string{"security", "validity", "coverage"},
+			"", "full", []string{"security", "validity", "coverage", "refuter"},
 		},
 	}
 	for _, tc := range cases {
@@ -74,8 +74,8 @@ func TestDeriveScopeDeltaNarrows(t *testing.T) {
 	if class != "small" {
 		t.Errorf("class = %q, want small — the roster derives from the DELTA, not the cumulative", class)
 	}
-	if !slices.Equal(roster, []string{"security", "validity"}) {
-		t.Errorf("roster = %v, want [security validity] (the delta's class)", roster)
+	if !slices.Equal(roster, []string{"security", "validity", "refuter"}) {
+		t.Errorf("roster = %v, want [security validity refuter] (the delta's class)", roster)
 	}
 }
 
@@ -114,8 +114,8 @@ func TestDeriveScopeEmptyDeltaKeepsCumulative(t *testing.T) {
 	if len(roster) == 0 {
 		t.Fatalf("empty delta produced an EMPTY roster — criterion 6: a round with no delta keeps the cumulative's roster, never []")
 	}
-	if !slices.Equal(roster, []string{"security", "validity"}) {
-		t.Errorf("roster = %v, want the cumulative's [security validity]", roster)
+	if !slices.Equal(roster, []string{"security", "validity", "refuter"}) {
+		t.Errorf("roster = %v, want the cumulative's [security validity refuter]", roster)
 	}
 	_ = class
 }
@@ -159,6 +159,9 @@ func revisedRoundCoverageFailed(t *testing.T) *Store {
 	if _, _, err := st.RecordReview(ctx, 1, "coverage", "fail", "criterion 3 uncovered"); err != nil {
 		t.Fatalf("coverage report: %v", err)
 	}
+	if _, _, err := st.RecordReview(ctx, 1, "refuter", "pass", "tried and could not"); err != nil {
+		t.Fatalf("refuter report: %v", err)
+	}
 	if _, _, err := st.RecordConsolidation(ctx, 1, "revise", "coverage failed — fix and re-review"); err != nil {
 		t.Fatalf("consolidation: %v", err)
 	}
@@ -200,8 +203,8 @@ func TestRecordScopeAllPassRoundDoesNotWiden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("record round-2 scope: %v", err)
 	}
-	if !slices.Equal(sc.Roster, []string{"security", "validity"}) {
-		t.Errorf("round-2 roster = %v, want [security validity] — an all-pass round widens by nothing", sc.Roster)
+	if !slices.Equal(sc.Roster, []string{"security", "validity", "refuter"}) {
+		t.Errorf("round-2 roster = %v, want [security validity refuter] — an all-pass round widens by nothing", sc.Roster)
 	}
 }
 
@@ -222,11 +225,11 @@ func TestScopeTriggerHonorsCarriedForwardRoster(t *testing.T) {
 		t.Fatalf("record round-2 scope: %v", err)
 	}
 	if !slices.Equal(sc.Roster, ValidCheckers) {
-		t.Fatalf("round-2 roster = %v, want all three (coverage carried) for the trigger to enforce", sc.Roster)
+		t.Fatalf("round-2 roster = %v, want the full roster (coverage carried) for the trigger to enforce", sc.Roster)
 	}
 
-	// Round-2 reports for security + validity only — coverage still missing.
-	for _, c := range []string{"security", "validity"} {
+	// Round-2 reports for security + validity + refuter — coverage still missing.
+	for _, c := range []string{"security", "validity", "refuter"} {
 		if _, _, err := st.RecordReview(ctx, 1, c, "pass", "no findings"); err != nil {
 			t.Fatalf("round-2 %s report: %v", c, err)
 		}

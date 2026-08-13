@@ -70,9 +70,12 @@ var ErrTaskClosed = errors.New("task is closed")
 var ErrNoLane = errors.New("task has no open lane")
 
 // ValidCheckers is the review roster, mirroring the CHECK constraint in
-// migrations/0004_review.sql: security, technical validity, and coverage of
-// the task's brief. Order here is the order missing checkers are reported in.
-var ValidCheckers = []string{"security", "validity", "coverage"}
+// migrations/0024_refuter_seat.sql: security, technical validity, coverage of
+// the task's brief, and the refuter — the purely adversarial seat ("this code
+// has a bug; find it") that joins every roster containing a code seat.
+// Refuter comes LAST deliberately: order here is the order missing checkers
+// are reported in, and the lens seats keep their places.
+var ValidCheckers = []string{"security", "validity", "coverage", "refuter"}
 
 // IsValidChecker reports whether s is a known review checker.
 func IsValidChecker(s string) bool { return slices.Contains(ValidCheckers, s) }

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -71,7 +72,7 @@ func TestReviewCloseShipSaysCompletionUnlocked(t *testing.T) {
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
 	driftPass(t, cs, 1)
-	for _, checker := range []string{"security", "validity", "coverage"} {
+	for _, checker := range store.ValidCheckers {
 		env := callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": checker, "verdict": "pass", "report": "no findings"})
 		if env["ok"] != true {

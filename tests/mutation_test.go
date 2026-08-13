@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -390,7 +391,7 @@ func TestMutationSurvivorDoesNotGateShipOrCompletion(t *testing.T) {
 	openMutation(t, cs, 1, "M5", 1, "survived", nil)
 
 	driftPass(t, cs, 1)
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range store.ValidCheckers {
 		callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": c, "verdict": "pass", "report": "no findings from " + c})
 	}

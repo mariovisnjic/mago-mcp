@@ -79,7 +79,7 @@ func TestDecisionTriggerRefusesSupersededConsolidation(t *testing.T) {
 	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", ""); err != nil {
 		t.Fatalf("record small scope: %v", err)
 	}
-	for _, c := range []string{"security", "validity"} {
+	for _, c := range []string{"security", "validity", "refuter"} {
 		if _, _, err := st.RecordReview(ctx, 1, c, "pass", "no findings"); err != nil {
 			t.Fatalf("record %s: %v", c, err)
 		}

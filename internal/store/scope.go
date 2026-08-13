@@ -106,14 +106,19 @@ func isDocsPath(p string) bool {
 //	docs-only — every path is docs: {coverage}; there is no code surface, and
 //	            what remains to judge is the text against the ask.
 //	small     — code, but ≤ smallMaxFiles files and ≤ smallMaxLines changed
-//	            lines: {security, validity}; the drift check (step 10) already
-//	            screened criteria coverage for a diff this size.
+//	            lines: {security, validity, refuter}; the drift check (step 10)
+//	            already screened criteria coverage for a diff this size.
 //	leaf      — code, additions-only: every name_status entry is A, no
 //	            binaries, ≤ leafMaxFiles files and ≤ leafMaxLines added
-//	            lines: {validity, coverage}.
+//	            lines: {validity, coverage, refuter}.
 //	full      — everything else, binary files included (their size is
 //	            unknowable from numstat, so the conservative class wins):
-//	            all three checkers.
+//	            all four checkers.
+//
+// The refuter — the purely adversarial seat ("this code has a bug; find it")
+// — joins every roster containing a code seat (security or validity): small,
+// leaf and full. A docs-only round has no code to refute, so it stays
+// coverage-only.
 //
 // It also returns the SET of every path the numstat declared — DeriveScope
 // uses it to prove a round delta is a subset of the cumulative before trusting
@@ -205,11 +210,11 @@ func classifyDiff(numstat, nameStatus string) (class string, roster []string, wh
 		return "full", append([]string{}, ValidCheckers...),
 			fmt.Sprintf("%d binary file(s) in the diff — size unknowable from numstat, conservative full roster", binaries), paths, nil
 	case files <= smallMaxFiles && lines <= smallMaxLines:
-		return "small", []string{"security", "validity"},
-			fmt.Sprintf("%d file(s), %d changed line(s) — coverage was already screened by the drift check; security never drops for code", files, lines), paths, nil
+		return "small", []string{"security", "validity", "refuter"},
+			fmt.Sprintf("%d file(s), %d changed line(s) — coverage was already screened by the drift check; security never drops for code; the refuter red-teams every code diff", files, lines), paths, nil
 	case declared && allAdds && files <= leafMaxFiles && added <= leafMaxLines:
-		return "leaf", []string{"validity", "coverage"},
-			fmt.Sprintf("%d added file(s), %d added line(s), additions-only — leaf roster: no existing file touched, validity judges the new code, coverage matches it to the brief", files, added), paths, nil
+		return "leaf", []string{"validity", "coverage", "refuter"},
+			fmt.Sprintf("%d added file(s), %d added line(s), additions-only — leaf roster: no existing file touched, validity judges the new code, coverage matches it to the brief; the refuter red-teams every code diff", files, added), paths, nil
 	default:
 		return "full", append([]string{}, ValidCheckers...),
 			fmt.Sprintf("%d file(s), %d changed line(s) — full roster", files, lines), paths, nil

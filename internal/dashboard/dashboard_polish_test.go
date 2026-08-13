@@ -31,6 +31,7 @@ func TestReviseBannerExcludesSupersededFail(t *testing.T) {
 	report(t, st, "security", "pass", "fixed on the new code")
 	report(t, st, "validity", "pass", "ok")
 	report(t, st, "coverage", "fail", "operative coverage fail")
+	report(t, st, "refuter", "pass", "tried and could not")
 	consolidateStore(t, st, "revise")
 	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix coverage"); err != nil {
 		t.Fatalf("close revise: %v", err)

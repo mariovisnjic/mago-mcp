@@ -218,7 +218,7 @@ func closedRoundsAtOneHead(t *testing.T, cs *mcp.ClientSession, id float64, n in
 	toGreen(t, cs, id)
 	driftPass(t, cs, id)
 	for r := 1; r <= n; r++ {
-		for _, c := range []string{"security", "validity", "coverage"} {
+		for _, c := range store.ValidCheckers {
 			env := callEnvelope(t, cs, "review_report", map[string]any{
 				"task_id": id, "checker": c, "verdict": "pass",
 				"report": fmt.Sprintf("round %d report from %s", r, c)})
@@ -909,7 +909,7 @@ func TestAnOpenFindingBlocksNothing(t *testing.T) {
 	openFinding(t, cs, 1, "open latent note", map[string]any{"round": 1, "class": "latent-note"})
 
 	driftPass(t, cs, 1)
-	for _, c := range []string{"security", "validity", "coverage"} {
+	for _, c := range store.ValidCheckers {
 		callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": c, "verdict": "pass", "report": "no findings from " + c})
 	}
@@ -2290,7 +2290,7 @@ func TestReviseCloseNamesTheRoundsRequiredItems(t *testing.T) {
 
 	round := func(proposal, decision string) map[string]any {
 		t.Helper()
-		for _, c := range []string{"security", "validity", "coverage"} {
+		for _, c := range store.ValidCheckers {
 			callEnvelope(t, cs, "review_report", map[string]any{
 				"task_id": 1, "checker": c, "verdict": "pass", "report": "report from " + c})
 		}
@@ -3128,7 +3128,7 @@ func TestReviseCloseDescribesTheQueryItActuallyNames(t *testing.T) {
 
 	closeRevise := func(r int) map[string]any {
 		t.Helper()
-		for _, c := range []string{"security", "validity", "coverage"} {
+		for _, c := range store.ValidCheckers {
 			callEnvelope(t, cs, "review_report", map[string]any{
 				"task_id": 1, "checker": c, "verdict": "pass", "report": fmt.Sprintf("round %d report from %s", r, c)})
 		}

@@ -78,27 +78,29 @@ func TestReviewScopeSmallDiff(t *testing.T) {
 		t.Fatalf("small scope: got %v", scope)
 	}
 	roster, _ := scope["roster"].([]any)
-	if len(roster) != 2 || roster[0] != "security" || roster[1] != "validity" {
-		t.Fatalf("small roster = %v, want [security validity]", scope["roster"])
+	if len(roster) != 3 || roster[0] != "security" || roster[1] != "validity" || roster[2] != "refuter" {
+		t.Fatalf("small roster = %v, want [security validity refuter]", scope["roster"])
 	}
 
-	// The missing list follows the roster, not the full trio.
+	// The missing list follows the roster, not the full set.
 	rep := callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "security", "verdict": "pass", "report": "no findings"})
 	missing, _ := rep["missing"].([]any)
-	if len(missing) != 1 || missing[0] != "validity" {
-		t.Fatalf("missing after security = %v, want [validity]", rep["missing"])
+	if len(missing) != 2 || missing[0] != "validity" || missing[1] != "refuter" {
+		t.Fatalf("missing after security = %v, want [validity refuter]", rep["missing"])
 	}
 
 	callEnvelope(t, cs, "review_report", map[string]any{
 		"task_id": 1, "checker": "validity", "verdict": "pass", "report": "no findings"})
+	callEnvelope(t, cs, "review_report", map[string]any{
+		"task_id": 1, "checker": "refuter", "verdict": "pass", "report": "tried and could not"})
 	callEnvelope(t, cs, "review_consolidate", map[string]any{
-		"task_id": 1, "proposal": "ship", "report": "small-diff round; both reports clean"})
+		"task_id": 1, "proposal": "ship", "report": "small-diff round; all roster reports clean"})
 	verifyPass(t, cs, 1)
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "small-diff round"})
 	if closed["ok"] != true {
-		t.Fatalf("small close with security+validity should succeed: %v", closed)
+		t.Fatalf("small close with security+validity+refuter should succeed: %v", closed)
 	}
 	done := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "completed"})
 	if done["ok"] != true {
@@ -195,8 +197,8 @@ func TestExtraReportOutsideRosterAllowed(t *testing.T) {
 		t.Fatalf("extra report outside the roster should be allowed: %v", env)
 	}
 	missing, _ := env["missing"].([]any)
-	if len(missing) != 2 {
-		t.Fatalf("missing should still list the required pair, got %v", env["missing"])
+	if len(missing) != 3 {
+		t.Fatalf("missing should still list the required seats, got %v", env["missing"])
 	}
 }
 
@@ -222,8 +224,8 @@ func TestDocsDirectoryCodeIsNotDocs(t *testing.T) {
 		t.Fatalf("small go file under docs/ should be class small: got %v", scope)
 	}
 	roster, _ := scope["roster"].([]any)
-	if len(roster) != 2 || roster[0] != "security" || roster[1] != "validity" {
-		t.Fatalf("docs-dir code roster = %v, want [security validity]", scope["roster"])
+	if len(roster) != 3 || roster[0] != "security" || roster[1] != "validity" || roster[2] != "refuter" {
+		t.Fatalf("docs-dir code roster = %v, want [security validity refuter]", scope["roster"])
 	}
 }
 
@@ -309,8 +311,8 @@ func TestReviewScopeLeafAdditionsOnly(t *testing.T) {
 		t.Fatalf("additions-only scope: want class leaf, got %v", scope)
 	}
 	roster, _ := scope["roster"].([]any)
-	if len(roster) != 2 || roster[0] != "validity" || roster[1] != "coverage" {
-		t.Fatalf("leaf roster = %v, want [validity coverage]", scope["roster"])
+	if len(roster) != 3 || roster[0] != "validity" || roster[1] != "coverage" || roster[2] != "refuter" {
+		t.Fatalf("leaf roster = %v, want [validity coverage refuter]", scope["roster"])
 	}
 	if why, _ := scope["why"].(string); !strings.Contains(why, "additions-only") {
 		t.Errorf("leaf why should say additions-only, got %q", scope["why"])
@@ -318,7 +320,7 @@ func TestReviewScopeLeafAdditionsOnly(t *testing.T) {
 
 	// The reduced round completes without security.
 	driftPass(t, cs, 1)
-	for _, c := range []string{"validity", "coverage"} {
+	for _, c := range []string{"validity", "coverage", "refuter"} {
 		env := callEnvelope(t, cs, "review_report", map[string]any{
 			"task_id": 1, "checker": c, "verdict": "pass", "report": "no findings"})
 		if env["ok"] != true {
@@ -326,12 +328,12 @@ func TestReviewScopeLeafAdditionsOnly(t *testing.T) {
 		}
 	}
 	callEnvelope(t, cs, "review_consolidate", map[string]any{
-		"task_id": 1, "proposal": "ship", "report": "leaf round; both reports clean"})
+		"task_id": 1, "proposal": "ship", "report": "leaf round; all roster reports clean"})
 	verifyPass(t, cs, 1)
 	closed := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": 1, "decision": "ship", "notes": "leaf round"})
 	if closed["ok"] != true {
-		t.Fatalf("leaf close with validity+coverage should succeed: %v", closed)
+		t.Fatalf("leaf close with validity+coverage+refuter should succeed: %v", closed)
 	}
 	done := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "completed"})
 	if done["ok"] != true {
@@ -383,8 +385,8 @@ func TestReviewScopeLeafRequiresNameStatus(t *testing.T) {
 		t.Fatalf("no name_status: want class full, got %v", scope)
 	}
 	roster, _ := scope["roster"].([]any)
-	if len(roster) != 3 {
-		t.Fatalf("no-name_status roster = %v, want the full trio", scope["roster"])
+	if len(roster) != 4 {
+		t.Fatalf("no-name_status roster = %v, want the full roster", scope["roster"])
 	}
 	if why, _ := scope["why"].(string); !strings.Contains(why, "file(s)") || !strings.Contains(why, "full roster") {
 		t.Errorf("why should keep today's size shape, got %q", scope["why"])
@@ -463,8 +465,8 @@ func TestReviewScopeLeafSmallStaysSmall(t *testing.T) {
 		t.Fatalf("30-line all-A code diff: want class small, got %v", scope)
 	}
 	roster, _ := scope["roster"].([]any)
-	if len(roster) != 2 || roster[0] != "security" || roster[1] != "validity" {
-		t.Fatalf("small roster = %v, want [security validity]", scope["roster"])
+	if len(roster) != 3 || roster[0] != "security" || roster[1] != "validity" || roster[2] != "refuter" {
+		t.Fatalf("small roster = %v, want [security validity refuter]", scope["roster"])
 	}
 }
 
