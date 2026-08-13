@@ -391,3 +391,137 @@ func TestReplyCeilingIsPinned(t *testing.T) {
 		t.Errorf("the 70KB probe reply is %d B marshaled / %d B text — the enforced ceiling is not 32,768 B", rj, tb)
 	}
 }
+
+// TestByteTrimDeadEndNamesTheBlockerAndTheTailIsReachable is round 1's MED-1
+// (finding 67, required): a 30-64 KiB title or citation is ACCEPTED input —
+// tooLong refuses only >64 KiB — and when such a row is NEXT in keyset order,
+// trimPageToBudget drops it, count lands at 0, the cursor is withheld, and
+// every row BEHIND the blocker is unreachable through advertised routes. The
+// count==0 note today offers "its sizes are readable at detail=lean
+// (narrative_bytes)", which is FALSE for a title/citation blocker (lean drops
+// only the narrative — the re-read loops), and it names no row, so the caller
+// can neither finding_resolve the blocker nor hand a cursor past it. Concrete
+// stakes: finding_list(task_id=N, required=true) — the revise-round
+// required-items read — dead-ends before later required findings.
+//
+// The pinned contract: the dead-end reply must (a) NAME the blocking row —
+// its coordinates as the advertised cursor pair (after_task_id=…, after_id=…)
+// plus its per-field sizes (title_bytes/citation_bytes/narrative_bytes) — and
+// (b) offer a remedy true for EVERY trigger field: finding_resolve the named
+// row, or pass the advertised pair to page past it — an EXPLICIT,
+// caller-elected skip, so no structured next_cursor rides the reply (a silent
+// skip is the invariant the trim exists to protect). (b) is proven by taking
+// the route, not by reading it.
+func TestByteTrimDeadEndNamesTheBlockerAndTheTailIsReachable(t *testing.T) {
+	cs := newTestClient(t)
+	big := strings.Repeat("b", 40*1024) // accepted (≤64 KiB), alone over the rows budget
+
+	for _, c := range []struct {
+		name     string
+		field    string         // the oversized field on the blocking row
+		blocker  map[string]any // finding_record args for the blocker, task_id/seat/class added below
+		tail     map[string]any // the small row recorded behind it
+		list     map[string]any // the read that dead-ends, task_id added below
+		fieldLen int
+	}{
+		{"oversized title", "title",
+			map[string]any{"title": big, "narrative": "n", "citation": "f.go:1"},
+			map[string]any{"title": "small row behind the blocker", "narrative": "n", "citation": "f.go:2"},
+			map[string]any{"detail": "lean", "limit": 1}, len(big)},
+		{"oversized citation", "citation",
+			map[string]any{"title": "blocker by citation", "narrative": "n", "citation": big},
+			map[string]any{"title": "small row behind the blocker", "narrative": "n", "citation": "f.go:2"},
+			map[string]any{"detail": "lean", "limit": 1}, len(big)},
+		{"oversized required row ahead of a required row", "title",
+			map[string]any{"title": big, "narrative": "n", "citation": "f.go:1", "required": true, "round": 1},
+			map[string]any{"title": "later required item", "narrative": "n", "citation": "f.go:2", "required": true, "round": 1},
+			map[string]any{"detail": "lean", "required": true}, len(big)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := callEnvelope(t, cs, "task_create", map[string]any{"subject": "blocked tail", "brief": "the ask."})
+			taskID := int64(env["task_id"].(float64))
+
+			rec := func(args map[string]any) int64 {
+				t.Helper()
+				a := map[string]any{"task_id": taskID, "seat": "author", "class": "latent-note"}
+				for k, v := range args {
+					a[k] = v
+				}
+				r := callEnvelope(t, cs, "finding_record", a)
+				if r["ok"] != true {
+					t.Fatalf("finding_record(%v) refused: %v — every field here is under the 64 KiB cap, so this "+
+						"is ACCEPTED input by the tool's own statement", args, r["issues"])
+				}
+				return int64(r["finding_id"].(float64))
+			}
+			blockerID := rec(c.blocker)
+			tailID := rec(c.tail)
+
+			list := map[string]any{"task_id": taskID}
+			for k, v := range c.list {
+				list[k] = v
+			}
+			env = callEnvelope(t, cs, "finding_list", list)
+			if env["ok"] != true {
+				t.Fatalf("finding_list(%v) not ok: %v — a dead-ended read is still a LEGAL read", list, env)
+			}
+			// Non-vacuity: the dead end under test must actually occur — the blocker
+			// alone busts the rows budget, so count is 0 with a tail outstanding.
+			if count, total := int(num(t, env, "count")), int(num(t, env, "total")); count != 0 || total < 2 {
+				t.Fatalf("count=%d total=%d, want the 0-of-≥2 dead end this fixture builds — without it the "+
+					"assertions below prove nothing", count, total)
+			}
+			if _, _, present := nextCursor(t, env); present {
+				t.Errorf("the dead-end reply carries a structured next_cursor — skipping an undelivered row must "+
+					"stay a caller-ELECTED act (the pair belongs in the note), or the no-silent-skip invariant is gone")
+			}
+
+			note := strings.Join(issuesOf(t, env), " | ")
+			if note == "" {
+				t.Fatalf("the dead-end reply declares nothing in issues — a silent 0-of-%v", env["total"])
+			}
+			// (a) the blocking row is NAMED: its coordinates as the advertised cursor
+			// pair, so the remedy is pasteable, and its per-field sizes, so the caller
+			// can see WHICH field blocks without a re-read that would loop.
+			for _, want := range []string{
+				fmt.Sprintf("after_task_id=%d", taskID),
+				fmt.Sprintf("after_id=%d", blockerID),
+				fmt.Sprintf("%s_bytes=%d", c.field, c.fieldLen),
+				"title_bytes=", "citation_bytes=", "narrative_bytes=",
+			} {
+				if !strings.Contains(note, want) {
+					t.Errorf("the dead-end note does not carry %q — without the blocker's coordinates and per-field "+
+						"sizes the caller can neither finding_resolve it nor elect to skip it: %q", want, note)
+				}
+			}
+			// The remedy must hold for EVERY trigger field: "readable at detail=lean"
+			// is true only when the heavy field is the narrative, and for a title or
+			// citation blocker it sends the caller in a circle.
+			if strings.Contains(note, "readable at detail=lean") {
+				t.Errorf("the note still offers the lean re-read as the remedy — for a %s blocker that read returns "+
+					"this same dead end: %q", c.field, note)
+			}
+
+			// (b) the advertised route, TAKEN: the caller elects to skip the named row
+			// by passing exactly the pair the note advertises, and the tail behind the
+			// blocker comes back.
+			skip := map[string]any{"after_task_id": taskID, "after_id": blockerID}
+			for k, v := range list {
+				skip[k] = v
+			}
+			page2 := callEnvelope(t, cs, "finding_list", skip)
+			if page2["ok"] != true {
+				t.Fatalf("the elected skip (after the named blocker) is REFUSED: %v", page2)
+			}
+			rows := rowsOf(t, page2, "findings")
+			if len(rows) == 0 {
+				t.Fatalf("the elected skip returned no rows — the tail behind the blocker exists (total=%v) and "+
+					"must be reachable through the advertised route", env["total"])
+			}
+			if got := int64(num(t, rows[0], "id")); got != tailID {
+				t.Errorf("the skip's first row is id %d, want the tail row %d recorded behind the blocker — the "+
+					"pair must land exactly past the named row, no further", got, tailID)
+			}
+		})
+	}
+}

@@ -13,11 +13,20 @@ import (
 )
 
 // findingRowsBudget is the share of reply.MaxReplyBytes a finding_list page may
-// spend on its rows array, measured the way the budget measures — marshaled
-// with the envelope's indent, then escaped as the JSON string the transport
-// embeds. The 4 KiB reserve covers everything else the envelope carries (the
-// counts, the cursor, `next` with its pasteable page call, the issues) with
-// generous margin: the largest skeleton this tool composes is under 2 KiB.
+// spend on its rows array, measured NEARLY the way the budget measures —
+// marshaled with the envelope's indent, then escaped as the JSON string the
+// transport embeds — with one stated delta (round 2, finding 70): the rows are
+// measured STANDALONE, and inside the envelope the array nests one level
+// deeper, so every row line carries two more indent bytes than the measurement
+// counts. That is real money at page scale — a ~16-line lean row across a
+// ~67-row page is ~2.1 KiB of uncounted indent — so the 4 KiB reserve is not
+// "generous margin": it is that ~2.1 KiB indent-depth delta plus a skeleton
+// (counts, cursor, `next` with its pasteable page call, issues) measured under
+// 2 KiB at its largest, held with a few hundred bytes to spare. Widen the
+// skeleton or deepen the nesting and this constant is the number to re-derive;
+// reply.Emit's budget backstops an error here by truncating the envelope and
+// withholding the cursor, so the failure mode is a narrower re-read, never a
+// silent skip.
 //
 // WHY the page is sized HERE and not left to reply.Emit's structural budget:
 // Emit cannot move a cursor. Its truncation replaces the rows wholesale, but
@@ -485,6 +494,12 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 	// point of trimming here at all: the anchor has to sit on the last row the caller
 	// actually received (see findingRowsBudget).
 	var lastTaskID, lastID int64
+	// The FIRST fetched row, kept for the dead-end declaration below: when the
+	// byte trim leaves nothing, this is the blocker the note must name — its
+	// cursor coordinates and all three field sizes, exact in both projections
+	// (round 2, finding 67).
+	var blockTaskID, blockID int64
+	var blockTitle, blockCitation, blockNarrative int
 	if detail == findingFull {
 		found, matched, err := h.store.ListFindings(ctx, filter)
 		if err != nil {
@@ -495,6 +510,11 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		if n := len(kept); n > 0 {
 			lastTaskID, lastID = kept[n-1].TaskID, kept[n-1].ID
 		}
+		if len(found) > 0 {
+			b := found[0]
+			blockTaskID, blockID = b.TaskID, b.ID
+			blockTitle, blockCitation, blockNarrative = len(b.Title), len(b.Citation), len(b.Narrative)
+		}
 	} else {
 		found, matched, err := h.store.ListFindingsManifest(ctx, filter)
 		if err != nil {
@@ -504,6 +524,11 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		rows, count, fetched, total = kept, len(kept), len(found), matched
 		if n := len(kept); n > 0 {
 			lastTaskID, lastID = kept[n-1].TaskID, kept[n-1].ID
+		}
+		if len(found) > 0 {
+			b := found[0]
+			blockTaskID, blockID = b.TaskID, b.ID
+			blockTitle, blockCitation, blockNarrative = len(b.Title), len(b.Citation), b.NarrativeBytes
 		}
 	}
 
@@ -567,15 +592,34 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		issues = append(issues, note)
 	case count < fetched:
 		// count == 0: the FIRST matching row alone exceeds the budget — a legal
-		// 64 KB field does it, at every projection (title and citation are
-		// verbatim in both). No cursor is offered: an anchor at or before an
-		// undeliverable row pages nothing or loops, and a silent skip is the one
-		// thing a keyset walk must never do.
-		issues = append(issues, fmt.Sprintf(
+		// 64 KB title or citation does it, at EVERY projection (both are verbatim
+		// in both), which is why the sentence this replaces was round 2's finding
+		// 67: it offered a lean re-read that returns this same dead end whenever
+		// the heavy field is not the narrative, and named no row, so the tail
+		// behind the blocker was unreachable through advertised routes. The note
+		// now NAMES the blocker — its cursor coordinates and all three field
+		// sizes — and offers a route true for every trigger field: resolve the
+		// named row out of the set (offered only where the row can still leave
+		// it, the same status-lifecycle rule the exit clause follows), or pass
+		// the named pair as a caller-ELECTED skip. The structured next_cursor
+		// stays absent: electing to page past an undelivered row is the caller's
+		// decision, never this reply's — a silent skip is the one thing a keyset
+		// walk must never do.
+		note := fmt.Sprintf(
 			"no rows returned: the first matching row alone would exceed the %d-byte reply ceiling — an "+
-				"oversized value never fits one reply at any `detail`. The row is stored intact; its sizes are "+
-				"readable at detail=lean (narrative_bytes), and no cursor is offered because paging past an "+
-				"undelivered row would silently skip it", reply.MaxReplyBytes))
+				"oversized value never fits one reply at any `detail`. The blocking row is finding %d "+
+				"(title_bytes=%d, citation_bytes=%d, narrative_bytes=%d), stored intact. ",
+			reply.MaxReplyBytes, blockID, blockTitle, blockCitation, blockNarrative)
+		if status == "open" {
+			note += fmt.Sprintf("Past it: finding_resolve %d (moving it to resolved or withdrawn takes it "+
+				"out of this set), or ELECT to skip it — re-issue this read with after_task_id=%d, "+
+				"after_id=%d. ", blockID, blockTaskID, blockID)
+		} else {
+			note += fmt.Sprintf("Past it: ELECT to skip it — re-issue this read with after_task_id=%d, "+
+				"after_id=%d. ", blockTaskID, blockID)
+		}
+		note += "No next_cursor rides this reply: the skip is the caller's explicit choice, never a silent page-past."
+		issues = append(issues, note)
 	case total > count:
 		// WHICH remedy is true depends on where the CALLER is, and that is the whole
 		// of it: the sentence is capRemedy's, composed from this caller's `limit`
