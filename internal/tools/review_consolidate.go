@@ -26,7 +26,7 @@ type reviewConsolidateInput struct {
 func (h *handlers) reviewConsolidate(ctx context.Context, _ *mcp.CallToolRequest, in reviewConsolidateInput) (*mcp.CallToolResult, any, error) {
 	proposal := strings.TrimSpace(in.Proposal)
 	if !store.IsValidDecision(proposal) {
-		return reply.Emit(reply.Fail("invalid-argument", "use proposal ship or revise", "unknown proposal: "+proposal))
+		return reply.Emit(reply.Fail("invalid-argument", "use proposal ship or revise", "unknown proposal: "+truncEcho(proposal)))
 	}
 	report := strings.TrimSpace(in.Report)
 	if report == "" {

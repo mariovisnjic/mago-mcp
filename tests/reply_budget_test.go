@@ -1,0 +1,393 @@
+// Reply-layer byte budget (task 92): no reply leaving the server exceeds the
+// declared byte ceiling — whatever the row count, whatever the field contents,
+// whatever the refusal path. Two layers share one constant: reply.Emit's
+// structural budget (the quality layer — a truncated envelope stays a
+// decodable envelope with an actionable note) and the receiving middleware in
+// tools.NewServer (the enforcement layer — the only reach into pre-handler
+// validation errors, raw handler errors and the unknown-tool protocol error).
+package tests
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/mariovisnjic/mago-mcp/internal/tools"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// maxReplyBytes is the declared reply ceiling — the exported contract itself,
+// so every size assertion below moves with it. What pins its VALUE is
+// TestReplyCeilingIsPinned's literal: without that, a mutant relaxing the
+// constant would relax these assertions in the same stroke and stay green.
+const maxReplyBytes = tools.MaxReplyBytes
+
+// callRaw calls a tool and returns the raw result — no envelope decoding, so
+// it can measure replies that are not envelopes at all (the pre-handler
+// validation error is plain text).
+func callRaw(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("call %s: %v", name, err)
+	}
+	return res
+}
+
+// replySizes measures a result both ways: the marshaled CallToolResult (what
+// the JSON-RPC response's `result` carries) and the summed text-content bytes
+// (what a token-counting client reads). The budget is asserted against the
+// marshaled form — the larger of the two, wrapper included.
+func replySizes(t *testing.T, res *mcp.CallToolResult) (resultJSON, textBytes int) {
+	t.Helper()
+	b, err := json.Marshal(res)
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			textBytes += len(tc.Text)
+		}
+	}
+	return len(b), textBytes
+}
+
+// envelopeOf decodes a result's single text block as a reply envelope. Part of
+// the budget's contract: a truncated envelope is still a decodable envelope,
+// never chopped JSON.
+func envelopeOf(t *testing.T, res *mcp.CallToolResult) map[string]any {
+	t.Helper()
+	if len(res.Content) != 1 {
+		t.Fatalf("want 1 content block, got %d", len(res.Content))
+	}
+	tc, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("want *mcp.TextContent, got %T", res.Content[0])
+	}
+	var env map[string]any
+	if err := json.Unmarshal([]byte(tc.Text), &env); err != nil {
+		head := tc.Text
+		if len(head) > 200 {
+			head = head[:200]
+		}
+		t.Fatalf("reply is not a decodable envelope (%d bytes): %v\nhead: %q", len(tc.Text), err, head)
+	}
+	return env
+}
+
+// truncationNote returns the first issues entry declaring a truncation, or ""
+// — the budget's contract is that a reply it shrank SAYS so in `issues`.
+func truncationNote(t *testing.T, env map[string]any) string {
+	t.Helper()
+	for _, is := range issuesOf(t, env) {
+		if strings.Contains(strings.ToLower(is), "truncat") {
+			return is
+		}
+	}
+	return ""
+}
+
+// composeWalkArgs builds arguments for one advertised tool from its own
+// schema. violate=false fills every property schema-validly (first enum value
+// for enums, a 70 KB string for free strings, 1 for numbers, true for
+// booleans); violate=true plants the 70 KB string on the first NON-string
+// property instead, so the SDK's pre-handler type validation fires. The bool
+// reports whether a violating property existed.
+func composeWalkArgs(schema map[string]any, huge string, violate bool) (map[string]any, bool) {
+	args := map[string]any{}
+	props, _ := schema["properties"].(map[string]any)
+	if len(props) == 0 {
+		return args, false
+	}
+	names := make([]string, 0, len(props))
+	for name := range props {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	planted := false
+	for _, name := range names {
+		p, _ := props[name].(map[string]any)
+		if p == nil {
+			continue
+		}
+		ptype, _ := p["type"].(string)
+		if violate && !planted && ptype != "string" && ptype != "" && ptype != "object" && ptype != "array" {
+			args[name] = huge // a 70 KB string where the schema says integer/number/boolean
+			planted = true
+			continue
+		}
+		if enum, ok := p["enum"].([]any); ok && len(enum) > 0 {
+			args[name] = enum[0]
+			continue
+		}
+		switch ptype {
+		case "string":
+			args[name] = huge
+		case "integer", "number":
+			args[name] = 1
+		case "boolean":
+			args[name] = true
+		}
+	}
+	return args, planted
+}
+
+// TestEveryReplyLeavingTheServerIsBounded is the registry-walking guard
+// (acceptance criterion 5): it enumerates the echo sites instead of listing
+// the ones someone remembered. For EVERY advertised tool it makes two calls
+// composed from the tool's own advertised schema — a schema-valid call with
+// every free string at 70 KB, and a schema-VIOLATING call with 70 KB planted
+// on a non-string property (the pre-handler type echo fires on any tool with
+// an integer property, which is all of them but ping) — and asserts no reply
+// exceeds the ceiling. A tool added next month joins this walk by being
+// registered; nothing here needs to remember it.
+func TestEveryReplyLeavingTheServerIsBounded(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "walk", "brief": "the ask."})
+	huge := strings.Repeat("s", 70*1024)
+
+	tools := advertised(t, cs)
+	names := make([]string, 0, len(tools))
+	for name := range tools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		schema := toolSchema(t, tools[name])
+
+		validArgs, _ := composeWalkArgs(schema, huge, false)
+		res := callRaw(t, cs, name, validArgs)
+		if rj, tb := replySizes(t, res); rj > maxReplyBytes {
+			t.Errorf("%s (schema-valid, 70KB strings): reply is %d B marshaled / %d B text — over the %d B ceiling",
+				name, rj, tb, maxReplyBytes)
+		}
+
+		violArgs, planted := composeWalkArgs(schema, huge, true)
+		if !planted {
+			continue // no non-string property to violate (ping)
+		}
+		res = callRaw(t, cs, name, violArgs)
+		if rj, tb := replySizes(t, res); rj > maxReplyBytes {
+			t.Errorf("%s (schema-violating, 70KB on a non-string property): pre-handler reply is %d B marshaled / %d B text — over the %d B ceiling; "+
+				"no handler code can reach this path, only a bound around the MCP layer can",
+				name, rj, tb, maxReplyBytes)
+		}
+	}
+}
+
+// TestPreHandlerSchemaErrorIsBounded is acceptance criterion 2's named probe:
+// finding_record declares `seat` as an enum, the SDK validates it BEFORE the
+// handler runs, and jsonschema-go's enum error interpolates the whole
+// instance (validate.go:145) — measured 71,841 B for a 70 KB seat, the exact
+// figure tools.go cites as the bug truncEcho was added to fix. The reply must
+// come back under the ceiling, and the surviving head must still carry the
+// diagnostic (the keyword naming WHICH constraint failed) — truncation takes
+// the echoed instance, not the error's meaning.
+func TestPreHandlerSchemaErrorIsBounded(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "probe", "brief": "the ask."})
+	huge := strings.Repeat("s", 70*1024)
+
+	res := callRaw(t, cs, "finding_record", map[string]any{
+		"task_id": 1, "seat": huge, "title": "t", "narrative": "n", "citation": "c", "class": "defect"})
+	if !res.IsError {
+		t.Fatalf("finding_record with a 70KB seat was accepted — the enum should have refused it before the handler ran")
+	}
+	rj, tb := replySizes(t, res)
+	if rj > maxReplyBytes {
+		t.Errorf("pre-handler enum refusal is %d B marshaled / %d B text — over the %d B ceiling", rj, tb, maxReplyBytes)
+	}
+	if tc, ok := res.Content[0].(*mcp.TextContent); ok {
+		head := tc.Text
+		if len(head) > 512 {
+			head = head[:512]
+		}
+		if !strings.Contains(head, "enum") {
+			t.Errorf("the bounded validation error lost its diagnostic: the first 512 bytes no longer name the "+
+				"failed constraint (want %q somewhere in %q)", "enum", head)
+		}
+	}
+}
+
+// TestFindingResolveSuccessEchoIsBounded is addendum-1 F2: finding_resolve's
+// SUCCESS reply carries f.Title and f.Resolution raw
+// (finding_resolve.go:70,:72), and the 64 KB arrived in a DIFFERENT call than
+// the one being answered — the resolving caller cannot predict its reply size
+// from its own arguments, so only a bound at emit time reaches it. Measured
+// today: 131,423 B of text for one legal resolve.
+func TestFindingResolveSuccessEchoIsBounded(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "probe", "brief": "the ask."})
+	kb64 := strings.Repeat("x", 64*1024)
+
+	env := callEnvelope(t, cs, "finding_record", map[string]any{
+		"task_id": 1, "seat": "author", "title": kb64, "narrative": "n", "citation": "c", "class": "latent-note"})
+	fid, _ := env["finding_id"].(float64)
+	if fid == 0 {
+		t.Fatalf("finding_record with a 64KB title (a LEGAL field by the tool's own statement) refused: %v", env["issues"])
+	}
+
+	res := callRaw(t, cs, "finding_resolve", map[string]any{
+		"finding_id": int64(fid), "status": "resolved", "resolution": kb64})
+	rj, tb := replySizes(t, res)
+	if rj > maxReplyBytes {
+		t.Errorf("finding_resolve SUCCESS reply is %d B marshaled / %d B text — over the %d B ceiling: the 64KB "+
+			"title and 64KB resolution ride back raw", rj, tb, maxReplyBytes)
+	}
+	renv := envelopeOf(t, res) // a truncated envelope must still decode
+	if renv["ok"] != true {
+		t.Fatalf("resolve not ok: %v", renv["issues"])
+	}
+	if truncationNote(t, renv) == "" {
+		t.Errorf("the reply was (or should have been) shrunk to fit the ceiling, but issues = %v carries no "+
+			"truncation declaration — the caller must be told what was cut and how to get the rest", issuesOf(t, renv))
+	}
+}
+
+// TestMultiRowPayloadIsBounded is R-2 and addendum-1 F4: a row count cannot
+// bound a payload whose per-row size is free text. Three findings each
+// carrying a legal 64 KB title AND 64 KB citation measure ~394 KB through
+// finding_list at limit=3 — over the ceiling at EVERY projection, because
+// title and citation are verbatim in all of them (store/manifest.go:379-394)
+// — and task_read's findings section caps ROWS (maxReadFindings=20,
+// task_read.go:82), not bytes.
+func TestMultiRowPayloadIsBounded(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "probe", "brief": "the ask."})
+	kb64t := strings.Repeat("t", 64*1024)
+	kb64c := strings.Repeat("c", 64*1024)
+
+	for i := 0; i < 3; i++ {
+		env := callEnvelope(t, cs, "finding_record", map[string]any{
+			"task_id": 1, "seat": "author", "title": kb64t, "narrative": "n", "citation": kb64c, "class": "latent-note"})
+		if env["ok"] != true {
+			t.Fatalf("finding_record row %d refused: %v", i, env["issues"])
+		}
+	}
+
+	res := callRaw(t, cs, "finding_list", map[string]any{"task_id": 1, "detail": "lean", "limit": 3})
+	if rj, tb := replySizes(t, res); rj > maxReplyBytes {
+		t.Errorf("finding_list(detail=lean, limit=3) over three legal rows is %d B marshaled / %d B text — over "+
+			"the %d B ceiling; the row cap held and the reply still outran a real client's refusal threshold",
+			rj, tb, maxReplyBytes)
+	}
+
+	res = callRaw(t, cs, "task_read", map[string]any{"task_id": 1, "detail": "manifest", "sections": []string{"findings"}})
+	if rj, tb := replySizes(t, res); rj > maxReplyBytes {
+		t.Errorf("task_read(detail=manifest, sections=[findings]) is %d B marshaled / %d B text — over the %d B "+
+			"ceiling; the manifest projection is not cheaper because title/citation/resolution are verbatim in it",
+			rj, tb, maxReplyBytes)
+	}
+}
+
+// TestUnknownToolErrorIsBounded: calling a tool whose name is 70 KB of junk
+// answers a PROTOCOL error interpolating the whole name (go-sdk
+// server.go:750, `unknown tool %q`) — 71,717 B measured at the client. This
+// is neither an envelope nor a handler reply; only the middleware layer sees
+// it (as a typed-nil *mcp.CallToolResult beside a non-nil error — the
+// implementation must guard that or panic).
+func TestUnknownToolErrorIsBounded(t *testing.T) {
+	cs := newTestClient(t)
+	huge := strings.Repeat("z", 70*1024)
+
+	_, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: huge, Arguments: map[string]any{}})
+	if err == nil {
+		t.Fatalf("calling a 70KB-named tool unexpectedly succeeded")
+	}
+	if n := len(err.Error()); n > maxReplyBytes {
+		head := err.Error()
+		if len(head) > 120 {
+			head = head[:120]
+		}
+		t.Errorf("unknown-tool error is %d B — over the %d B ceiling; the requested name rides back whole "+
+			"(head: %q)", n, maxReplyBytes, head)
+	}
+}
+
+// TestTruncationInstructionIsHonoured is acceptance criterion 1's second
+// clause: when the bound fires, the caller is told what was truncated and how
+// to get the rest — and that instruction must be one the tool actually
+// honours. 100 individually small rows (~750 B each on the wire) aggregate
+// past the ceiling at limit=100; the truncated reply must declare the cut and
+// name a working route (a smaller limit, the keyset cursor, or a narrower
+// detail); the second half of the test then TAKES a smaller-limit read and
+// shows it fits, and that the cursor is offered for the tail — so the route
+// exists whether or not the wording names the same one.
+func TestTruncationInstructionIsHonoured(t *testing.T) {
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "probe", "brief": "the ask."})
+	pad := strings.Repeat("t", 400)
+
+	for i := 0; i < 100; i++ {
+		env := callEnvelope(t, cs, "finding_record", map[string]any{
+			"task_id": 1, "seat": "author", "title": fmt.Sprintf("%03d-%s", i, pad),
+			"narrative": "n", "citation": "f.go:1", "class": "latent-note"})
+		if env["ok"] != true {
+			t.Fatalf("finding_record row %d refused: %v", i, env["issues"])
+		}
+	}
+
+	// The aggregate read: over the ceiling as one reply.
+	res := callRaw(t, cs, "finding_list", map[string]any{"task_id": 1, "detail": "lean", "limit": 100})
+	rj, tb := replySizes(t, res)
+	if rj > maxReplyBytes {
+		t.Errorf("finding_list(limit=100) over 100 small rows is %d B marshaled / %d B text — over the %d B ceiling",
+			rj, tb, maxReplyBytes)
+	}
+	env := envelopeOf(t, res)
+	note := truncationNote(t, env)
+	if note == "" {
+		t.Errorf("an over-ceiling aggregate came back with no truncation declaration in issues = %v — the bound "+
+			"must say it fired", issuesOf(t, env))
+	} else if !strings.Contains(note, "limit") && !strings.Contains(note, "cursor") && !strings.Contains(note, "detail") {
+		t.Errorf("the truncation note names no route this tool honours (want `limit`, `cursor` or `detail` in %q)", note)
+	}
+
+	// The honoured route, taken: a smaller limit fits under the ceiling whole,
+	// and the keyset cursor (task 91) is offered for the tail.
+	res = callRaw(t, cs, "finding_list", map[string]any{"task_id": 1, "detail": "lean", "limit": 20})
+	rj, _ = replySizes(t, res)
+	if rj > maxReplyBytes {
+		t.Errorf("the narrower follow-up read (limit=20) is %d B — over the ceiling; the instruction the note "+
+			"gives must actually work", rj)
+	}
+	fenv := envelopeOf(t, res)
+	if fenv["ok"] != true {
+		t.Fatalf("follow-up finding_list(limit=20) not ok: %v", fenv["issues"])
+	}
+	if count, _ := fenv["count"].(float64); count != 20 {
+		t.Errorf("follow-up count = %v, want 20 — the paged read must return full rows, not another truncation", fenv["count"])
+	}
+	if _, ok := fenv["next_cursor"]; !ok {
+		t.Errorf("follow-up reply carries no next_cursor — the tail past the smaller limit must stay reachable")
+	}
+}
+
+// TestReplyCeilingIsPinned pins the ceiling itself, so a mutant that relaxes
+// the constant (ceiling ×10 passes a 71 KB reply untouched) goes red here even
+// though every other test still sees "a" bound: those assert against the
+// constant and would relax WITH it. Two halves, both load-bearing — the
+// literal pin catches the constant moving; the observed probe catches an
+// enforcement layer that stopped consulting it.
+func TestReplyCeilingIsPinned(t *testing.T) {
+	if tools.MaxReplyBytes != 32*1024 {
+		t.Errorf("tools.MaxReplyBytes = %d, want the declared 32768 — changing the ceiling is a contract "+
+			"change: re-derive the headroom (client token limit, escape expansion) before moving this pin",
+			tools.MaxReplyBytes)
+	}
+
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "pin", "brief": "the ask."})
+	huge := strings.Repeat("s", 70*1024)
+
+	res := callRaw(t, cs, "finding_record", map[string]any{
+		"task_id": 1, "seat": huge, "title": "t", "narrative": "n", "citation": "c", "class": "defect"})
+	if rj, tb := replySizes(t, res); rj > 32768 {
+		t.Errorf("the 70KB probe reply is %d B marshaled / %d B text — the enforced ceiling is not 32,768 B", rj, tb)
+	}
+}

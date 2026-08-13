@@ -24,7 +24,7 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 		return reply.Emit(reply.Fail(
 			"invalid-argument",
 			"use one of: "+strings.Join(store.ValidStatuses, ", ")+" (or omit for all)",
-			"unknown status: "+status,
+			"unknown status: "+truncEcho(status),
 		))
 	}
 

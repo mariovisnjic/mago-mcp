@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,61 @@ import (
 	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// findingRowsBudget is the share of reply.MaxReplyBytes a finding_list page may
+// spend on its rows array, measured the way the budget measures — marshaled
+// with the envelope's indent, then escaped as the JSON string the transport
+// embeds. The 4 KiB reserve covers everything else the envelope carries (the
+// counts, the cursor, `next` with its pasteable page call, the issues) with
+// generous margin: the largest skeleton this tool composes is under 2 KiB.
+//
+// WHY the page is sized HERE and not left to reply.Emit's structural budget:
+// Emit cannot move a cursor. Its truncation replaces the rows wholesale, but
+// this reply's next_cursor and pasteable next-page call are anchored on the
+// last row of the page as FETCHED — leave them pointing there while the rows
+// are dropped and a caller following them silently skips a whole page. The
+// task-91 property ("the union of the pages is every matching row") only
+// survives the task-92 ceiling if the anchor moves WITH the truncation, and
+// only the handler knows the anchor. So the page is trimmed to the budget
+// before the cursor is computed, and Emit's budget stays what it is everywhere
+// else: the backstop for replies that do not page.
+const findingRowsBudget = reply.MaxReplyBytes - 4096
+
+// trimPageToBudget returns the longest prefix of rows whose marshaled, escaped
+// form fits findingRowsBudget. Generic because the two projections return
+// different row types. The proportional first step converges a far-over page
+// in a few measurements instead of one row per pass; the loop then settles
+// row-by-row, so escape expansion (measured, never modelled) cannot leave the
+// result over. An empty result is possible and meaningful: the FIRST row alone
+// can exceed the budget — a legal 64 KB field does it — and the caller then
+// gets the row's byte size and no cursor, because an anchor at or before an
+// undeliverable row would page nothing or loop.
+func trimPageToBudget[T any](rows []T) []T {
+	for len(rows) > 0 {
+		b, err := json.MarshalIndent(rows, "", "  ")
+		if err != nil {
+			return rows // let Emit's backstop handle a value json cannot take
+		}
+		q, err := json.Marshal(string(b))
+		if err != nil {
+			return rows
+		}
+		if len(q) <= findingRowsBudget {
+			return rows
+		}
+		drop := 1
+		if perRow := len(q) / len(rows); perRow > 0 {
+			if d := (len(q) - findingRowsBudget) / perRow; d > 1 {
+				drop = d
+				if drop >= len(rows) {
+					drop = len(rows) - 1
+				}
+			}
+		}
+		rows = rows[:len(rows)-drop]
+	}
+	return rows
+}
 
 // The two findings projections finding_list offers. lean is the DEFAULT for the
 // same reason task_read's manifest exists: the cheap read is the one a caller
@@ -422,28 +478,32 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 	}
 
 	var rows any
-	var count, total int
+	var count, fetched, total int
 	// The keyset anchor for the NEXT page is the last row of THIS one — captured from
 	// the concrete slice before it is boxed into `rows any`, at both projections since
-	// the two return different row types.
+	// the two return different row types. Captured AFTER the byte trim, which is the
+	// point of trimming here at all: the anchor has to sit on the last row the caller
+	// actually received (see findingRowsBudget).
 	var lastTaskID, lastID int64
 	if detail == findingFull {
 		found, matched, err := h.store.ListFindings(ctx, filter)
 		if err != nil {
 			return reply.Emit(dbFail(err))
 		}
-		rows, count, total = found, len(found), matched
-		if n := len(found); n > 0 {
-			lastTaskID, lastID = found[n-1].TaskID, found[n-1].ID
+		kept := trimPageToBudget(found)
+		rows, count, fetched, total = kept, len(kept), len(found), matched
+		if n := len(kept); n > 0 {
+			lastTaskID, lastID = kept[n-1].TaskID, kept[n-1].ID
 		}
 	} else {
 		found, matched, err := h.store.ListFindingsManifest(ctx, filter)
 		if err != nil {
 			return reply.Emit(dbFail(err))
 		}
-		rows, count, total = found, len(found), matched
-		if n := len(found); n > 0 {
-			lastTaskID, lastID = found[n-1].TaskID, found[n-1].ID
+		kept := trimPageToBudget(found)
+		rows, count, fetched, total = kept, len(kept), len(found), matched
+		if n := len(kept); n > 0 {
+			lastTaskID, lastID = kept[n-1].TaskID, kept[n-1].ID
 		}
 	}
 
@@ -470,7 +530,53 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 	}
 	// The cap declares itself: a caller can always tell what it did NOT get, and
 	// what to do about it. That is the property "no silent cap" exists to protect.
-	if total > count {
+	// TWO caps can fire and each owns its own true sentence: the byte trim (the
+	// page `limit` allowed would exceed the reply ceiling — task 92) and the row
+	// cap (`limit` left matching rows unfetched). When the trim fired, the old
+	// row-cap sentence — "capped at limit=N" — would attribute the gap to the
+	// wrong bound, so the byte declaration replaces it and carries the whole
+	// story, the `limit` remainder included.
+	switch {
+	case count < fetched && count > 0:
+		note := fmt.Sprintf(
+			"findings truncated to the first %d of the %d rows `limit` allowed — the full page would exceed "+
+				"the %d-byte reply ceiling. Nothing is unreachable: the keyset cursor anchors on the last row "+
+				"RETURNED, so page the tail with the next-page call in `next`, or lower `limit`",
+			count, fetched, reply.MaxReplyBytes)
+		if total > fetched {
+			note += fmt.Sprintf("; beyond this page, %d more rows match the filter (total %d)", total-fetched, total)
+		}
+		// The projection route holds under a byte trim wherever the position
+		// composes it at all — lean's rows are the lighter shape, so from full's
+		// ceiling "detail=lean returns further rows" stays true of a trimmed page
+		// — and the position composes it nowhere it is false (never below this
+		// projection's ceiling, never past the other's). Same source of truth as
+		// capRemedy's, so the two declarations cannot disagree about the route.
+		if r, ok := pos.route(true); ok {
+			note += ". " + r
+		}
+		// The status lifecycle clause, from the same position: composed only for
+		// a status findings can still leave (exit reads filter.Status), which is
+		// both directions of round 5's rule at once — never offered to a reader
+		// of resolved/withdrawn (the action moves the tail away), and present at
+		// the terminal band, where it is the only thing besides paging that
+		// still changes the answer.
+		if e := pos.exit(); e != "" {
+			note += ". What also changes the answer: " + e
+		}
+		issues = append(issues, note)
+	case count < fetched:
+		// count == 0: the FIRST matching row alone exceeds the budget — a legal
+		// 64 KB field does it, at every projection (title and citation are
+		// verbatim in both). No cursor is offered: an anchor at or before an
+		// undeliverable row pages nothing or loops, and a silent skip is the one
+		// thing a keyset walk must never do.
+		issues = append(issues, fmt.Sprintf(
+			"no rows returned: the first matching row alone would exceed the %d-byte reply ceiling — an "+
+				"oversized value never fits one reply at any `detail`. The row is stored intact; its sizes are "+
+				"readable at detail=lean (narrative_bytes), and no cursor is offered because paging past an "+
+				"undelivered row would silently skip it", reply.MaxReplyBytes))
+	case total > count:
 		// WHICH remedy is true depends on where the CALLER is, and that is the whole
 		// of it: the sentence is capRemedy's, composed from this caller's `limit`
 		// against the ceilings, the axes its filter left open, and the status it is
@@ -506,7 +612,9 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 	// structured next_cursor below. The pasteable call lives in `next`, NOT `issues`:
 	// it echoes `detail=`, which the below-ceiling cap declaration in issues must stay
 	// free of. Its absence is the unambiguous last page — no zero-row probe.
-	more := total > count
+	// `count > 0` guards the empty byte-trimmed page: with no row delivered there is
+	// no last row to anchor on, and a cursor at the pre-page anchor would loop.
+	more := total > count && count > 0
 	if more {
 		next += " — next page: " + nextPageCall(filter, detail, lastTaskID, lastID)
 	}

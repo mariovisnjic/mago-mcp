@@ -25,11 +25,11 @@ type reviewReportInput struct {
 func (h *handlers) reviewReport(ctx context.Context, _ *mcp.CallToolRequest, in reviewReportInput) (*mcp.CallToolResult, any, error) {
 	checker := strings.TrimSpace(in.Checker)
 	if !store.IsValidChecker(checker) {
-		return reply.Emit(reply.Fail("invalid-argument", "use checker security, validity, or coverage", "unknown checker: "+checker))
+		return reply.Emit(reply.Fail("invalid-argument", "use checker security, validity, or coverage", "unknown checker: "+truncEcho(checker)))
 	}
 	verdict := strings.TrimSpace(in.Verdict)
 	if !store.IsValidVerdict(verdict) {
-		return reply.Emit(reply.Fail("invalid-argument", "use verdict pass or fail", "unknown verdict: "+verdict))
+		return reply.Emit(reply.Fail("invalid-argument", "use verdict pass or fail", "unknown verdict: "+truncEcho(verdict)))
 	}
 	report := strings.TrimSpace(in.Report)
 	if report == "" {

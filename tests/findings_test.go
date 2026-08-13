@@ -1421,8 +1421,14 @@ func TestFindingListPagesTheWholeTailWithoutAWrite(t *testing.T) {
 // keyset was chosen OVER an offset precisely because an offset over a set that
 // shrinks in the middle silently SKIPS a row. Page 1, resolve a row BEHIND the
 // cursor (out of the open set), page 2 by the cursor — and the tail comes back
-// whole. An OFFSET of 120 into the now-129-row open set would return ids 122-130
-// and skip 121; the keyset, anchored on the last id rather than a count, does not.
+// whole. An OFFSET of page 1's row count into the now-shrunk open set would
+// skip the tail's first row; the keyset, anchored on the last id rather than a
+// count, does not.
+//
+// Page 1's extent is read from the reply's own cursor, never assumed equal to
+// `limit`: the task-92 byte budget trims a 120-row page of even tiny rows, so
+// count==limit is exactly the pre-budget arithmetic this test may not encode —
+// the property under test is indifferent to where page 1 happened to end.
 func TestPagingIsStableUnderConcurrentResolve(t *testing.T) {
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
@@ -1441,13 +1447,20 @@ func TestPagingIsStableUnderConcurrentResolve(t *testing.T) {
 	}
 	at, ai, present := nextCursor(t, env)
 	if !present {
-		t.Fatalf("page 1 (120 of 130) offered no next_cursor: %v — without it there is no second page and the "+
-			"middle-resolve anomaly cannot even be posed", env)
+		t.Fatalf("page 1 (a capped read of %d findings) offered no next_cursor: %v — without it there is no "+
+			"second page and the middle-resolve anomaly cannot even be posed", recorded, env)
 	}
+	anchor := int(ai)
 
-	// A row BEHIND the cursor leaves the open set. It is the 60th recorded — deep in
-	// page 1, far below the id the cursor is anchored on.
-	middle := ids[59]
+	// A row BEHIND the cursor leaves the open set. It is the 30th recorded — deep in
+	// page 1, far below the id the cursor is anchored on even after the byte trim.
+	// The premise is asserted, not assumed: behind-the-cursor is what makes the
+	// resolve invisible to a keyset page 2 and skipping-visible to an offset.
+	middle := ids[29]
+	if int(middle) >= anchor {
+		t.Fatalf("fixture premise broken: the row to resolve (id %d) is not behind the cursor anchor (%d) — "+
+			"the byte-trimmed page 1 is smaller than this fixture assumed", int(middle), anchor)
+	}
 	if r := resolveFinding(t, cs, map[string]any{
 		"finding_id": middle, "status": "resolved", "resolution": "closed mid-walk by a concurrent seat"}); r["ok"] != true {
 		t.Fatalf("resolving the middle row not ok: %v", r)
@@ -1463,16 +1476,16 @@ func TestPagingIsStableUnderConcurrentResolve(t *testing.T) {
 	for _, row := range rowsOf(t, page2, "findings") {
 		got[int(num(t, row, "id"))] = true
 	}
-	for i := leanCeiling + 1; i <= recorded; i++ {
+	for i := anchor + 1; i <= recorded; i++ {
 		if !got[i] {
 			t.Errorf("id %d is missing from page 2 after a row behind the cursor was resolved — an OFFSET would skip "+
 				"it (the open set shrank), which is the anomaly the keyset was chosen to avoid; the cursor is anchored "+
 				"on the last id, not a row count", i)
 		}
 	}
-	if len(got) != recorded-leanCeiling {
-		t.Errorf("page 2 returned %d rows, want the %d of the tail — no row skipped and none repeated",
-			len(got), recorded-leanCeiling)
+	if len(got) != recorded-anchor {
+		t.Errorf("page 2 returned %d rows, want the %d of the tail past the anchor — no row skipped and none repeated",
+			len(got), recorded-anchor)
 	}
 }
 
@@ -1519,18 +1532,30 @@ func TestFindingListNextPageIsPasteable(t *testing.T) {
 	if !ok {
 		t.Fatalf("the next-page call is not pasteable: %s", call)
 	}
+	// Where page 1 actually stopped is read from its own cursor — never assumed
+	// to be `limit`, which the task-92 byte budget makes false for a 120-row
+	// page of even tiny rows. The pasted call and the structured cursor carry
+	// the same anchor, so the cursor names the id the pasted page must continue
+	// from.
+	_, ai, present := nextCursor(t, env)
+	if !present {
+		t.Fatalf("page 1 named a next-page call but carried no next_cursor: %v — the paste and the structured "+
+			"cursor are one anchor and must travel together", env)
+	}
+	anchor := int(ai)
 	page2 := callEnvelope(t, cs, "finding_list", args)
 	if page2["ok"] != true {
 		t.Fatalf("pasting the next-page call the reply named is REFUSED by the same tool: %s -> %v", call, page2)
 	}
 	got := rowsOf(t, page2, "findings")
-	if len(got) != recorded-leanCeiling {
-		t.Fatalf("the pasted next page returned %d rows, want the %d of the tail", len(got), recorded-leanCeiling)
+	if len(got) != recorded-anchor {
+		t.Fatalf("the pasted next page returned %d rows, want the %d of the tail past the anchor", len(got), recorded-anchor)
 	}
 	// CONTIGUOUS, not a substring: the pasted page picks up exactly where page 1
-	// stopped — first id 121, then 122… with no gap and no overlap with page 1.
+	// stopped — first id anchor+1, then anchor+2… with no gap and no overlap
+	// with page 1.
 	for i, row := range got {
-		if id, want := int(num(t, row, "id")), leanCeiling+1+i; id != want {
+		if id, want := int(num(t, row, "id")), anchor+1+i; id != want {
 			t.Errorf("the pasted next page's row %d has id %d, want %d — the cursor has to continue the (task_id, "+
 				"id) order, not restart it or skip into it", i, id, want)
 		}
@@ -1540,7 +1565,10 @@ func TestFindingListNextPageIsPasteable(t *testing.T) {
 // TestNextCursorPresentIffMoreRemains is criterion 4: termination is unambiguous
 // from the cursor's PRESENCE, with no second call that returns zero rows. The
 // cursor is emitted exactly when total > count and withheld on the last page
-// (total == count), across task, repo and unscoped reads.
+// (total == count), across task, repo and unscoped reads — asserted on EVERY
+// page of a full cursor walk, because the task-92 byte budget makes a page's
+// row count a function of its row bytes: how many pages a fixture takes is the
+// reply's business, and a test that hard-codes two would re-encode count==limit.
 func TestNextCursorPresentIffMoreRemains(t *testing.T) {
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
@@ -1566,45 +1594,51 @@ func TestNextCursorPresentIffMoreRemains(t *testing.T) {
 		{"unscoped", map[string]any{}},
 	} {
 		t.Run(sc.name, func(t *testing.T) {
-			// A first page that caps: the cursor is present, because more remains.
-			first := map[string]any{"detail": "lean", "limit": float64(leanCeiling)}
+			args := map[string]any{"detail": "lean", "limit": float64(leanCeiling)}
 			for k, v := range sc.args {
-				first[k] = v
+				args[k] = v
 			}
-			env := callEnvelope(t, cs, "finding_list", first)
-			if env["ok"] != true {
-				t.Fatalf("%s: first page not ok: %v", sc.name, env)
+			pages := 0
+			for {
+				env := callEnvelope(t, cs, "finding_list", args)
+				if env["ok"] != true {
+					t.Fatalf("%s: page %d not ok: %v", sc.name, pages+1, env)
+				}
+				pages++
+				if pages > longTail+shortTail {
+					t.Fatalf("%s: %d pages without termination — a cursor that never clears is an endless loop, "+
+						"not a paged read", sc.name, pages)
+				}
+				count, total := int(num(t, env, "count")), int(num(t, env, "total"))
+				// Non-vacuity: the fixture is sized so the first page caps, or the
+				// "present" half of the iff is never exercised.
+				if pages == 1 && total <= count {
+					t.Fatalf("%s: the first page did not cap (count=%d total=%d) — this fixture is sized so it does",
+						sc.name, count, total)
+				}
+				if count == 0 {
+					t.Errorf("%s: page %d is EMPTY — the cursor must not point past the end; a zero-row page is "+
+						"exactly the probe termination is supposed to avoid", sc.name, pages)
+				}
+				// THE IFF, on every page: present exactly when more remains. The last
+				// page is the total == count one, where the cursor is WITHHELD — the
+				// caller learns it is done WITHOUT a further zero-row call.
+				at, ai, present := nextCursor(t, env)
+				if more := total > count; present != more {
+					t.Errorf("%s: page %d has next_cursor present=%v with count=%d total=%d — presence must equal "+
+						"\"more remains\", or the caller cannot tell \"done\" from \"more\", which is the ambiguity "+
+						"criterion 4 removes", sc.name, pages, present, count, total)
+					break
+				}
+				if !present {
+					break
+				}
+				args["after_task_id"] = at
+				args["after_id"] = ai
 			}
-			if int(num(t, env, "total")) <= int(num(t, env, "count")) {
-				t.Fatalf("%s: the first page did not cap (count=%v total=%v) — this fixture is sized so it does",
-					sc.name, env["count"], env["total"])
-			}
-			at, ai, present := nextCursor(t, env)
-			if !present {
-				t.Fatalf("%s: total > count and no next_cursor — presence is the \"there is more\" signal, and its "+
-					"absence would force the zero-row probe criterion 4 forbids", sc.name)
-			}
-			// The last page, reached by the cursor: total == count, and the cursor is
-			// WITHHELD — the caller learns it is done WITHOUT a further zero-row call.
-			last := map[string]any{"detail": "lean", "limit": float64(leanCeiling), "after_task_id": at, "after_id": ai}
-			for k, v := range sc.args {
-				last[k] = v
-			}
-			env2 := callEnvelope(t, cs, "finding_list", last)
-			if env2["ok"] != true {
-				t.Fatalf("%s: last page not ok: %v", sc.name, env2)
-			}
-			if c := int(num(t, env2, "count")); c == 0 {
-				t.Errorf("%s: the page the cursor pointed at is EMPTY — the cursor must not point past the end; a "+
-					"zero-row page is exactly the probe termination is supposed to avoid", sc.name)
-			}
-			if got, want := int(num(t, env2, "total")), int(num(t, env2, "count")); got != want {
-				t.Errorf("%s: the last page still reports total=%d > count=%d — the walk did not reach the end in the "+
-					"pages the fixture sizes", sc.name, got, want)
-			}
-			if _, _, present := nextCursor(t, env2); present {
-				t.Errorf("%s: total == count on the last page and a next_cursor is STILL emitted — the caller cannot "+
-					"tell \"done\" from \"more\", which is the ambiguity criterion 4 removes", sc.name)
+			if pages < 2 {
+				t.Fatalf("%s: the walk ended in %d page(s) — a fixture sized to cap must take at least two, or the "+
+					"\"withheld on the last page\" half never ran after a capped one", sc.name, pages)
 			}
 		})
 	}
@@ -2309,15 +2343,21 @@ func TestRefusalsDoNotEchoAWholeArgumentBack(t *testing.T) {
 	huge := strings.Repeat("s", 70*1024)
 
 	// This task's OWN echo sites are FIVE: three refusal echoes on finding_list, one on
-	// finding_resolve — the four this table claims — plus the success-path echo in
-	// findingList's EMPTY-SCOPE declaration, which is an accepted value and cannot join
-	// this table at all (see the test below it, and why). The project has 15-16 in total and the
-	// rest are pre-existing — RECORDED as a carried finding, not swept here, and
-	// deliberately not patched one at a time, because fixing only the site that was
-	// measured shortens the list without changing the claim. The record has to narrate
-	// shapes rather than a checklist: one of them is an error passthrough, where the
-	// caller's bytes are already inside an error string and truncEcho cannot reach them
-	// at all, so a reader who applies it at every direct site is still not done.
+	// finding_resolve — the four echo-site cells this table opens with (the fifth cell
+	// is addendum-2's reach-guard, which is not an echo site today) — plus the
+	// success-path echo in findingList's EMPTY-SCOPE declaration, which is an accepted
+	// value and cannot join this table at all (see the test below it, and why).
+	//
+	// The cells after the reach-guard are task 92's sweep: the vocabulary refusals
+	// OUTSIDE the findings surface (task 84 recorded them as a carried finding rather
+	// than patching the one that was measured; task 92's registry walk then measured
+	// ALL of them and swept them together with the reply budget). They stay in THIS
+	// table because its 4 KB screen is the only guard that notices an un-wrapped site
+	// now that the budget exists: the budget truncates a 70 KB echo to the 32 KiB
+	// ceiling, so the walk stays green while the refusal is still ~8x this screen.
+	// The remaining un-swept shape is the error PASSTHROUGH, where the caller's bytes
+	// are already inside an error string and truncEcho has nothing to wrap — bounded
+	// by the budget, unreachable by any cell here.
 	//
 	// finding_record's `seat` and `class` are NOT here. They are declared as enums in
 	// an explicit InputSchema, so the SDK refuses an unknown value before the handler
@@ -2331,6 +2371,26 @@ func TestRefusalsDoNotEchoAWholeArgumentBack(t *testing.T) {
 		{"finding_list", "detail", map[string]any{"task_id": 1, "detail": huge}},
 		{"finding_list", "repo_path", map[string]any{"task_id": 1, "repo_path": huge}},
 		{"finding_resolve", "status", map[string]any{"finding_id": id, "status": huge, "resolution": "r"}},
+		// Addendum-2 (task 92) regression cell, not an echo site: repo_path riding
+		// BESIDE a refused limit. limit=120 exceeds detail=full's ceiling of 50, so
+		// the reply is limitRefusal's — composed with the unbounded
+		// FindingFilter.RepoPath inside the composers' reach (finding_list.go:276).
+		// Today no composer interpolates it, so this cell passes; it exists so the
+		// one-line future mistake of adding `repo_path` to a composed refusal turns
+		// this screen red instead of shipping a 71,999-byte refusal.
+		{"finding_list", "repo_path beside a refused limit", map[string]any{"repo_path": "/" + huge, "detail": "full", "limit": 120}},
+		// The task-92 sweep cells: every vocabulary refusal outside the findings
+		// surface. Each vocabulary check runs before any store read, so task 1's
+		// state never matters and the refusal under test is always the one reached.
+		{"task_list", "status", map[string]any{"status": huge}},
+		{"drift_check", "verdict", map[string]any{"task_id": 1, "verdict": huge, "report": "r"}},
+		{"task_advance", "to_stage", map[string]any{"task_id": 1, "to_stage": huge, "evidence": "e"}},
+		{"verify", "tier", map[string]any{"task_id": 1, "tier": huge, "evidence": "e", "residual": "r", "verdict": "pass"}},
+		{"verify", "verdict", map[string]any{"task_id": 1, "tier": "static", "evidence": "e", "residual": "r", "verdict": huge}},
+		{"review_report", "checker", map[string]any{"task_id": 1, "checker": huge, "verdict": "pass", "report": "r"}},
+		{"review_report", "verdict", map[string]any{"task_id": 1, "checker": "security", "verdict": huge, "report": "r"}},
+		{"review_consolidate", "proposal", map[string]any{"task_id": 1, "proposal": huge, "report": "r"}},
+		{"review_close", "decision", map[string]any{"task_id": 1, "decision": huge}},
 	} {
 		env := callEnvelope(t, cs, c.tool, c.args)
 		if env["ok"] != false {

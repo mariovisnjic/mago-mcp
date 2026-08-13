@@ -25,7 +25,7 @@ type taskAdvanceInput struct {
 func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in taskAdvanceInput) (*mcp.CallToolResult, any, error) {
 	stage := strings.TrimSpace(in.ToStage)
 	if !store.IsValidStage(stage) {
-		return reply.Emit(reply.Fail("invalid-argument", "use to_stage 'design', 'red' or 'green'", "unknown stage: "+stage))
+		return reply.Emit(reply.Fail("invalid-argument", "use to_stage 'design', 'red' or 'green'", "unknown stage: "+truncEcho(stage)))
 	}
 	evidence := strings.TrimSpace(in.Evidence)
 	if evidence == "" {

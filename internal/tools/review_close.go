@@ -24,7 +24,7 @@ type reviewCloseInput struct {
 func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in reviewCloseInput) (*mcp.CallToolResult, any, error) {
 	decision := strings.TrimSpace(in.Decision)
 	if !store.IsValidDecision(decision) {
-		return reply.Emit(reply.Fail("invalid-argument", "use decision ship or revise", "unknown decision: "+decision))
+		return reply.Emit(reply.Fail("invalid-argument", "use decision ship or revise", "unknown decision: "+truncEcho(decision)))
 	}
 
 	notes := strings.TrimSpace(in.Notes)

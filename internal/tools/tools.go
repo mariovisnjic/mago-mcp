@@ -4,11 +4,15 @@
 package tools
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/mariovisnjic/mago-mcp/internal/reply"
 	"github.com/mariovisnjic/mago-mcp/internal/store"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -48,6 +52,14 @@ const maxTextBytes = 64 * 1024
 // tooLong reports whether a free-text input exceeds the cap.
 func tooLong(s string) bool { return len(s) > maxTextBytes }
 
+// MaxReplyBytes re-exports the reply package's ceiling under the name the
+// budget's tests pin. One constant, two layers: reply.Emit spends it on the
+// quality bound (a structural truncation the caller can act on) and the
+// receiving middleware below (boundReplies) spends it on the enforcement bound
+// — nothing over the ceiling leaves tools/call, whatever produced it. Defined
+// in reply because Emit needs it and tools imports reply, not the reverse.
+const MaxReplyBytes = reply.MaxReplyBytes
+
 // maxEchoBytes caps how much of a REJECTED argument a refusal repeats back. A
 // refusal exists to name the legal values; the caller already holds its own copy
 // of what it sent, and echoing it whole made a 70 KB `status` into a 71,841-byte
@@ -58,21 +70,37 @@ func tooLong(s string) bool { return len(s) > maxTextBytes }
 // where the caller's value is a string this package interpolates. Which of those
 // sites call it is the carried finding narrated at tests/findings_test.go:1992-2006.
 //
-// WHAT IT CANNOT REACH, which is the half this comment used to deny by promising
-// "every echo site, including the ones not written yet":
+// WHAT IT DOES NOT REACH — two classes this comment once promised away as
+// "every echo site, including the ones not written yet", then owned as open.
+// The reply budget (task 92) now closes both at their own layers:
 //
 //   - the PRE-HANDLER path. A value the SDK rejects against a declared
 //     jsonschema never reaches a handler at all, and the reply is the SDK's own
 //     validation error with the value inside it — measured at 71,841 B, the
-//     identical figure cited above as the bug.
+//     identical figure cited above as the bug. Bounded by boundReplies in
+//     NewServer, the only layer that ever sees that reply.
 //   - the PASSTHROUGH class. Where a caller's bytes are already inside an
 //     `error` string — a store constraint or driver message quoting the value,
 //     surfaced through err.Error() — the echo happened before the refusal was
-//     composed, and truncEcho has nothing to wrap.
+//     composed, and truncEcho has nothing to wrap. Bounded by reply.Emit's
+//     budget where it rides an envelope's issues, and by boundReplies where a
+//     handler returned it raw.
 //
-// Both are real and neither is fixed by this constant. A reader who applies
-// truncEcho at every direct site is not done; those two want a bound at the
-// schema and at the error seam respectively.
+// So the division of labor is: truncEcho keeps a refusal SMALL and legible
+// (the ~4 KB class, screened by tests/findings_test.go's refusal table);
+// MaxReplyBytes keeps every reply BOUNDED (the 32 KiB class, screened by the
+// registry walk in tests/reply_budget_test.go) — including sites not written
+// yet, which is the claim this file always wanted to make and can only make at
+// the reply layer.
+//
+// BOUNDARY (task 92, addendum 3): bytes that leave the PROCESS but never as an
+// MCP reply — the stderr echoes of a hostile MAGO_DB path (store.go's %q
+// refusals, surfaced once by log.Fatalf at startup) — are deliberately OUTSIDE
+// this contract. They never reach a client, they are written once before exit,
+// their input is the local operator's own environment, and their %q quoting
+// both neutralises log injection and preserves the byte-index diagnostic the
+// message exists to give. Do not re-raise them against this budget; if they are
+// ever bounded, bound the input handed to %q — never replace the quoting.
 const maxEchoBytes = 120
 
 // truncEcho is a rejected value as a refusal may repeat it: enough to recognise
@@ -115,6 +143,124 @@ func dbFail(err error) reply.Envelope {
 	return reply.Fail("db-error", "check server logs, then retry", err.Error())
 }
 
+// replyTruncSuffix marks a reply the middleware cut. Emit's budget never needs
+// it (a truncated envelope is rebuilt, not chopped); this suffix appears only
+// on the non-envelope replies — the SDK's validation error, a raw handler
+// error — where the head is the diagnostic and the tail is the echoed payload.
+const replyTruncSuffix = "… [truncated: the reply exceeded mago's 32768-byte ceiling]"
+
+// errTextBytes bounds a rewritten protocol error's message. Far below the
+// ceiling on purpose: an error message is refusal-class text, and the only
+// thing past ~2 KB of one is the echoed payload.
+const errTextBytes = 2048
+
+// boundReplies is the ENFORCEMENT layer of the reply budget: receiving
+// middleware over tools/call that guarantees no reply leaves the server above
+// reply.MaxReplyBytes, whatever produced it. reply.Emit already bounds every
+// envelope structurally (the quality layer, with the actionable truncation
+// note), so anything this middleware actually cuts is a reply that never came
+// from an envelope:
+//
+//   - the SDK's PRE-HANDLER validation error — jsonschema-go interpolates the
+//     whole offending instance into enum/type/pattern/length errors
+//     (validate.go:130-203), and no handler code ever runs;
+//   - a handler's raw `error` return, converted by the SDK into an in-band
+//     IsError result carrying err.Error() verbatim;
+//   - the unknown-tool PROTOCOL error, which echoes the requested tool name
+//     whole (go-sdk server.go:750). On that path the SDK returns a TYPED-NIL
+//     *mcp.CallToolResult beside the error, so the interface res is non-nil
+//     while ctr is nil — deref it and the session goroutine panics; both the
+//     err-first return and the ctr guard below are load-bearing.
+//
+// The cut is head-keeping: for every reply this layer bounds, the diagnostic
+// ("validating \"arguments\": … enum:", "unknown tool") is the prefix and the
+// echoed payload is the tail. Sizes are checked on the MARSHALED result — the
+// bytes the transport carries, escaping included — so the shrink loop
+// re-measures after each cut instead of modelling the escape expansion.
+// Non-text content is left alone: mago emits none, and if a future tool does,
+// the registry walk in tests/reply_budget_test.go goes red rather than this
+// code guessing at how to truncate an image.
+func boundReplies(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		if method != "tools/call" {
+			return res, err
+		}
+		if err != nil {
+			return res, boundError(err)
+		}
+		ctr, ok := res.(*mcp.CallToolResult)
+		if !ok || ctr == nil {
+			// Defensive twin of the err-first return above: never deref a
+			// typed-nil result, and never touch a shape this SDK version does
+			// not produce.
+			return res, err
+		}
+		boundResult(ctr)
+		return ctr, err
+	}
+}
+
+// boundError bounds a protocol error's message, preserving its jsonrpc code —
+// the client routes on the code, and rewriting `unknown tool` into a different
+// error class would trade an oversized reply for a wrong one.
+func boundError(err error) error {
+	msg := err.Error()
+	if len(msg) <= errTextBytes {
+		return err
+	}
+	bounded := strings.ToValidUTF8(msg[:errTextBytes], "") + replyTruncSuffix
+	var je *jsonrpc.Error
+	if errors.As(err, &je) {
+		return &jsonrpc.Error{Code: je.Code, Message: bounded}
+	}
+	return errors.New(bounded)
+}
+
+// boundResult shrinks a result's text content until the marshaled result fits
+// the ceiling. Envelope replies arrive here already under it (Emit's budget),
+// so this loop is the backstop for the non-envelope shapes. Each pass cuts the
+// largest block by the measured overage; the next pass re-measures, so escape
+// expansion (a payload full of quotes doubles inside the JSON string) converges
+// instead of being estimated. The iteration cap is belt only — the cut length
+// strictly decreases while the result is over.
+func boundResult(ctr *mcp.CallToolResult) {
+	var texts []*mcp.TextContent
+	for _, c := range ctr.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			texts = append(texts, tc)
+		}
+	}
+	if len(texts) == 0 {
+		return
+	}
+	orig := make([]string, len(texts))
+	for i, tc := range texts {
+		orig[i] = tc.Text
+	}
+	for range [32]struct{}{} {
+		b, err := json.Marshal(ctr)
+		if err != nil || len(b) <= reply.MaxReplyBytes {
+			return
+		}
+		over := len(b) - reply.MaxReplyBytes
+		big := 0
+		for i := range texts {
+			if len(texts[i].Text) > len(texts[big].Text) {
+				big = i
+			}
+		}
+		keep := len(texts[big].Text) - over - len(replyTruncSuffix)
+		if keep < 0 {
+			keep = 0
+		}
+		if keep > len(orig[big]) {
+			keep = len(orig[big])
+		}
+		texts[big].Text = strings.ToValidUTF8(orig[big][:keep], "") + replyTruncSuffix
+	}
+}
+
 // NewServer builds the MCP server with every tool registered. main and the
 // tests both call this, so they exercise the exact same wiring. dash yields
 // the dashboard base URL per call (nil means no dashboard) — lane tools omit
@@ -127,6 +273,10 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 		Name:    "mago-mcp",
 		Version: "0.6.0",
 	}, nil)
+
+	// The reply budget's enforcement layer — attached HERE so main and every
+	// test wire it identically; see boundReplies.
+	server.AddReceivingMiddleware(boundReplies)
 
 	h := &handlers{store: st, dash: dash}
 

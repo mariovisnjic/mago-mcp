@@ -25,7 +25,7 @@ type driftCheckInput struct {
 func (h *handlers) driftCheck(ctx context.Context, _ *mcp.CallToolRequest, in driftCheckInput) (*mcp.CallToolResult, any, error) {
 	verdict := strings.TrimSpace(in.Verdict)
 	if !store.IsValidVerdict(verdict) {
-		return reply.Emit(reply.Fail("invalid-argument", "use verdict pass or fail", "unknown verdict: "+verdict))
+		return reply.Emit(reply.Fail("invalid-argument", "use verdict pass or fail", "unknown verdict: "+truncEcho(verdict)))
 	}
 	report := strings.TrimSpace(in.Report)
 	if report == "" {

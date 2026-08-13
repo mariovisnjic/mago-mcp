@@ -27,11 +27,11 @@ type verifyInput struct {
 func (h *handlers) verify(ctx context.Context, _ *mcp.CallToolRequest, in verifyInput) (*mcp.CallToolResult, any, error) {
 	tier := strings.TrimSpace(in.Tier)
 	if !store.IsValidTier(tier) {
-		return reply.Emit(reply.Fail("invalid-argument", "use one of: "+strings.Join(store.ValidTiers, ", "), "unknown tier: "+tier))
+		return reply.Emit(reply.Fail("invalid-argument", "use one of: "+strings.Join(store.ValidTiers, ", "), "unknown tier: "+truncEcho(tier)))
 	}
 	verdict := strings.TrimSpace(in.Verdict)
 	if !store.IsValidVerdict(verdict) {
-		return reply.Emit(reply.Fail("invalid-argument", "use verdict pass or fail", "unknown verdict: "+verdict))
+		return reply.Emit(reply.Fail("invalid-argument", "use verdict pass or fail", "unknown verdict: "+truncEcho(verdict)))
 	}
 	evidence := strings.TrimSpace(in.Evidence)
 	if evidence == "" {
