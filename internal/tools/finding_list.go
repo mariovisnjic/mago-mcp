@@ -496,10 +496,13 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 	var lastTaskID, lastID int64
 	// The FIRST fetched row, kept for the dead-end declaration below: when the
 	// byte trim leaves nothing, this is the blocker the note must name — its
-	// cursor coordinates and all three field sizes, exact in both projections
-	// (round 2, finding 67).
+	// cursor coordinates and all FOUR free-text field sizes, exact in both
+	// projections (round 2, finding 67; round 3, finding 71: `resolution` is
+	// verbatim in both projections too, and non-empty exactly on closed rows,
+	// so a resolved-set blocker's weight can be entirely the column a
+	// three-size note omits).
 	var blockTaskID, blockID int64
-	var blockTitle, blockCitation, blockNarrative int
+	var blockTitle, blockCitation, blockNarrative, blockResolution int
 	if detail == findingFull {
 		found, matched, err := h.store.ListFindings(ctx, filter)
 		if err != nil {
@@ -513,7 +516,8 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		if len(found) > 0 {
 			b := found[0]
 			blockTaskID, blockID = b.TaskID, b.ID
-			blockTitle, blockCitation, blockNarrative = len(b.Title), len(b.Citation), len(b.Narrative)
+			blockTitle, blockCitation, blockNarrative, blockResolution =
+				len(b.Title), len(b.Citation), len(b.Narrative), len(b.Resolution)
 		}
 	} else {
 		found, matched, err := h.store.ListFindingsManifest(ctx, filter)
@@ -528,7 +532,8 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		if len(found) > 0 {
 			b := found[0]
 			blockTaskID, blockID = b.TaskID, b.ID
-			blockTitle, blockCitation, blockNarrative = len(b.Title), len(b.Citation), b.NarrativeBytes
+			blockTitle, blockCitation, blockNarrative, blockResolution =
+				len(b.Title), len(b.Citation), b.NarrativeBytes, len(b.Resolution)
 		}
 	}
 
@@ -597,8 +602,10 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		// 67: it offered a lean re-read that returns this same dead end whenever
 		// the heavy field is not the narrative, and named no row, so the tail
 		// behind the blocker was unreachable through advertised routes. The note
-		// now NAMES the blocker — its cursor coordinates and all three field
-		// sizes — and offers a route true for every trigger field: resolve the
+		// now NAMES the blocker — its cursor coordinates and all FOUR field
+		// sizes (resolution included, or a resolved-set note would declare an
+		// overflow its own numbers cannot explain — round 3, finding 71) — and
+		// offers a route true for every trigger field: resolve the
 		// named row out of the set (offered only where the row can still leave
 		// it, the same status-lifecycle rule the exit clause follows), or pass
 		// the named pair as a caller-ELECTED skip. The structured next_cursor
@@ -608,8 +615,8 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		note := fmt.Sprintf(
 			"no rows returned: the first matching row alone would exceed the %d-byte reply ceiling — an "+
 				"oversized value never fits one reply at any `detail`. The blocking row is finding %d "+
-				"(title_bytes=%d, citation_bytes=%d, narrative_bytes=%d), stored intact. ",
-			reply.MaxReplyBytes, blockID, blockTitle, blockCitation, blockNarrative)
+				"(title_bytes=%d, citation_bytes=%d, narrative_bytes=%d, resolution_bytes=%d), stored intact. ",
+			reply.MaxReplyBytes, blockID, blockTitle, blockCitation, blockNarrative, blockResolution)
 		if status == "open" {
 			note += fmt.Sprintf("Past it: finding_resolve %d (moving it to resolved or withdrawn takes it "+
 				"out of this set), or ELECT to skip it — re-issue this read with after_task_id=%d, "+

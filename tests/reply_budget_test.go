@@ -525,3 +525,104 @@ func TestByteTrimDeadEndNamesTheBlockerAndTheTailIsReachable(t *testing.T) {
 		})
 	}
 }
+
+// TestByteTrimDeadEndOnTheResolvedSetCountsTheResolution is round 2's finding
+// 71 (validity, required): the dead-end note names title_bytes, citation_bytes
+// and narrative_bytes — and omits `resolution`, the FOURTH free-text column,
+// verbatim in BOTH projections, legal to 64 KiB, and non-empty exactly and
+// only on CLOSED findings. So on a status=resolved read, a blocker whose
+// weight IS its resolution produces a note that declares a 32,768-byte
+// overflow while naming ~36 bytes of sizes — self-contradictory, and the one
+// reader it misleads is the one auditing closed rows. The pinned contract:
+// all FOUR size keys, the blocking field's exact count among them; and — the
+// branch round 2 left untested — the resolved-set read offers the SKIP ONLY,
+// never finding_resolve (the blocker already left open; re-resolving is
+// refused by the tool itself).
+func TestByteTrimDeadEndOnTheResolvedSetCountsTheResolution(t *testing.T) {
+	cs := newTestClient(t)
+	bigRes := strings.Repeat("r", 40*1024) // accepted by finding_resolve (≤64 KiB), alone over the rows budget
+
+	env := callEnvelope(t, cs, "task_create", map[string]any{"subject": "resolved blocker", "brief": "the ask."})
+	taskID := int64(env["task_id"].(float64))
+
+	rec := func(title string) int64 {
+		t.Helper()
+		r := callEnvelope(t, cs, "finding_record", map[string]any{
+			"task_id": taskID, "seat": "author", "class": "latent-note",
+			"title": title, "narrative": "n", "citation": "f.go:1"})
+		if r["ok"] != true {
+			t.Fatalf("finding_record refused: %v", r["issues"])
+		}
+		return int64(r["finding_id"].(float64))
+	}
+	resolve := func(id int64, resolution string) {
+		t.Helper()
+		r := resolveFinding(t, cs, map[string]any{"finding_id": id, "status": "resolved", "resolution": resolution})
+		if r["ok"] != true {
+			t.Fatalf("finding_resolve(%d) refused: %v — a %d-byte resolution is ACCEPTED input by the tool's "+
+				"own statement", id, r["issues"], len(resolution))
+		}
+	}
+	blockerID := rec("blocker, closed with an oversized resolution")
+	resolve(blockerID, bigRes)
+	tailID := rec("tail row, closed small")
+	resolve(tailID, "closed by task 92 round 3")
+
+	list := map[string]any{"task_id": taskID, "status": "resolved", "detail": "lean", "limit": 1}
+	env = callEnvelope(t, cs, "finding_list", list)
+	if env["ok"] != true {
+		t.Fatalf("finding_list(%v) not ok: %v", list, env)
+	}
+	// Non-vacuity: the resolved-set dead end must actually occur — the blocker's
+	// resolution alone busts the rows budget at lean, where resolution is verbatim.
+	if count, total := int(num(t, env, "count")), int(num(t, env, "total")); count != 0 || total < 2 {
+		t.Fatalf("count=%d total=%d, want the 0-of-≥2 dead end — the 40 KiB resolution must sink the row at "+
+			"every projection, or finding 71's premise is wrong", count, total)
+	}
+	if _, _, present := nextCursor(t, env); present {
+		t.Errorf("the dead-end reply carries a structured next_cursor — the skip must stay caller-elected on "+
+			"the resolved set too")
+	}
+
+	note := strings.Join(issuesOf(t, env), " | ")
+	if note == "" {
+		t.Fatalf("the dead-end reply declares nothing in issues — a silent 0-of-%v", env["total"])
+	}
+	// (1) all FOUR sizes, the blocking one exact: a note that omits the column
+	// carrying the weight declares an overflow its own numbers cannot explain.
+	for _, want := range []string{
+		fmt.Sprintf("resolution_bytes=%d", len(bigRes)),
+		"title_bytes=", "citation_bytes=", "narrative_bytes=", "resolution_bytes=",
+		fmt.Sprintf("after_task_id=%d", taskID),
+		fmt.Sprintf("after_id=%d", blockerID),
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the resolved-set dead-end note does not carry %q: %q", want, note)
+		}
+	}
+	// (2) the skip-only branch: on a resolved-set read the blocker already left
+	// open, so offering finding_resolve is the round-5 false-remedy class — the
+	// tool itself refuses a second close (already-closed).
+	if strings.Contains(note, "finding_resolve") {
+		t.Errorf("the resolved-set dead-end note offers finding_resolve — the named row is already closed, so "+
+			"the route is refused by this same tool: %q", note)
+	}
+
+	// (3) the advertised pair, taken, lands exactly on the tail row.
+	skip := map[string]any{"after_task_id": taskID, "after_id": blockerID}
+	for k, v := range list {
+		skip[k] = v
+	}
+	page2 := callEnvelope(t, cs, "finding_list", skip)
+	if page2["ok"] != true {
+		t.Fatalf("the elected skip is REFUSED: %v", page2)
+	}
+	rows := rowsOf(t, page2, "findings")
+	if len(rows) == 0 {
+		t.Fatalf("the elected skip returned no rows — the resolved tail behind the blocker exists (total=%v)", env["total"])
+	}
+	if got := int64(num(t, rows[0], "id")); got != tailID {
+		t.Errorf("the skip's first row is id %d, want the tail row %d — the pair must land exactly past the "+
+			"named row, no further", got, tailID)
+	}
+}
