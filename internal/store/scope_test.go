@@ -97,9 +97,9 @@ func TestScopeTriggerRefusesMissingRequired(t *testing.T) {
 
 // The leaf class (roadmap step 34: additions-only, proven by a name_status
 // declaration cross-checked against the numstat) drops the security seat —
-// the same swapped trigger must honor its recorded validity + coverage
-// roster: refuse the decision while coverage is missing, pass it once both
-// reports are in.
+// the same swapped trigger must honor its recorded validity + coverage +
+// refuter roster: refuse the decision while coverage is missing, pass it
+// once all three reports are in.
 func TestScopeTriggerHonorsLeafRoster(t *testing.T) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()

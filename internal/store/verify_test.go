@@ -61,9 +61,10 @@ func TestRecordVerifySupersedes(t *testing.T) {
 	}
 }
 
-// fullPassingRound records the three checker reports + a ship consolidation on
-// task 1 at its current head (scopedGreenTask already recorded a passing drift),
-// leaving verify as the only remaining ship/completion gate.
+// fullPassingRound records a passing report from every checker in ValidCheckers
+// + a ship consolidation on task 1 at its current head (scopedGreenTask already
+// recorded a passing drift), leaving verify as the only remaining
+// ship/completion gate.
 func fullPassingRound(t *testing.T, st *Store, ctx context.Context) {
 	t.Helper()
 	for _, c := range ValidCheckers {

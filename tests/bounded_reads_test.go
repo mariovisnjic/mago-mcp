@@ -742,7 +742,7 @@ func TestTaskReadDriftAndVerifySupersededAtTheSameHead(t *testing.T) {
 
 // TestTaskReadStaleScopeWidensRequiredRoster pins the direction a single
 // "operative" notion gets backwards. A scope declaration is a SELECTION, not a
-// pass/fail: when it goes stale the roster falls back to all three checkers, so
+// pass/fail: when it goes stale the roster falls back to all four checkers, so
 // the gate gets STRICTER. Flagging the row non-operative and stopping would
 // read as "no roster constraint" — the opposite. The top-level required_roster
 // is what makes the actual effect visible, and it must survive the row being

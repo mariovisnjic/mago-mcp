@@ -120,9 +120,9 @@ func TestRefuterMigrationWidensSeatChecks(t *testing.T) {
 	// GREEN PIN — grandfathering: the seeded rows survive the rebuilds with
 	// their values intact (the 0005 precedent's INSERT...SELECT contract).
 	for table, want := range map[string]int{
-		"review_reports WHERE task_id = 1 AND checker IN ('security','validity','coverage')": 3,
+		"review_reports WHERE task_id = 1 AND checker IN ('security','validity','coverage')":         3,
 		"review_scope_checkers WHERE scope_id = 1 AND checker IN ('security','validity','coverage')": 3,
-		"findings WHERE task_id = 1 AND seat = 'coverage'":                                          1,
+		"findings WHERE task_id = 1 AND seat = 'coverage'":                                           1,
 	} {
 		var n int
 		if err := st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&n); err != nil {

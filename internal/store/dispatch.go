@@ -45,8 +45,8 @@ type DispatchFilter struct {
 }
 
 // maxOpenDispatches bounds a task's simultaneously-open dispatches. It sits far
-// above the ~7-9 a real task ever spawns (investigate, tdd-red, green, the
-// three review seats, the consolidator), so it never trips legitimate parallel
+// above the ~8-10 a real task ever spawns (investigate, tdd-red, green, the
+// four review seats, the consolidator), so it never trips legitimate parallel
 // work — it is a runaway backstop: without it a buggy open-without-close loop
 // would grow the dashboard chips and the ETag hash input unboundedly on every
 // poll. Each open row's chip/ETag line is already bounded by the tool's label

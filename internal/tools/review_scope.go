@@ -24,10 +24,12 @@ type reviewScopeInput struct {
 
 // reviewScope records the lane's declared diff shape and returns the checker
 // roster the server derived from it: docs-only diffs need coverage alone,
-// small code diffs need security + validity (the drift check already
-// screened coverage), additions-only code diffs proven by a cross-checked
-// name_status declaration need validity + coverage (the leaf class — no
-// existing file touched), everything else needs all three. The roster is
+// small code diffs need security + validity + refuter (the drift check
+// already screened coverage), additions-only code diffs proven by a
+// cross-checked name_status declaration need validity + coverage + refuter
+// (the leaf class — no existing file touched), everything else needs all
+// four. The refuter — the adversarial seat — joins every roster containing
+// a code seat; only a docs-only round runs without it. The roster is
 // recorded at the current stage head; review_close then requires exactly
 // those reports. No declaration means the full roster — declaring can only
 // reduce work, never skip it silently.

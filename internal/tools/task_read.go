@@ -410,8 +410,8 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 
 	// The scope declarations: each round's declared diff shape and roster. A
 	// stale declaration makes the round STRICTER, not laxer — the roster falls
-	// back to all three checkers — which is why required_roster above is
-	// returned unconditionally and outlives the row being filtered out.
+	// back to all four checkers (ValidCheckers) — which is why required_roster
+	// above is returned unconditionally and outlives the row being filtered out.
 	if want["review_scopes"] {
 		if manifest {
 			rows, err := h.store.ScopeLogManifest(ctx, id)

@@ -56,9 +56,9 @@ func TestReviewReportAcceptsRefuterChecker(t *testing.T) {
 // below must derive a roster containing the refuter (rule (b)).
 func TestReviewScopeRosterIncludesRefuterForCode(t *testing.T) {
 	cases := []struct {
-		name       string
-		args       map[string]any
-		wantClass  string
+		name      string
+		args      map[string]any
+		wantClass string
 	}{
 		{"small", map[string]any{
 			"task_id": 1, "numstat": "3\t1\tinternal/store/store.go"}, "small"},

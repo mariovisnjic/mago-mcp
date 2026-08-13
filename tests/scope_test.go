@@ -10,16 +10,18 @@ import (
 // closing step declares the lane's diff shape by pasting `git diff --numstat`
 // output into review_scope, the server derives and RECORDS the round's
 // required roster — docs-only → coverage; small code diff → security +
-// validity (drift already screened criteria coverage); anything else, binary
-// included, → all three — and review_close requires exactly that roster at
-// the current head. Fail-safe: no declaration means the full roster; a stage
-// move makes a declaration stale. Roadmap step 34 adds the leaf class: an
-// optional second declaration, name_status (verbatim `git diff --name-status
-// --no-renames`), cross-checked against the numstat (same path set both
-// directions, every A path's removed count 0), proves an additions-only code
-// diff — every entry status A, no binaries, ≤ 3 files, ≤ 200 added lines —
-// and drops the security seat: class "leaf", roster validity + coverage.
-// Precedence: docs-only > binary (full) > small > leaf > full; without
+// validity + refuter (drift already screened criteria coverage); anything
+// else, binary included, → all four — and review_close requires exactly that
+// roster at the current head. Fail-safe: no declaration means the full
+// roster; a stage move makes a declaration stale. Roadmap step 34 adds the
+// leaf class: an optional second declaration, name_status (verbatim `git diff
+// --name-status --no-renames`), cross-checked against the numstat (same path
+// set both directions, every A path's removed count 0), proves an
+// additions-only code diff — every entry status A, no binaries, ≤ 3 files,
+// ≤ 200 added lines — and drops the security seat: class "leaf", roster
+// validity + coverage + refuter. The refuter — the adversarial seat — joins
+// every roster containing a code seat, so only docs-only rounds run without
+// it. Precedence: docs-only > binary (full) > small > leaf > full; without
 // name_status today's classes stay byte-identical.
 
 func TestReviewScopeRequiresGreen(t *testing.T) {

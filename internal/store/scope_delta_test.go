@@ -210,7 +210,8 @@ func TestRecordScopeAllPassRoundDoesNotWiden(t *testing.T) {
 
 // TestScopeTriggerHonorsCarriedForwardRoster — the trigger backstop (white-box
 // SQL, like TestScopeTriggerHonorsLeafRoster). RecordScope writes the
-// carried-forward roster {security, validity, coverage} into
+// carried-forward roster — small's {security, validity, refuter} plus the
+// carried coverage, i.e. all of ValidCheckers — into
 // review_scope_checkers; the UNTOUCHED review_decisions_fresh_reports trigger
 // must enforce it through that single stored source: a round-2 decision missing
 // coverage's report is refused, and passes once coverage is in. Proves

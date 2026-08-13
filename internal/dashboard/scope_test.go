@@ -7,8 +7,8 @@ import (
 )
 
 // The chips row follows the round's REQUIRED roster: a small-diff scope needs
-// security + validity only, so no coverage chip renders — the timeline shows
-// exactly the seats the round is waiting on.
+// security + validity + refuter, so no coverage chip renders — the timeline
+// shows exactly the seats the round is waiting on.
 func TestChipsRenderRequiredRosterOnly(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red", "green")
@@ -33,8 +33,8 @@ func TestChipsRenderRequiredRosterOnly(t *testing.T) {
 }
 
 // A leaf scope (roadmap step 34: additions-only, proven by a name_status
-// declaration cross-checked against the numstat) needs validity + coverage
-// only — no security chip renders.
+// declaration cross-checked against the numstat) needs validity + coverage +
+// refuter — no security chip renders.
 func TestChipsRenderLeafRoster(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red", "green")
