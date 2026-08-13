@@ -626,3 +626,109 @@ func TestByteTrimDeadEndOnTheResolvedSetCountsTheResolution(t *testing.T) {
 			"named row, no further", got, tailID)
 	}
 }
+
+// TestByteTrimDeadEndCountsTheCorrections is finding 71's class one column
+// over, closed at birth instead of in a round (task 93): the corrections trail
+// is the FIFTH free-text weight on a finding row — verbatim in BOTH projections
+// like `resolution`, non-empty only on CLOSED rows like `resolution`, and
+// APPEND-ONLY on a terminal row, so unlike every other trigger field it can
+// neither be resolved away nor shed. A blocker whose weight is its trail would
+// otherwise produce a note whose four scalar sizes total a few dozen bytes
+// while declaring a 32,768-byte overflow — self-contradictory, the exact shape
+// round 3 shipped a whole round to fix for `resolution`. The pinned contract:
+// the note carries corrections_bytes with the EXACT summed text bytes and the
+// row count, beside the four scalar sizes; and since the set is resolved and a
+// trail cannot be shrunk, the elected skip is the remedy that must work.
+func TestByteTrimDeadEndCountsTheCorrections(t *testing.T) {
+	cs := newTestClient(t)
+	bigCor := strings.Repeat("k", 40*1024) // one LEGAL correction (≤64 KiB), alone over the rows budget
+
+	env := callEnvelope(t, cs, "task_create", map[string]any{"subject": "correction blocker", "brief": "the ask."})
+	taskID := int64(env["task_id"].(float64))
+
+	rec := func(title string) int64 {
+		t.Helper()
+		r := callEnvelope(t, cs, "finding_record", map[string]any{
+			"task_id": taskID, "seat": "author", "class": "latent-note",
+			"title": title, "narrative": "n", "citation": "f.go:1"})
+		if r["ok"] != true {
+			t.Fatalf("finding_record refused: %v", r["issues"])
+		}
+		return int64(r["finding_id"].(float64))
+	}
+	resolve := func(id int64) {
+		t.Helper()
+		r := resolveFinding(t, cs, map[string]any{"finding_id": id, "status": "resolved", "resolution": "closed small"})
+		if r["ok"] != true {
+			t.Fatalf("finding_resolve(%d) refused: %v", id, r["issues"])
+		}
+	}
+	// The blocker: every SCALAR field tiny, the whole weight in one legal
+	// correction — so the four scalar sizes cannot explain the overflow and
+	// only the corrections figure can.
+	blockerID := rec("blocker, closed small, corrected big")
+	resolve(blockerID)
+	if r := callEnvelope(t, cs, "finding_correct", map[string]any{
+		"finding_id": blockerID, "author": "drift", "text": bigCor}); r["ok"] != true {
+		t.Fatalf("finding_correct with a %d-byte text refused: %v — a ≤64 KiB correction is ACCEPTED input by "+
+			"the tool's own statement", len(bigCor), r["issues"])
+	}
+	tailID := rec("tail row, closed small")
+	resolve(tailID)
+
+	list := map[string]any{"task_id": taskID, "status": "resolved", "detail": "lean", "limit": 1}
+	env = callEnvelope(t, cs, "finding_list", list)
+	if env["ok"] != true {
+		t.Fatalf("finding_list(%v) not ok: %v", list, env)
+	}
+	// Non-vacuity: the trail-heavy dead end must actually occur — the 40 KiB
+	// correction rides verbatim at lean, so the row alone busts the rows budget.
+	if count, total := int(num(t, env, "count")), int(num(t, env, "total")); count != 0 || total < 2 {
+		t.Fatalf("count=%d total=%d, want the 0-of-≥2 dead end — the correction must sink the row at every "+
+			"projection (it is verbatim in both), or this test's premise is wrong", count, total)
+	}
+	if _, _, present := nextCursor(t, env); present {
+		t.Errorf("the dead-end reply carries a structured next_cursor — the skip must stay caller-elected for a " +
+			"trail-heavy blocker too")
+	}
+
+	note := strings.Join(issuesOf(t, env), " | ")
+	if note == "" {
+		t.Fatalf("the dead-end reply declares nothing in issues — a silent 0-of-%v", env["total"])
+	}
+	// All FIVE sizes, the blocking one exact: a note that omits the trail
+	// carrying the weight declares an overflow its own numbers cannot explain.
+	for _, want := range []string{
+		fmt.Sprintf("corrections_bytes=%d", len(bigCor)),
+		"title_bytes=", "citation_bytes=", "narrative_bytes=", "resolution_bytes=", "corrections_bytes=",
+		fmt.Sprintf("after_task_id=%d", taskID),
+		fmt.Sprintf("after_id=%d", blockerID),
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the trail-heavy dead-end note does not carry %q: %q", want, note)
+		}
+	}
+	// Resolved set: the skip-only branch (the blocker already left open, and a
+	// trail cannot be shrunk — there is nothing to offer but the skip).
+	if strings.Contains(note, "finding_resolve") {
+		t.Errorf("the resolved-set dead-end note offers finding_resolve — the named row is already closed: %q", note)
+	}
+
+	// The advertised pair, taken, lands exactly on the tail row.
+	skip := map[string]any{"after_task_id": taskID, "after_id": blockerID}
+	for k, v := range list {
+		skip[k] = v
+	}
+	page2 := callEnvelope(t, cs, "finding_list", skip)
+	if page2["ok"] != true {
+		t.Fatalf("the elected skip is REFUSED: %v", page2)
+	}
+	rows := rowsOf(t, page2, "findings")
+	if len(rows) == 0 {
+		t.Fatalf("the elected skip returned no rows — the resolved tail behind the blocker exists (total=%v)", env["total"])
+	}
+	if got := int64(num(t, rows[0], "id")); got != tailID {
+		t.Errorf("the skip's first row is id %d, want the tail row %d — the pair must land exactly past the "+
+			"named row, no further", got, tailID)
+	}
+}

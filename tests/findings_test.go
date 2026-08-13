@@ -1466,25 +1466,51 @@ func TestPagingIsStableUnderConcurrentResolve(t *testing.T) {
 		t.Fatalf("resolving the middle row not ok: %v", r)
 	}
 
-	page2 := callEnvelope(t, cs, "finding_list", map[string]any{
-		"task_id": float64(1), "detail": "lean", "limit": float64(leanCeiling),
-		"after_task_id": at, "after_id": ai})
-	if page2["ok"] != true {
-		t.Fatalf("page 2 not ok: %v", page2)
-	}
+	// The tail past the anchor, walked BY THE CURSOR — never assumed to fit one
+	// page: the byte trim decides where EVERY page ends, not just page 1 (the
+	// task-93 `corrections` key grew each row, which is exactly the kind of
+	// shape change a hard-coded one-page tail re-encodes count==limit against).
+	// The property under test is indifferent to page boundaries: the UNION of
+	// the pages past the anchor must be every id past the anchor — the resolved
+	// row's exit invisible, nothing skipped, nothing repeated — which is
+	// precisely what an offset over the shrunken set would break.
 	got := map[int]bool{}
-	for _, row := range rowsOf(t, page2, "findings") {
-		got[int(num(t, row, "id"))] = true
+	pages := 0
+	walk := map[string]any{"task_id": float64(1), "detail": "lean", "limit": float64(leanCeiling),
+		"after_task_id": at, "after_id": ai}
+	for {
+		page := callEnvelope(t, cs, "finding_list", walk)
+		if page["ok"] != true {
+			t.Fatalf("tail page not ok: %v", page)
+		}
+		pages++
+		if pages > recorded {
+			t.Fatalf("the tail walk made %d calls without terminating — a cursor that never clears is an endless "+
+				"loop, not a paged read", pages)
+		}
+		for _, row := range rowsOf(t, page, "findings") {
+			id := int(num(t, row, "id"))
+			if got[id] {
+				t.Fatalf("id %d was returned on two tail pages — a keyset walk must never repeat a row it already "+
+					"passed", id)
+			}
+			got[id] = true
+		}
+		nat, nai, present := nextCursor(t, page)
+		if !present {
+			break
+		}
+		walk["after_task_id"], walk["after_id"] = nat, nai
 	}
 	for i := anchor + 1; i <= recorded; i++ {
 		if !got[i] {
-			t.Errorf("id %d is missing from page 2 after a row behind the cursor was resolved — an OFFSET would skip "+
+			t.Errorf("id %d is missing from the tail after a row behind the cursor was resolved — an OFFSET would skip "+
 				"it (the open set shrank), which is the anomaly the keyset was chosen to avoid; the cursor is anchored "+
 				"on the last id, not a row count", i)
 		}
 	}
 	if len(got) != recorded-anchor {
-		t.Errorf("page 2 returned %d rows, want the %d of the tail past the anchor — no row skipped and none repeated",
+		t.Errorf("the tail walk returned %d rows, want the %d past the anchor — no row skipped and none repeated",
 			len(got), recorded-anchor)
 	}
 }
@@ -1543,22 +1569,49 @@ func TestFindingListNextPageIsPasteable(t *testing.T) {
 			"cursor are one anchor and must travel together", env)
 	}
 	anchor := int(ai)
-	page2 := callEnvelope(t, cs, "finding_list", args)
-	if page2["ok"] != true {
-		t.Fatalf("pasting the next-page call the reply named is REFUSED by the same tool: %s -> %v", call, page2)
-	}
-	got := rowsOf(t, page2, "findings")
-	if len(got) != recorded-anchor {
-		t.Fatalf("the pasted next page returned %d rows, want the %d of the tail past the anchor", len(got), recorded-anchor)
-	}
-	// CONTIGUOUS, not a substring: the pasted page picks up exactly where page 1
-	// stopped — first id anchor+1, then anchor+2… with no gap and no overlap
-	// with page 1.
-	for i, row := range got {
-		if id, want := int(num(t, row, "id")), anchor+1+i; id != want {
-			t.Errorf("the pasted next page's row %d has id %d, want %d — the cursor has to continue the (task_id, "+
-				"id) order, not restart it or skip into it", i, id, want)
+	// The pasted call is proven by MAKING it — every page's, in turn: the byte
+	// trim decides where each pasted page ends too (the task-93 `corrections`
+	// key grew each row), so "the tail fits one pasted page" would re-encode
+	// count==limit one page over. CONTIGUOUS, not a substring: each pasted page
+	// picks up exactly where the previous stopped — anchor+1, anchor+2… — with
+	// no gap and no overlap, until the tail is exhausted.
+	wantNext := anchor + 1
+	pages := 0
+	for {
+		page2 := callEnvelope(t, cs, "finding_list", args)
+		if page2["ok"] != true {
+			t.Fatalf("pasting the next-page call the reply named is REFUSED by the same tool: %s -> %v", call, page2)
 		}
+		pages++
+		if pages > recorded {
+			t.Fatalf("the pasted walk made %d calls without terminating", pages)
+		}
+		got := rowsOf(t, page2, "findings")
+		if len(got) == 0 {
+			t.Fatalf("a pasted next page returned no rows: %v", page2)
+		}
+		for i, row := range got {
+			if id := int(num(t, row, "id")); id != wantNext {
+				t.Errorf("the pasted page's row %d has id %d, want %d — the cursor has to continue the (task_id, "+
+					"id) order, not restart it or skip into it", i, id, wantNext)
+			}
+			wantNext++
+		}
+		if _, _, present := nextCursor(t, page2); !present {
+			break
+		}
+		next2, _ := page2["next"].(string)
+		call = namedCall.FindString(next2)
+		if call == "" {
+			t.Fatalf("a capped page carried a next_cursor but named no next-page call in `next`: %q", next2)
+		}
+		if args, ok = pasteArgs(t, "next-page", call); !ok {
+			t.Fatalf("the next-page call is not pasteable: %s", call)
+		}
+	}
+	if wantNext != recorded+1 {
+		t.Errorf("the pasted walk ended at id %d, want the full tail through %d — the union of the pasted pages "+
+			"must be every row past the anchor", wantNext-1, recorded)
 	}
 }
 

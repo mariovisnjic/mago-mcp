@@ -382,9 +382,17 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "finding_resolve",
 		Description: "Close one finding with the EVIDENCE that closed it, never a bare status flip: status resolved (the failure is gone) or withdrawn (it was not a real failure after all), plus a `resolution` naming what closed it — a task id, a commit subject, or the stated reason for withdrawal. " +
-			"An empty resolution is refused for BOTH statuses (a DB CHECK says the same), and resolved_by_task records the task that closed it. " +
+			"An empty resolution is refused for BOTH statuses (a DB CHECK says the same), and resolved_by_task records the task that closed it. The close is WRITE-ONCE: a second resolve is refused, and a later better account of the close is appended with finding_correct, never written over it. " +
 			"mago is git-blind: a commit subject is text you pass, never something the server looks up. Works regardless of the task's status — a carried note is usually closed long after its task shipped.",
 	}, h.findingResolve)
+
+	// finding_correct's description is composed in its own file
+	// (findingCorrectDescription): it names the seat vocabulary, which has to be
+	// the shared list joined rather than a hand-copied one.
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "finding_correct",
+		Description: findingCorrectDescription(),
+	}, h.findingCorrect)
 
 	// finding_list's description is composed in its own file too, for a third
 	// reason: it ADVERTISES the `limit` ceilings, and an advertised ceiling has to

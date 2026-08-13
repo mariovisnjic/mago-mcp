@@ -500,9 +500,17 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 	// projections (round 2, finding 67; round 3, finding 71: `resolution` is
 	// verbatim in both projections too, and non-empty exactly on closed rows,
 	// so a resolved-set blocker's weight can be entirely the column a
-	// three-size note omits).
+	// three-size note omits). The corrections trail (task 93) is the FIFTH
+	// weight-bearer, verbatim in both projections like resolution and non-empty
+	// only on closed rows like resolution — so it joins the size list for
+	// exactly finding 71's reason: a blocker whose weight is its trail would
+	// otherwise produce a note declaring an overflow its own numbers cannot
+	// explain. Its figure is the summed correction TEXT bytes plus the row
+	// count — field bytes, the same convention as the other four (none of the
+	// five counts its JSON overhead).
 	var blockTaskID, blockID int64
 	var blockTitle, blockCitation, blockNarrative, blockResolution int
+	var blockCorrections, blockCorrectionsBytes int
 	if detail == findingFull {
 		found, matched, err := h.store.ListFindings(ctx, filter)
 		if err != nil {
@@ -518,6 +526,7 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 			blockTaskID, blockID = b.TaskID, b.ID
 			blockTitle, blockCitation, blockNarrative, blockResolution =
 				len(b.Title), len(b.Citation), len(b.Narrative), len(b.Resolution)
+			blockCorrections, blockCorrectionsBytes = correctionsWeight(b.Corrections)
 		}
 	} else {
 		found, matched, err := h.store.ListFindingsManifest(ctx, filter)
@@ -534,6 +543,7 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 			blockTaskID, blockID = b.TaskID, b.ID
 			blockTitle, blockCitation, blockNarrative, blockResolution =
 				len(b.Title), len(b.Citation), b.NarrativeBytes, len(b.Resolution)
+			blockCorrections, blockCorrectionsBytes = correctionsWeight(b.Corrections)
 		}
 	}
 
@@ -615,8 +625,10 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		note := fmt.Sprintf(
 			"no rows returned: the first matching row alone would exceed the %d-byte reply ceiling — an "+
 				"oversized value never fits one reply at any `detail`. The blocking row is finding %d "+
-				"(title_bytes=%d, citation_bytes=%d, narrative_bytes=%d, resolution_bytes=%d), stored intact. ",
-			reply.MaxReplyBytes, blockID, blockTitle, blockCitation, blockNarrative, blockResolution)
+				"(title_bytes=%d, citation_bytes=%d, narrative_bytes=%d, resolution_bytes=%d, "+
+				"corrections_bytes=%d across %d correction rows), stored intact. ",
+			reply.MaxReplyBytes, blockID, blockTitle, blockCitation, blockNarrative, blockResolution,
+			blockCorrectionsBytes, blockCorrections)
 		if status == "open" {
 			note += fmt.Sprintf("Past it: finding_resolve %d (moving it to resolved or withdrawn takes it "+
 				"out of this set), or ELECT to skip it — re-issue this read with after_task_id=%d, "+
@@ -684,6 +696,18 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 		env["issues"] = issues
 	}
 	return reply.Emit(env)
+}
+
+// correctionsWeight is a trail's contribution to its row's size as the dead-end
+// note reports it: the summed correction TEXT bytes and the row count. Field
+// bytes by the same convention as the four scalar sizes beside it — the author
+// column (bounded vocabulary) and the per-row JSON overhead are not counted,
+// exactly as none of the other four counts its own key or quoting.
+func correctionsWeight(cs []store.FindingCorrection) (rows, textBytes int) {
+	for _, c := range cs {
+		textBytes += len(c.Text)
+	}
+	return len(cs), textBytes
 }
 
 // nextPageCall renders the pasteable finding_list(...) that advances the keyset: the

@@ -37,6 +37,32 @@ type Finding struct {
 	ResolvedBy int64  `json:"resolved_by"`
 	ResolvedAt string `json:"resolved_at"`
 	CreatedAt  string `json:"created_at"`
+	// Corrections is the append-only trail of better accounts of this finding's
+	// close (0025_finding_corrections.sql) — never omitempty and never nil on a
+	// read path: the key's presence is a property of the projection, not of the
+	// data ([] when none), because the manifest-parity tests compare row key
+	// sets and a key that appeared only on corrected rows would make two rows of
+	// one projection disagree about their shape.
+	Corrections []FindingCorrection `json:"corrections"`
+}
+
+// FindingCorrection is one appended better account of a finding's close: who
+// said it (a seat from ValidFindingSeats), what they said, and when. It never
+// touches the close it corrects — findings.status/resolution/resolved_by/
+// resolved_at stay exactly as the one close wrote them.
+//
+// The wire shape is EXACTLY {seq, author, text, created_at} — FindingID is the
+// attach key, not a caller-facing column (the row already rides inside its
+// finding). `text` is verbatim in EVERY projection, the same treatment
+// `resolution` gets (manifest.go): a correction exists to be read back, and a
+// projection that manifested it away would reopen the finding-12 gap one
+// level down.
+type FindingCorrection struct {
+	FindingID int64  `json:"-"`
+	Seq       int64  `json:"seq"`
+	Author    string `json:"author"`
+	Text      string `json:"text"`
+	CreatedAt string `json:"created_at"`
 }
 
 // NewFinding is the writable half of a Finding — what finding_record supplies.
@@ -119,6 +145,29 @@ var ErrFindingClosed = errors.New("the finding is already closed")
 // ErrNotFound is of task_id's in RecordFinding. Distinct from ErrNotFound so the
 // refusal can name WHICH id was wrong: the finding's or the resolving task's.
 var ErrNoResolvingTask = errors.New("no task with that id to resolve the finding")
+
+// ErrFindingOpen is returned by RecordFindingCorrection for a finding that has
+// not closed yet: a correction is a better account of a CLOSE, and an open
+// finding has no close to account for — its account is written by resolving it.
+// The dual of ErrFindingClosed, guarding the same line from the other side.
+var ErrFindingOpen = errors.New("the finding is still open — nothing to correct yet")
+
+// ErrNoCorrectionText is returned by RecordFindingCorrection for an empty text,
+// mirroring the table's CHECK the way ErrNoResolution mirrors findings' own: a
+// correction with no text corrects nothing.
+var ErrNoCorrectionText = errors.New("a correction needs the better account it appends")
+
+// maxCorrectionsPerFinding caps one finding's trail at the WRITE. The reply
+// budget already bounds what a read ships, but an append-only trail on a
+// terminal row has a failure mode paging cannot fix: a correction-bloated row
+// can neither leave its status set nor shed weight, so past the rows budget it
+// becomes a PERMANENT byte-trim blocker whose only remedy is the elected skip
+// — the finding-67 dead end with no finding_resolve way out. Twenty corrections
+// on one finding is a process failure long before it is a payload problem.
+const maxCorrectionsPerFinding = 20
+
+// ErrCorrectionLimit is returned by RecordFindingCorrection at that cap.
+var ErrCorrectionLimit = errors.New("the finding already carries the maximum number of corrections")
 
 // FindingFilter bounds a findings read. Every field is optional; the zero value
 // reads every finding of every task, uncapped. Limit is the row cap (0 = none),
@@ -371,6 +420,14 @@ func (s *Store) RecordFinding(ctx context.Context, n NewFinding) (int64, error) 
 //
 // Like RecordFinding it has no task-status guard: a carried note is normally
 // closed long after the task it was raised on shipped.
+//
+// The close this writes is WRITE-ONCE and stays a mutable column rather than a
+// trail row — deliberately, the same idiom as CloseDispatch's one guarded
+// `ended_at` transition: every history here is append-only by having no UPDATE
+// writer, this one appends at birth and transitions once under the guard above,
+// and a later better account of the close is APPENDED beside it
+// (RecordFindingCorrection), never written over it. The full rationale is the
+// header of migrations/0025_finding_corrections.sql.
 func (s *Store) ResolveFinding(ctx context.Context, id int64, status, resolution string, resolvedBy int64) (Finding, error) {
 	if resolution == "" {
 		return Finding{}, ErrNoResolution
@@ -434,9 +491,10 @@ func (s *Store) ResolveFinding(ctx context.Context, id int64, status, resolution
 	return f, nil
 }
 
-// getFinding returns one finding by id in the caller's snapshot, or ErrNotFound if
-// there is no such row. Unexported and in-transaction only: ResolveFinding is its
-// one caller, and reading the row back outside the transaction that wrote it is
+// getFinding returns one finding by id in the caller's snapshot — its correction
+// trail attached — or ErrNotFound if there is no such row. Unexported and
+// in-transaction only: ResolveFinding and RecordFindingCorrection are its
+// callers, and reading the row back outside the transaction that wrote it is
 // the second observation this function exists to avoid.
 func getFinding(ctx context.Context, tx *sql.Tx, id int64) (Finding, error) {
 	row := tx.QueryRowContext(ctx, `SELECT `+findingColumns+findingsFrom+` WHERE f.id = ?`, id)
@@ -447,7 +505,112 @@ func getFinding(ctx context.Context, tx *sql.Tx, id int64) (Finding, error) {
 	if err != nil {
 		return Finding{}, err
 	}
+	trails, err := correctionsFor(ctx, tx, []int64{f.ID})
+	if err != nil {
+		return Finding{}, err
+	}
+	f.Corrections = trails[f.ID]
+	if f.Corrections == nil {
+		f.Corrections = []FindingCorrection{} // non-nil: [] on the wire, never null
+	}
 	return f, nil
+}
+
+// RecordFindingCorrection appends one better account to a CLOSED finding's
+// trail and returns the finding with the full trail attached (the new row is
+// its last element), in ONE transaction: the read that guards, the seq that
+// orders and the INSERT commit or roll back together, so two racing correctors
+// serialize under the immediate lock instead of forking a seq (UNIQUE is the
+// backstop).
+//
+// Refused for an unknown finding id (ErrNotFound), a finding still open
+// (ErrFindingOpen — a correction is a better account of a close, and the close
+// has to exist first; terminality's dual: this path can no more write a close
+// than ResolveFinding can write a second one), an empty text
+// (ErrNoCorrectionText) and a trail at maxCorrectionsPerFinding
+// (ErrCorrectionLimit). The caller validates author against ValidFindingSeats
+// first, the same split ResolveFinding uses for status; the table's CHECK is
+// deliberately only the non-empty backstop (see 0025's header — task 114
+// widens the Go list, not a second CHECK).
+//
+// Like the other findings writers it has no task-status guard: a carried
+// note's account is normally improved long after its task shipped
+// (CloseDispatch precedent).
+func (s *Store) RecordFindingCorrection(ctx context.Context, id int64, author, text string) (Finding, error) {
+	if text == "" {
+		return Finding{}, ErrNoCorrectionText
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Finding{}, err
+	}
+	defer tx.Rollback() // no-op once Commit has succeeded
+
+	existing, err := getFinding(ctx, tx, id)
+	if err != nil {
+		return Finding{}, err
+	}
+	if !IsValidFindingClosing(existing.Status) {
+		return existing, ErrFindingOpen
+	}
+	if len(existing.Corrections) >= maxCorrectionsPerFinding {
+		return existing, ErrCorrectionLimit
+	}
+
+	// Dense 1-based seq: the trail was read IN THIS transaction, so its last
+	// element's Seq is MAX(seq) under the immediate write lock.
+	seq := int64(1)
+	if n := len(existing.Corrections); n > 0 {
+		seq = existing.Corrections[n-1].Seq + 1
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO finding_corrections (finding_id, seq, author, text) VALUES (?, ?, ?, ?)`,
+		id, seq, author, text); err != nil {
+		return Finding{}, err
+	}
+
+	f, err := getFinding(ctx, tx, id)
+	if err != nil {
+		return Finding{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Finding{}, err
+	}
+	return f, nil
+}
+
+// correctionsFor reads the correction trails for the given finding ids in the
+// caller's transaction — ONE query however many rows a page carries, ordered
+// (finding_id, seq) so each trail comes back in seq order. Rows for ids not in
+// the map simply have no trail; every attach site turns that into the
+// non-nil empty slice the wire shape requires.
+func correctionsFor(ctx context.Context, tx *sql.Tx, ids []int64) (map[int64][]FindingCorrection, error) {
+	out := map[int64][]FindingCorrection{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	marks := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		marks[i] = "?"
+		args[i] = id
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT finding_id, seq, author, text, created_at FROM finding_corrections
+		 WHERE finding_id IN (`+strings.Join(marks, ", ")+`) ORDER BY finding_id, seq`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c FindingCorrection
+		if err := rows.Scan(&c.FindingID, &c.Seq, &c.Author, &c.Text, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		out[c.FindingID] = append(out[c.FindingID], c)
+	}
+	return out, rows.Err()
 }
 
 // ListFindings returns the findings matching the filter, in findingsOrder, plus
@@ -493,7 +656,28 @@ func (s *Store) ListFindings(ctx context.Context, f FindingFilter) ([]Finding, i
 		}
 		findings = append(findings, fi)
 	}
-	return findings, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+
+	// The correction trails, attached in the SAME snapshot as the rows and the
+	// total — one query for the whole page. READ-ONLY, like everything in this
+	// transaction (see the ReadOnly note above): a writer does not belong here.
+	ids := make([]int64, len(findings))
+	for i := range findings {
+		ids[i] = findings[i].ID
+	}
+	trails, err := correctionsFor(ctx, tx, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range findings {
+		findings[i].Corrections = trails[findings[i].ID]
+		if findings[i].Corrections == nil {
+			findings[i].Corrections = []FindingCorrection{} // non-nil: [] on the wire
+		}
+	}
+	return findings, total, nil
 }
 
 // countFindings is how many rows the filter matches, ignoring its Limit — the

@@ -391,6 +391,13 @@ type FindingManifest struct {
 	ResolvedBy     int64  `json:"resolved_by"`
 	ResolvedAt     string `json:"resolved_at"`
 	CreatedAt      string `json:"created_at"`
+	// Corrections rides VERBATIM here too — resolution-class text, the same
+	// treatment Resolution gets two fields up (a correction exists to be read
+	// back; a manifested trail would reopen the finding-12 discoverability gap
+	// one level down). Always non-nil: [] when none, so the manifest and
+	// verbatim row shapes stay key-set-equal on every row. The narrative stays
+	// this projection's ONLY manifested body.
+	Corrections []FindingCorrection `json:"corrections"`
 }
 
 // ListFindingsManifest is ListFindings without the narrative bodies — same
@@ -436,7 +443,27 @@ func (s *Store) ListFindingsManifest(ctx context.Context, f FindingFilter) ([]Fi
 		}
 		findings = append(findings, fi)
 	}
-	return findings, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+
+	// The correction trails, in the SAME snapshot — one query for the page,
+	// SELECT-only (the ReadOnly note above holds for this addition too).
+	ids := make([]int64, len(findings))
+	for i := range findings {
+		ids[i] = findings[i].ID
+	}
+	trails, err := correctionsFor(ctx, tx, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range findings {
+		findings[i].Corrections = trails[findings[i].ID]
+		if findings[i].Corrections == nil {
+			findings[i].Corrections = []FindingCorrection{} // non-nil: [] on the wire
+		}
+	}
+	return findings, total, nil
 }
 
 // MutationRunManifest is one mutation run without its evidence — the tenth

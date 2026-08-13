@@ -52,10 +52,19 @@ func (h *handlers) findingResolve(ctx context.Context, _ *mcp.CallToolRequest, i
 		// has to see which close it collided with and what evidence that close
 		// carries before deciding the record is wrong. Not a db-error — nothing is
 		// wrong with the server, and the same call retried lands here again.
+		//
+		// The advice discriminates TWO routes, because they are not the same act:
+		// a better account of the SAME close (a wrong figure, a sharpened scope)
+		// is an erratum, which the finding-class vocabulary deliberately excludes
+		// (findings.go: 'defect' and 'latent-note' would both misdescribe it) —
+		// it goes to finding_correct, the appendix built for exactly this. Only a
+		// genuinely NEW narratable failure is a finding_record.
 		return reply.Emit(reply.Fail("already-closed",
 			fmt.Sprintf("finding %d is already %s, and its close carries the evidence %q — a finding leaves open "+
-				"once, so this would overwrite that record rather than correct it. If the close was wrong, record "+
-				"a new finding stating so and cite this one", f.ID, f.Status, truncEcho(f.Resolution)),
+				"once, so this would overwrite that record rather than correct it. For a better account of the "+
+				"SAME close (a wrong figure, a sharpened scope), append it with finding_correct — the close stays "+
+				"verbatim, the correction rides beside it. Only a genuinely NEW failure is a finding_record",
+				f.ID, f.Status, truncEcho(f.Resolution)),
 			fmt.Sprintf("finding %d is %s, not open", f.ID, f.Status)))
 	case errors.Is(err, store.ErrNoResolution):
 		return reply.Emit(reply.Fail("invalid-argument", "state what closed it — a task id, a commit subject, or the reason for withdrawal", err.Error()))
