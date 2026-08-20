@@ -929,6 +929,39 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 		return Task{}, fmt.Errorf("%w: %s -> %s", ErrIllegalTransition, cur, to)
 	}
 
+	// The pre-mortem gate (task 142): a green→red loop-back that implements a fix
+	// the review just asked for needs someone to have attacked the PROPOSED fix
+	// first — as a sketch, before the code exists. Task 139's round-3 and round-4
+	// defects were each a control-flow consequence of the preceding round's
+	// blessed fix, visible in a ten-line sketch and found only after a full
+	// four-seat round had been spent on the implementation.
+	//
+	// Armed by reviseCurrent — the newest decision is a 'revise' still at the
+	// current head — so it fires exactly once per revise (this advance moves the
+	// head) and never on an ordinary second TDD cycle, a drift-fix cycle, or after
+	// a ship. cur == "green" is redundant with stageAfter above and stated anyway,
+	// so the Go predicate reads character-for-character like the
+	// tasks_red_needs_premortem trigger that backstops it.
+	if to == "red" && cur == "green" {
+		pending, err := reviseCurrent(ctx, tx, id)
+		if err != nil {
+			return Task{}, err
+		}
+		if pending {
+			head, err := stageHead(ctx, tx, id)
+			if err != nil {
+				return Task{}, err
+			}
+			attacked, err := premortemAtHead(ctx, tx, id, head)
+			if err != nil {
+				return Task{}, err
+			}
+			if !attacked {
+				return Task{}, ErrNoPremortem
+			}
+		}
+	}
+
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE tasks SET stage = ?, updated_at = datetime('now') WHERE id = ?`, to, id); err != nil {
 		return Task{}, err

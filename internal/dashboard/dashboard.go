@@ -108,8 +108,22 @@ func (s *Server) snapshot() (pageData, error) {
 		for _, d := range parked {
 			v.Dispatches = append(v.Dispatches, dispatchChip{Label: d.Label, Parked: true})
 		}
-		v.Steps, v.Chips, v.Revise = laneProgress(t, head, driftPassed, roster, reports, consolidations, decisions)
+		// The pre-mortem chip's state. Read through the MANIFEST projection, not a
+		// third reader: the chip renders only round/verdict/head, so the per-poll
+		// query never carries a sketch (ConsolidationStates' reason, met here by the
+		// twin that already exists).
+		premortems, err := s.store.PremortemLogManifest(context.Background(), t.ID)
+		if err != nil {
+			return pageData{}, err
+		}
+		v.Steps, v.Chips, v.Revise = laneProgress(t, head, driftPassed, roster, reports, consolidations, decisions, premortems)
 		fmt.Fprintf(h, "H%d|DR%v|RO%s\n", head, driftPassed, strings.Join(roster, ","))
+		// A pre-mortem landing flips a rendered chip from pending to its verdict, so
+		// it feeds the fingerprint like every other review event or the chip would
+		// only redraw once something unrelated busted the ETag.
+		for _, p := range premortems {
+			fmt.Fprintf(h, "PM%d|%s|%d\n", p.Round, p.Verdict, p.StageLogID)
+		}
 		for _, d := range active {
 			// %q the label so a value carrying the pipe/newline delimiter can't
 			// alias a field boundary in the hash input.

@@ -209,7 +209,20 @@ always-visible home for the lane link; chat replies stay the fallback.
      ship blocks `task_update status=completed` until a re-run passes);
      `revise` means
      apply the fixes (a fresh red→green cycle if code changes) and run a new
-     review round from scratch. The close reply carries the consolidator's
+     review round from scratch — but the PRE-MORTEM comes first, enforced by the
+     server: after a `revise` close, `task_advance` back to `red` is refused
+     (`no-premortem`) until one `premortem_record` lands at the current head. It
+     is one cheap seat — a refuter-style attack on the PROPOSED fix, sketched as
+     ~10 lines of pseudocode before any code exists — with no roster and no
+     consolidation, and a `fail` verdict blocks nothing: finding the hole is what
+     changes the fix, and the record is the point. Task 139 is why: its round-3
+     defect (finding 223, "Round-3 regression") and its round-4 defect (finding
+     224) were each a control-flow consequence of the PRECEDING round's blessed
+     fix — all three fixes were orderings of the same three operations in one
+     critical section — and each cost a full four-seat round to find after
+     implementation. The gate fires exactly once per revise (the advance moves the
+     head), so a revise whose fix needs no code change never trips it: a docs-only
+     fix has no ordering to pre-mort. The close reply carries the consolidator's
      proposal; overruling it is allowed but lands in `issues` on the record.
      Any `task_advance` after a ship voids it — the server only honors a ship
      made at the current stage head. Shipping over a `fail` verdict requires

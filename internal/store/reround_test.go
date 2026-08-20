@@ -355,6 +355,20 @@ func TestReRunSeatDoesNotIncrementCap(t *testing.T) {
 	// A superseding report: move the head, re-record drift, re-report the
 	// roster at the new head — the stale reports are superseded, no decision
 	// written.
+	//
+	// The loop-back follows a revise that still stands at this head, so task 142's
+	// pre-mortem gate is armed and the advance needs one. Recording it is a
+	// precondition of the move, not part of what this test measures: a pre-mortem
+	// is not a review_decision, so the revise count below is unchanged by it — and
+	// that it stays 1 across this call is itself worth having on the record.
+	if _, err := st.RecordPremortem(ctx, 1, "pass",
+		"1 re-run the roster at the new head; 2 no decision written",
+		"attacked the re-run path; it writes no decision, so the cap cannot move"); err != nil {
+		t.Fatalf("record premortem before the loop-back: %v", err)
+	}
+	if n := reviseCount(t, st, ctx); n != 1 {
+		t.Errorf("recording a premortem bumped the revise count to %d, want 1", n)
+	}
 	if _, err := st.AdvanceStage(ctx, 1, "red", "reopen"); err != nil {
 		t.Fatalf("advance red: %v", err)
 	}

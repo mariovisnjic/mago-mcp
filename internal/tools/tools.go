@@ -337,8 +337,18 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_advance",
-		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round.",
+		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round. The green → red loop-back that follows a review_close(revise) is additionally gated on a pre-mortem at the current head (premortem_record) — the fix the review asked for gets attacked as a sketch before it is implemented.",
 	}, h.taskAdvance)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "premortem_record",
+		Description: "Record the one pre-mortem a revise round owes: an adversarial pass over the PROPOSED fix, written as a sketch, BEFORE it is implemented. " +
+			"Valid only between a review_close(revise) and the task_advance back to 'red' that implements the fix — and that advance is refused until this lands. " +
+			"`sketch` is the proposed fix as pseudocode (ten lines is enough; ordering, guards and early returns are what gets attacked), `report` is the attack on it. " +
+			"A 'fail' verdict blocks nothing — it is what you change before writing code; the record is the point. " +
+			"Deliberately cheap: one report, no roster, no consolidation. NOT a review_report checker — the roster seats review code inside an open round, this reviews a sketch between rounds. " +
+			"Known limit: a revise whose fix needs no code change never advances to 'red', so it is never asked for one.",
+	}, h.premortemRecord)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "drift_check",

@@ -330,15 +330,41 @@ func (s *Store) ShipCurrent(ctx context.Context, id int64) (bool, error) {
 // shipCurrent is the in-transaction twin of ShipCurrent — one expression, read in
 // the caller's snapshot.
 func shipCurrent(ctx context.Context, tx *sql.Tx, id int64) (bool, error) {
+	return decisionCurrent(ctx, tx, id, "ship")
+}
+
+// reviseCurrent reports whether the task's latest review decision is a 'revise'
+// still pinned to the current stage head — the between-rounds window: the round
+// closed asking for changes, and the loop-back to 'red' that implements them has
+// not happened yet. It ARMS the pre-mortem gate in AdvanceStage and it is the
+// window RecordPremortem accepts a write in, so the two can never disagree about
+// when a pre-mortem is owed.
+//
+// The advance moves the head, which is what makes the gate fire exactly once per
+// revise rather than once per task.
+func reviseCurrent(ctx context.Context, tx *sql.Tx, id int64) (bool, error) {
+	return decisionCurrent(ctx, tx, id, "revise")
+}
+
+// decisionCurrent is the ONE expression both of the above read: the task's
+// newest review decision, matching `decision`, and only while it still stands at
+// the current stage head. Parameterised rather than copied — the drift predicate
+// already lives in six copies and verify in four, and the 0013/0019 migration
+// headers warn that updating one copy and not the rest silently splits the gate.
+// A second hand-written EXISTS for 'revise' would have been the next instance of
+// exactly that. The DB-side twin is the tasks_red_needs_premortem trigger
+// (migrations/0026_premortem.sql), which restates it once more only because a
+// trigger cannot call Go.
+func decisionCurrent(ctx context.Context, tx *sql.Tx, id int64, decision string) (bool, error) {
 	var ok bool
 	err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM review_decisions d
 			WHERE d.task_id = ?1
 			  AND d.id = (SELECT MAX(id) FROM review_decisions WHERE task_id = ?1)
-			  AND d.decision = 'ship'
+			  AND d.decision = ?2
 			  AND d.stage_log_id = COALESCE((SELECT MAX(id) FROM stage_log WHERE task_id = ?1), 0)
-		)`, id).Scan(&ok)
+		)`, id, decision).Scan(&ok)
 	return ok, err
 }
 

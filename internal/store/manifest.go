@@ -107,6 +107,44 @@ func (s *Store) DriftLogManifest(ctx context.Context, id int64) ([]DriftCheckMan
 	return checks, rows.Err()
 }
 
+// PremortemManifest is one pre-mortem without its sketch or attack text — the
+// two bodies, both replaced by their byte counts. It carries the Freshness embed
+// because a gate DOES consult a pre-mortem (the green→red gate, at the current
+// head), which is what separates it from findings and mutation runs.
+type PremortemManifest struct {
+	Round       int    `json:"round"`
+	Verdict     string `json:"verdict"`
+	SketchBytes int    `json:"sketch_bytes"`
+	ReportBytes int    `json:"report_bytes"`
+	StageLogID  int64  `json:"stage_log_id"`
+	CreatedAt   string `json:"created_at"`
+	Freshness
+}
+
+// PremortemLogManifest is PremortemLog without the two bodies. The dashboard
+// reads it too — the chip renders only round/verdict/head, so the per-poll query
+// never carries a sketch (ConsolidationStates' reason, served here by the
+// manifest twin rather than by a third reader).
+func (s *Store) PremortemLogManifest(ctx context.Context, id int64) ([]PremortemManifest, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT round, verdict, LENGTH(CAST(sketch AS BLOB)), LENGTH(CAST(report AS BLOB)), stage_log_id, created_at
+		 FROM premortems WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := []PremortemManifest{}
+	for rows.Next() {
+		var p PremortemManifest
+		if err := rows.Scan(&p.Round, &p.Verdict, &p.SketchBytes, &p.ReportBytes, &p.StageLogID, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, p)
+	}
+	return items, rows.Err()
+}
+
 // VerifyRunManifest is one verify run without its evidence or residual.
 type VerifyRunManifest struct {
 	Tier          string `json:"tier"`

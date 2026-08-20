@@ -17,17 +17,25 @@ package tools
 // rather than restating any of their expressions here. What is left below is
 // pure selection over rows the store already returned in id order.
 //
-// The five notions are NOT one, which is why there are four mask builders and
+// The six notions are NOT one, which is why there are five mask builders and
 // not a single "operative" predicate:
 //
 //	drift_checks     head only            exactly 1 operative
 //	verify_runs      head only            exactly 1 operative
 //	review_scopes    head only            exactly 1; stale WIDENS the roster
+//	premortems       head only            0..n — EVERY row at the head
 //	review_reports   round AND head       0..len(roster)
 //	review_consolid. round + head + pile  0 or 1
 //	review_decisions MAX(id)              no per-row flag — shipped_at_head
 //	stage_log        —                    never superseded; it IS the head
 //	findings         status only          NOT head- or round-pinned; no flag at all
+//
+// premortems share the head-only KEY with drift/verify/scope but not their
+// CARDINALITY, which is why they get their own mask instead of newestAtHead:
+// those three gate on the newest VERDICT at the head, so a re-run supersedes,
+// while the pre-mortem gate is EXISTS at the head and consults no verdict at all.
+// Re-record one and both rows still speak — flagging the earlier one superseded
+// would claim some gate consulted it and stopped, and none does.
 //
 // The last row is a different KIND of row. No gate consults a finding, so nothing
 // there is superseded and no mask below applies to it: the section is bounded by
@@ -52,6 +60,20 @@ func newestAtHead[T any](rows []T, head int64, headOf func(*T) int64) []bool {
 	}
 	if newest >= 0 {
 		mask[newest] = true
+	}
+	return mask
+}
+
+// allAtHead marks EVERY row pinned to the current head — the pre-mortem notion.
+// It is newestAtHead's sibling and deliberately not newestAtHead: the gate it
+// reports on (store.premortemAtHead) is an EXISTS over the head with no verdict
+// and no ordering, so a second pre-mortem at the same head does not supersede the
+// first, it joins it. Both are still what the gate consults, so both are
+// operative.
+func allAtHead[T any](rows []T, head int64, headOf func(*T) int64) []bool {
+	mask := make([]bool, len(rows))
+	for i := range rows {
+		mask[i] = headOf(&rows[i]) == head
 	}
 	return mask
 }

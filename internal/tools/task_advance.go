@@ -45,6 +45,13 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 		return reply.Emit(reply.Fail("no-lane", "open a lane with task_start first — it returns the worktree command and the clickable dashboard link, the enforced first step of every task", err.Error()))
 	case errors.Is(err, store.ErrIllegalTransition):
 		return reply.Emit(reply.Fail("illegal-transition", "the order is plan → design (investigation) → red (failing tests) → green (passing tests) → red (next cycle)", err.Error()))
+	case errors.Is(err, store.ErrNoPremortem):
+		return reply.Emit(reply.Fail("no-premortem",
+			"the last review round closed 'revise', so this loop-back implements a fix nobody has attacked yet. "+
+				"Sketch the proposed fix (ten lines of pseudocode is enough), have one adversarial seat attack the SKETCH, "+
+				"and record both with premortem_record — one cheap report, no roster, no consolidation, and a 'fail' verdict "+
+				"blocks nothing (changing the fix before writing code is the point). Then task_advance to 'red'.",
+			err.Error()))
 	case err != nil:
 		return reply.Emit(dbFail(err))
 	}

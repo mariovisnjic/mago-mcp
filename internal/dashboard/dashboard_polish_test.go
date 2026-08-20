@@ -36,7 +36,8 @@ func TestReviseBannerExcludesSupersededFail(t *testing.T) {
 	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix coverage"); err != nil {
 		t.Fatalf("close revise: %v", err)
 	}
-	advance(t, st, "red") // the loop-back the banner explains
+	premortem(t, st, "pass") // task 142's gate: the loop-back needs one first
+	advance(t, st, "red")    // the loop-back the banner explains
 
 	s := New(st)
 	noDiff(s)

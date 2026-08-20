@@ -56,6 +56,19 @@ func report(t *testing.T, st *store.Store, checker, verdict, text string) {
 	}
 }
 
+// premortem records the pre-mortem task 142's gate requires before a green→red
+// loop-back that follows a revise close. The fixtures that close revise and then
+// advance need it as a PRECONDITION of the move — none of their assertions is
+// about the pre-mortem — so it lives here rather than inline in each.
+func premortem(t *testing.T, st *store.Store, verdict string) {
+	t.Helper()
+	if _, err := st.RecordPremortem(context.Background(), 1, verdict,
+		"1 apply the fix the round asked for; 2 re-run the roster at the new head",
+		"attacked the proposed fix; nothing in this fixture's shape breaks under it"); err != nil {
+		t.Fatalf("record premortem: %v", err)
+	}
+}
+
 func TestTimelineAtRed(t *testing.T) {
 	st := newStoreWithLane(t)
 	advance(t, st, "design", "red")
@@ -110,7 +123,8 @@ func TestReviseBannerNamesDenierAndWhy(t *testing.T) {
 	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix the injection before re-review"); err != nil {
 		t.Fatalf("close revise: %v", err)
 	}
-	advance(t, st, "red") // the loop-back the banner must explain
+	premortem(t, st, "pass") // task 142's gate: the loop-back needs one first
+	advance(t, st, "red")    // the loop-back the banner must explain
 
 	s := New(st)
 	noDiff(s)

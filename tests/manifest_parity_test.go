@@ -55,6 +55,7 @@ var bodyKeys = map[string][]string{
 	"review_reports":        {"report"},
 	"review_decisions":      {"notes"},
 	"review_consolidations": {"report"},
+	"premortems":            {"sketch", "report"},
 	"brief_addenda":         {"text"},
 	"findings":              {"narrative"},
 	"mutation_runs":         {"evidence"},
@@ -63,16 +64,23 @@ var bodyKeys = map[string][]string{
 // multibyteSections is every section this file reads, in a stable order.
 var multibyteSections = []string{
 	"stage_log", "drift_checks", "verify_runs", "review_scopes",
-	"review_reports", "review_decisions", "review_consolidations", "findings",
-	"mutation_runs",
+	"review_reports", "review_decisions", "review_consolidations", "premortems",
+	"findings", "mutation_runs",
 }
 
 // multibyteEverything drives one task through the whole protocol with an em-dash
 // in EVERY recorded body: each task_advance evidence, the drift report, the
 // verify evidence AND residual, the review_scope numstat (declared) AND
 // name_status, each checker report, the consolidation, the close notes, the
-// brief, one brief addendum, and the finding narrative. That reaches all ten SQL
-// byte-count sites in manifest.go plus both Go ones plus task 84's new one.
+// pre-mortem's sketch AND attack, the brief, one brief addendum, and the finding
+// narrative. That reaches every SQL byte-count site in manifest.go plus both Go
+// ones.
+//
+// It runs TWO rounds — round 1 closes revise, round 2 ships — because that is
+// the only shape that reaches premortems at all: a pre-mortem is legal only
+// between a revise close and the red advance implementing the fix, so a
+// straight-to-ship walk leaves the eleventh pair's two byte-count sites
+// unguarded (task 142).
 //
 // An em-dash inside a numstat FILENAME is accepted by review_scope — the path is
 // tab-delimited and only its extension is classified (store.DeriveScope) — which
@@ -123,8 +131,8 @@ func multibyteEverything(t *testing.T, cs *mcp.ClientSession, id float64) {
 		}
 	}
 	if env := callEnvelope(t, cs, "review_consolidate", map[string]any{
-		"task_id": id, "proposal": "ship",
-		"report": "consolidated " + emDash + " unanimous pass, nothing to triage"}); env["ok"] != true {
+		"task_id": id, "proposal": "revise",
+		"report": "consolidated " + emDash + " one finding survives the screen, so round 1 revises"}); env["ok"] != true {
 		t.Fatalf("review_consolidate not ok: %v", env)
 	}
 	if env := callEnvelope(t, cs, "verify", map[string]any{
@@ -133,6 +141,70 @@ func multibyteEverything(t *testing.T, cs *mcp.ClientSession, id float64) {
 		"residual": "not observed " + emDash + " the dashboard was never opened in a browser",
 		"verdict":  "pass"}); env["ok"] != true {
 		t.Fatalf("verify not ok: %v", env)
+	}
+	if env := callEnvelope(t, cs, "review_close", map[string]any{
+		"task_id": id, "decision": "revise",
+		"notes": "revise " + emDash + " fix the ordering, then a fresh round"}); env["ok"] != true {
+		t.Fatalf("review_close(revise) not ok: %v", env)
+	}
+
+	// Round 1 closes REVISE rather than ship, for one reason: premortems is the
+	// eleventh byte-count pair and the ONLY history that cannot be reached from a
+	// straight-to-ship walk — a pre-mortem is legal only between a revise close and
+	// the red advance that implements the fix. Both of its bodies carry the em-dash,
+	// which is what makes sketch_bytes and report_bytes discriminating; it is also
+	// the only section with TWO bodies besides verify_runs, so it is the likeliest
+	// pair to diverge and the one worth reaching for.
+	if env := callEnvelope(t, cs, "premortem_record", map[string]any{
+		"task_id": id, "verdict": "fail",
+		"sketch": "1 lock mu " + emDash + " 2 mark(); 3 if stopped -> unmark, refuse; 4 Add(1)",
+		"report": "attacked the ordering " + emDash + " hoisting step 3 above step 2 shadows a live claimed delete",
+	}); env["ok"] != true {
+		t.Fatalf("premortem_record not ok: %v", env)
+	}
+
+	// The loop-back the pre-mortem unlocked, then a second round at the new head:
+	// two more stage_log rows, a drift check, four reports, a consolidation, a
+	// verify and the closing decision — every one of them multibyte, or the
+	// fixture's own discriminating property (assertEveryBodyIsMultibyte) fails on
+	// the rows this restructure added rather than on the ones it inherited.
+	for _, stage := range []struct{ to, evidence string }{
+		{"red", "FAIL: TestOrdering " + emDash + " the fix the round asked for is not written yet"},
+		{"green", "ok " + emDash + " TestOrdering passes at the new head"},
+	} {
+		env := callEnvelope(t, cs, "task_advance", map[string]any{
+			"task_id": id, "to_stage": stage.to, "evidence": stage.evidence})
+		if env["ok"] != true {
+			t.Fatalf("task_advance to %s not ok: %v", stage.to, env)
+		}
+	}
+	if env := callEnvelope(t, cs, "drift_check", map[string]any{
+		"task_id": id, "verdict": "pass",
+		"report": "no drift at the new head " + emDash + " the fix stayed inside the brief"}); env["ok"] != true {
+		t.Fatalf("round 2 drift_check not ok: %v", env)
+	}
+	// No round-2 scope declaration: the head moved, so round 1's is stale and the
+	// roster falls back to all four. That keeps review_scopes at exactly one row —
+	// the restructure adds rows to the sections it must, and to no others.
+	for _, c := range []string{"security", "validity", "coverage", "refuter"} {
+		env := callEnvelope(t, cs, "review_report", map[string]any{
+			"task_id": id, "checker": c, "verdict": "pass",
+			"report": c + " re-read the fix " + emDash + " the round-1 finding is closed"})
+		if env["ok"] != true {
+			t.Fatalf("round 2 review_report %s not ok: %v", c, env)
+		}
+	}
+	if env := callEnvelope(t, cs, "review_consolidate", map[string]any{
+		"task_id": id, "proposal": "ship",
+		"report": "consolidated " + emDash + " unanimous pass, nothing to triage"}); env["ok"] != true {
+		t.Fatalf("round 2 review_consolidate not ok: %v", env)
+	}
+	if env := callEnvelope(t, cs, "verify", map[string]any{
+		"task_id": id, "tier": "static",
+		"evidence": "go test ./... " + emDash + " ok at the new head, 0 failures",
+		"residual": "not observed " + emDash + " the dashboard was never opened in a browser",
+		"verdict":  "pass"}); env["ok"] != true {
+		t.Fatalf("round 2 verify not ok: %v", env)
 	}
 	if env := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": id, "decision": "ship",

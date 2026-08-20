@@ -28,7 +28,7 @@ const (
 var readSections = []string{
 	"brief", "brief_addenda", "stage_log", "drift_checks", "verify_runs",
 	"review_scopes", "review_reports", "review_decisions", "review_consolidations",
-	"findings", "mutation_runs",
+	"premortems", "findings", "mutation_runs",
 }
 
 // askedForByName are the sections a caller must select explicitly: they are
@@ -458,6 +458,31 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 			if want["review_decisions"] {
 				out["review_decisions"] = decisions
 			}
+		}
+	}
+
+	// The pre-mortems: each adversarial pass over a proposed fix, between the
+	// revise that asked for it and the red advance that implemented it. Keyed on
+	// HEAD ALONE and — unlike drift, verify and scope — every row at the head is
+	// operative, not just the newest: the gate is EXISTS, so a re-recorded
+	// pre-mortem adds to the record rather than superseding it.
+	if want["premortems"] {
+		if manifest {
+			rows, err := h.store.PremortemLogManifest(ctx, id)
+			if err != nil {
+				return nil, nil, err
+			}
+			mask := allAtHead(rows, head, func(p *store.PremortemManifest) int64 { return p.StageLogID })
+			out["premortems"] = apply(rows, mask, operativeOnly,
+				func(p *store.PremortemManifest) **bool { return &p.Operative })
+		} else {
+			rows, err := h.store.PremortemLog(ctx, id)
+			if err != nil {
+				return nil, nil, err
+			}
+			mask := allAtHead(rows, head, func(p *store.Premortem) int64 { return p.StageLogID })
+			out["premortems"] = apply(rows, mask, operativeOnly,
+				func(p *store.Premortem) **bool { return &p.Operative })
 		}
 	}
 

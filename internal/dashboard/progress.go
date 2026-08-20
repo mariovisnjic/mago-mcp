@@ -49,12 +49,19 @@ type reviseView struct {
 // verdict. The consolidator seat gets the last chip: pending until its
 // proposal lands at the current head, then the proposal itself (ship|revise),
 // stale when the code moved since.
-func laneProgress(task store.Task, head int64, driftPassed bool, roster []string, reports []store.ReviewReport, consolidations []store.ReviewConsolidation, decisions []store.ReviewDecision) (steps []stepView, chips []checkerChip, revise *reviseView) {
+func laneProgress(task store.Task, head int64, driftPassed bool, roster []string, reports []store.ReviewReport, consolidations []store.ReviewConsolidation, decisions []store.ReviewDecision, premortems []store.PremortemManifest) (steps []stepView, chips []checkerChip, revise *reviseView) {
 	round := len(decisions) + 1
 
 	shipped := false
+	// The pre-mortem seat is owed only while a revise still stands at the CURRENT
+	// head — the window store.reviseCurrent arms the green→red gate in. The revise
+	// BANNER below is deliberately head-blind (it explains a loop-back that already
+	// happened, after the head moved), so this needs its own predicate rather than
+	// a reuse of `revise`.
+	reviseAtHead := false
 	if n := len(decisions); n > 0 {
 		last := decisions[n-1]
+		reviseAtHead = last.Decision == "revise" && last.StageLogID == head
 		switch {
 		case last.Decision == "ship" && last.StageLogID == head:
 			shipped = true
@@ -99,6 +106,23 @@ func laneProgress(task store.Task, head int64, driftPassed bool, roster []string
 	}
 
 	if task.Stage == "green" && driftPassed && !shipped {
+		// The pre-mortem chip leads the round's seats, because it is the step that
+		// comes first: while it is pending the lane is BLOCKED — task_advance to
+		// 'red' is refused — and that refusal otherwise lives only in a tool reply,
+		// leaving a blocked lane visually identical to one mid-work. Once a
+		// pre-mortem lands at the head the pending state clears and the verdict
+		// takes its place; a chip that vanished instead would drop the record from
+		// the page, which is the opposite of what the chip is for.
+		if reviseAtHead {
+			state := "pending"
+			for _, p := range premortems {
+				if p.StageLogID == head {
+					state = p.Verdict // the newest at this head speaks
+				}
+			}
+			chips = append(chips, checkerChip{Name: "premortem", State: state})
+		}
+
 		for _, c := range roster {
 			state := "pending"
 			for _, r := range reports {

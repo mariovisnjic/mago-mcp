@@ -88,10 +88,18 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		// hands a round-2 closer round 1's leftovers as its own check-off list. The
 		// round filter is a capability this tool does not have; the sentence is
 		// scoped to the one it does.
-		next = fmt.Sprintf("make the changes (task_advance green→red for a new TDD cycle if code changes), then "+
+		//
+		// The pre-mortem leads, because it is now the ENFORCED next step: the
+		// green→red advance below is refused until one lands at this head, and this
+		// reply is where the closer learns that before hitting the refusal.
+		next = fmt.Sprintf("FIRST, before implementing: sketch the fix you intend (ten lines of pseudocode is "+
+			"enough) and have one adversarial seat attack the SKETCH, then record both with "+
+			"premortem_record(task_id=%d) — task_advance green→red is refused until it lands, and a 'fail' "+
+			"verdict blocks nothing (changing the fix before writing code is the whole saving). Then make the "+
+			"changes (task_advance green→red for a new TDD cycle if code changes) and "+
 			"run a fresh review round — the items still open and marked required on this task are at "+
 			"finding_list(task_id=%d, required=true), which spans every round they were raised in: that query "+
-			"has no round filter", in.TaskID)
+			"has no round filter", in.TaskID, in.TaskID)
 	}
 	env := reply.OK(next, reply.Envelope{
 		"task_id":  in.TaskID,
