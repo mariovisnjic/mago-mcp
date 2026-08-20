@@ -259,9 +259,26 @@ func TestDispatchCloseRejectsNonIntegerCostBeforeTheHandler(t *testing.T) {
 // routes on, so it is where a close that recorded no cost has to say so — that
 // close is the ONLY chance to supply the number (the ended_at guard makes a
 // second call a not-found), and a silent success teaches the lead that omitting
-// the field is free. Both directions are asserted: the warning appears when
-// nothing was reported and is ABSENT when something was, or it degrades into
-// noise every close carries.
+// the field is free.
+//
+// WHAT THE TWO ASSERTIONS PIN UNDER ROUND 2's CONTRACT — this comment used to say
+// the warning "is ABSENT when something was reported", and round 2 reversed that:
+// tokens and duration_ms are independently optional, so the second fixture here
+// (tokens and no duration) is a PARTIAL close and now correctly warns, about the
+// duration it will never get. The assertions are unchanged and both still hold,
+// but the second one holds for a narrower reason than it was written for:
+//
+//	first  — a close reporting NOTHING names `tokens` among what it did not get.
+//	second — that same reply's text is not reused for a close that DID report
+//	         tokens. It passes because the tokens-only warning is phrased about
+//	         the missing duration ("the token total", singular noun) rather than
+//	         about `tokens`. That makes it a wording tripwire, not a contract
+//	         check: a meaning-preserving rephrase to the plural would fail it.
+//
+// The intent the second assertion was written to carry — "the warning must not
+// ride EVERY close, or it stops carrying information" — is now witnessed by
+// TestDispatchCloseNextDoesNotWarnOnACompleteClose, which exercises the case that
+// actually carries it under this contract: a close passing BOTH fields.
 func TestDispatchCloseNextWarnsWhenNoTokensRecorded(t *testing.T) {
 	cs := oneTask(t)
 
@@ -698,5 +715,668 @@ func TestDispatchCostToolDescriptionsNameTheNewFields(t *testing.T) {
 			t.Errorf("dispatch_list's description never mentions %q — it enumerates the row fields and the "+
 				"reply's shape, so it has to name the ones this task adds.\ndescription: %s", want, listDesc)
 		}
+	}
+}
+
+// ============================================================================
+// ROUND 2 — the duration-second-class defect.
+//
+// Round 1 closed revise on one root cause found independently by the refuter and
+// coverage: `duration_ms` is a co-equal, independently-optional field in the DATA
+// and a second-class citizen in every SUMMARY. No sum is wrong — every failure is
+// at the summary/presentation layer, plus four verified surviving mutants on the
+// duration axis that let the column break silently.
+//
+// A duration-only close is VALID INPUT under this contract, not a misuse: the
+// composed brief's Addendum 2 item 2 commits the implementation to the mirror
+// asymmetry by name ("a scope where every row reported tokens and none reported a
+// duration"), and the partial-sum note already fires on either column. A design
+// cannot add a second independently-optional field, write a note for one
+// asymmetry, and treat the mirror as out of contract.
+// ============================================================================
+
+// missingCostNote returns the issues entry that declares a partial sum, or "".
+// Identified by the field names it must reconcile — not by prose, which round 2
+// rewrites.
+func missingCostNote(t *testing.T, env map[string]any) string {
+	t.Helper()
+	for _, is := range issuesOf(t, env) {
+		if strings.Contains(is, "totals.tokens") || strings.Contains(is, "totals.duration_ms") {
+			return is
+		}
+	}
+	return ""
+}
+
+// claimNamesAxis reports whether every occurrence of `claim` in s is qualified by
+// `axis` appearing within `window` bytes after it — "is this superlative told
+// which quantity it ranks on?"
+func claimNamesAxis(s, claim, axis string, window int) bool {
+	for i := 0; ; {
+		j := strings.Index(s[i:], claim)
+		if j < 0 {
+			return true
+		}
+		j += i
+		end := j + len(claim) + window
+		if end > len(s) {
+			end = len(s)
+		}
+		if !strings.Contains(strings.ToLower(s[j:end]), axis) {
+			return false
+		}
+		i = j + len(claim)
+	}
+}
+
+// --- item 1: `next` must not deny data the reply is carrying ----------------
+
+// TestDispatchListNextDoesNotDenyADurationOnlyScope pins required item 1. When
+// every row reported a duration and none reported tokens, `next` currently reads
+// "totals: no row in this scope reported tokens" — true about tokens, and the
+// only thing it says, while the very same reply carries a correct
+// totals.duration_ms. `next` is the field the caller routes on, so a summary that
+// names only the absent column tells a reader the scope is empty of cost when it
+// is not.
+func TestDispatchListNextDoesNotDenyADurationOnlyScope(t *testing.T) {
+	cs := oneTask(t)
+	seat(t, cs, 1, "review:security", nil, tokensPtr(1000))
+	seat(t, cs, 1, "review:validity", nil, tokensPtr(2000))
+
+	env := callEnvelope(t, cs, "dispatch_list", map[string]any{"task_id": 1})
+	tot := totalsOf(t, env)
+
+	// The data really is there — that is what makes the denial false.
+	if got := numField(t, tot, "duration_ms"); got != 3000 {
+		t.Fatalf("totals.duration_ms = %d, want 3000 — this test is about the SUMMARY, so the sum "+
+			"underneath it must be right first", got)
+	}
+	if got := numField(t, tot, "tokens_missing"); got != 2 {
+		t.Fatalf("totals.tokens_missing = %d, want 2", got)
+	}
+
+	next, _ := env["next"].(string)
+	if !strings.Contains(strings.ToLower(next), "duration") {
+		t.Errorf("next = %q — it names only tokens, and on a duration-only scope that is the one column "+
+			"with nothing in it. The reply is carrying totals.duration_ms=3000; `next` is what the caller "+
+			"routes on, so a summary that mentions only the absent axis reads as \"no cost was recorded\"", next)
+	}
+}
+
+// TestDispatchListNextStillNamesTokensWhenTokensWereReported is item 1's control:
+// widening `next` to cover duration must not cost it the token summary it
+// already gives correctly.
+func TestDispatchListNextStillNamesTokensWhenTokensWereReported(t *testing.T) {
+	cs := oneTask(t)
+	seat(t, cs, 1, "review:security", tokensPtr(100), tokensPtr(1000))
+
+	env := callEnvelope(t, cs, "dispatch_list", map[string]any{"task_id": 1})
+	next, _ := env["next"].(string)
+	if !strings.Contains(strings.ToLower(next), "token") {
+		t.Errorf("next = %q, want it to still name the token total", next)
+	}
+	if !strings.Contains(next, "100") {
+		t.Errorf("next = %q, want it to still carry the token sum 100", next)
+	}
+}
+
+// --- item 2: a duration-only close must not be told it does not count -------
+
+// TestDispatchCloseNextDoesNotDenyADurationOnlyClose pins required item 2. The
+// warning branches on `in.Tokens == nil` alone, so a close reporting
+// duration_ms=5000 and no tokens is told it "will not count toward the task's
+// dispatch_list totals" — which is false: it counts toward totals.duration_ms and
+// toward its bucket's duration. The reply is once-only (the ended_at guard makes a
+// second close a not-found), so this is the last thing the lead reads about that
+// dispatch, and it is wrong about what was just stored.
+func TestDispatchCloseNextDoesNotDenyADurationOnlyClose(t *testing.T) {
+	cs := oneTask(t)
+	open := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "review:refuter"})
+	id := int64(open["dispatch_id"].(float64))
+
+	closed := callEnvelope(t, cs, "dispatch_close", map[string]any{"dispatch_id": id, "duration_ms": 5000})
+	if closed["ok"] != true {
+		t.Fatalf("duration-only close: %v", closed)
+	}
+	if got, want := closed["duration_ms"], float64(5000); got != want {
+		t.Fatalf("close echoed duration_ms = %v, want %v — the value must be stored before its summary "+
+			"can be judged", got, want)
+	}
+	next, _ := closed["next"].(string)
+
+	if strings.Contains(next, "will not count") {
+		t.Errorf("next = %q — this close DID record a cost (duration_ms=5000) and it DOES count toward "+
+			"totals.duration_ms. Telling the lead otherwise on the one reply it gets is a false statement "+
+			"about data the server just wrote", next)
+	}
+	if !strings.Contains(strings.ToLower(next), "duration") {
+		t.Errorf("next = %q — a close that recorded a duration and no tokens should say what it did record; "+
+			"the warning has to branch on BOTH fields, not on tokens alone", next)
+	}
+}
+
+// TestDispatchCloseNextWarnsAboutTheDurationItDidNotGet is the mirror of the
+// round-1 tokens warning, and the other half of "branch on both fields": a close
+// that reported tokens but no duration has lost the duration just as permanently.
+func TestDispatchCloseNextWarnsAboutTheDurationItDidNotGet(t *testing.T) {
+	cs := oneTask(t)
+	open := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "green"})
+	id := int64(open["dispatch_id"].(float64))
+
+	closed := callEnvelope(t, cs, "dispatch_close", map[string]any{"dispatch_id": id, "tokens": 4200})
+	next, _ := closed["next"].(string)
+	if !strings.Contains(strings.ToLower(next), "duration") {
+		t.Errorf("next = %q — tokens were recorded but duration_ms was not, and the close is once-only, "+
+			"so this reply is the last moment that number can be supplied. The round-1 warning covers only "+
+			"the tokens half of the same loss", next)
+	}
+}
+
+// --- item 3: the costliest-first claim must name its axis --------------------
+
+// TestDispatchListRankingClaimNamesItsTokenAxis pins required item 3. The
+// comparator ranks on tokens, then dispatch count, then label — duration is not
+// an input to it at all. So "ordered costliest-first" is only true of a
+// token-denominated cost, and on a duration-only scope the order is decided
+// entirely by the tiebreakers while the reply still calls the top buckets the
+// costliest.
+//
+// The bar here is the MINIMUM the round requires: say which axis. Ranking that
+// falls back to duration when no row reports tokens is a legitimate richer fix
+// and would also satisfy this — what is not acceptable is an unqualified
+// superlative. (Tokens and milliseconds are incommensurable; nothing may sum
+// them into one score.)
+func TestDispatchListRankingClaimNamesItsTokenAxis(t *testing.T) {
+	cs := newTestClient(t)
+	desc := advertised(t, cs)["dispatch_list"].Description
+	if !claimNamesAxis(desc, "costliest", "token", 60) {
+		t.Errorf("dispatch_list's description calls the ordering \"costliest\" without naming the axis it "+
+			"ranks on. The comparator reads Tokens, then Dispatches, then Label — duration never enters it, "+
+			"so on a duration-only scope the \"costliest\" seats are simply the alphabetically-first ones.\n"+
+			"description: %s", desc)
+	}
+}
+
+// TestDispatchListFoldNoteNamesItsRankingAxis is the same claim at runtime: the
+// fold declaration tells the reader the 20 kept buckets are "the costliest", and
+// that sentence is what a retro acts on when 5 seats were folded away.
+func TestDispatchListFoldNoteNamesItsRankingAxis(t *testing.T) {
+	cs := oneTask(t)
+	for i := 1; i <= 25; i++ {
+		seat(t, cs, 1, fmt.Sprintf("seat%02d", i), tokensPtr(int64((26-i)*100)), nil)
+	}
+	env := callEnvelope(t, cs, "dispatch_list", map[string]any{"task_id": 1})
+
+	var fold string
+	for _, is := range issuesOf(t, env) {
+		if strings.Contains(is, "by_label_other") {
+			fold = is
+		}
+	}
+	if fold == "" {
+		t.Fatalf("no fold declaration in issues: %#v", issuesOf(t, env))
+	}
+	if !claimNamesAxis(fold, "costliest", "token", 60) {
+		t.Errorf("the fold declaration calls the kept buckets \"costliest\" without naming the axis: %q\n"+
+			"A reader told that 5 seats were dropped as the cheapest has no way to know that a seat which "+
+			"reported hours of wall-clock and no tokens sorts as free", fold)
+	}
+}
+
+// --- item 5: the note must not diagnose running rows as closed --------------
+
+// TestDispatchListMissingNoteDoesNotCallRunningRowsClosed pins required item 5.
+// The note's else-branch says every row lacking a cost was "closed without the
+// field, or closed before the field existed". At the DEFAULT state=all, a scope
+// mixing finished and still-running seats is the ordinary mid-task read, and the
+// running rows cannot have a cost yet — only the close writes one. Diagnosing
+// them as closed-without-the-field sends the lead looking for a lost value that
+// was never due.
+func TestDispatchListMissingNoteDoesNotCallRunningRowsClosed(t *testing.T) {
+	cs := oneTask(t)
+	seat(t, cs, 1, "green", tokensPtr(500), tokensPtr(1000)) // closed, reported
+	callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "review:security"})
+
+	env := callEnvelope(t, cs, "dispatch_list", map[string]any{"task_id": 1}) // state=all, the default
+	tot := totalsOf(t, env)
+	if got := numField(t, tot, "tokens_missing"); got != 1 {
+		t.Fatalf("totals.tokens_missing = %d, want 1 (the still-running seat)", got)
+	}
+
+	note := missingCostNote(t, env)
+	if note == "" {
+		t.Fatalf("no partial-sum note: %#v", issuesOf(t, env))
+	}
+	if !strings.Contains(strings.ToLower(note), "running") {
+		t.Errorf("the partial-sum note attributes the whole gap to closes that omitted the field, but the "+
+			"only row missing a cost in this scope is STILL RUNNING and cannot carry one yet: %q\n"+
+			"state=all is the default, so a mixed running/closed scope is the normal mid-task read", note)
+	}
+}
+
+// TestDispatchListMissingNoteDoesNotInventRunningRows is item 5's control: the
+// note has to read the scope, not add a running clause to every reply. With every
+// row closed, claiming a running row is the same false diagnosis pointed the
+// other way.
+func TestDispatchListMissingNoteDoesNotInventRunningRows(t *testing.T) {
+	cs := oneTask(t)
+	seat(t, cs, 1, "green", tokensPtr(500), tokensPtr(1000))
+	seat(t, cs, 1, "review:security", nil, nil) // closed, reported nothing
+
+	env := callEnvelope(t, cs, "dispatch_list", map[string]any{"task_id": 1})
+	note := missingCostNote(t, env)
+	if note == "" {
+		t.Fatalf("no partial-sum note: %#v", issuesOf(t, env))
+	}
+	if strings.Contains(strings.ToLower(note), "running") {
+		t.Errorf("every row in this scope is CLOSED, but the note talks about running rows: %q\n"+
+			"The clause has to be derived from the scope, not appended unconditionally — an always-on "+
+			"running clause is the round-1 defect with the branch inverted", note)
+	}
+}
+
+// --- item 6: close the four verified surviving duration mutants -------------
+
+// TestDispatchListBucketsCarryDurationTotals kills the "delete the per-bucket
+// duration accumulation" mutant. Round 1 asserted bucket tokens and
+// tokens_missing and never once read a bucket's duration fields, so both lines
+// could be removed with the suite still green — and the per-seat duration is
+// precisely what a retro reads to compare a seat that is cheap in tokens and slow
+// in wall-clock against one that is the reverse.
+func TestDispatchListBucketsCarryDurationTotals(t *testing.T) {
+	cs := oneTask(t)
+	seat(t, cs, 1, "review:refuter", tokensPtr(10), tokensPtr(900000))
+	seat(t, cs, 1, "review:refuter#2", tokensPtr(20), nil) // same seat, no duration
+	seat(t, cs, 1, "review:security", tokensPtr(30), tokensPtr(120000))
+
+	tot := totalsOf(t, callEnvelope(t, cs, "dispatch_list", map[string]any{"task_id": 1}))
+
+	refuter := bucketFor(t, tot, "review:refuter")
+	if got := numField(t, refuter, "duration_ms"); got != 900000 {
+		t.Errorf("review:refuter bucket duration_ms = %d, want 900000 — a bucket carries its seat's "+
+			"wall-clock, not just its tokens", got)
+	}
+	if got := numField(t, refuter, "duration_ms_missing"); got != 1 {
+		t.Errorf("review:refuter bucket duration_ms_missing = %d, want 1 — one of its two rounds reported "+
+			"no duration, and the bucket must say so for the same reason the top-level block does", got)
+	}
+	sec := bucketFor(t, tot, "review:security")
+	if got := numField(t, sec, "duration_ms"); got != 120000 {
+		t.Errorf("review:security bucket duration_ms = %d, want 120000", got)
+	}
+	if got := numField(t, sec, "duration_ms_missing"); got != 0 {
+		t.Errorf("review:security bucket duration_ms_missing = %d, want 0", got)
+	}
+}
+
+// TestDispatchListTotalsReconcileOnEveryFieldIncludingDuration kills the "delete
+// the by_label_other duration accumulation" mutant. Criterion 5 says the kept
+// buckets and the rollup reconcile to the top-level totals; round 1 checked that
+// on three of the five fields, and its fixture passed nil duration on EVERY row,
+// so the duration columns were all zero and could not drift even in principle.
+//
+// This fixture is deliberately NON-UNIFORM on both axes and independently missing
+// on each: durations vary per row, some rows report tokens and not duration,
+// one reports neither — and the folded tail carries a large, non-zero duration, so
+// dropping it from the rollup is visible.
+func TestDispatchListTotalsReconcileOnEveryFieldIncludingDuration(t *testing.T) {
+	cs := oneTask(t)
+	const labels = 25
+
+	// Independently accumulated expectations — a second opinion on the totals,
+	// not just an internal consistency check between two server-computed numbers.
+	var wantTokens, wantDuration int64
+	var wantTokensMissing, wantDurationMissing int
+	for i := 1; i <= labels; i++ {
+		var tk, du *int64
+		if i < labels { // the last label reports no tokens at all
+			tk = tokensPtr(int64((labels + 1 - i) * 100))
+		}
+		if i%4 != 0 { // every fourth row reports no duration
+			du = tokensPtr(int64(i) * 1000)
+		}
+		seat(t, cs, 1, fmt.Sprintf("seat%02d", i), tk, du)
+		if tk != nil {
+			wantTokens += *tk
+		} else {
+			wantTokensMissing++
+		}
+		if du != nil {
+			wantDuration += *du
+		} else {
+			wantDurationMissing++
+		}
+	}
+
+	env := callEnvelope(t, cs, "dispatch_list", map[string]any{"task_id": 1})
+	tot := totalsOf(t, env)
+
+	for _, c := range []struct {
+		field string
+		want  int64
+	}{
+		{"dispatches", labels},
+		{"tokens", wantTokens},
+		{"tokens_missing", int64(wantTokensMissing)},
+		{"duration_ms", wantDuration},
+		{"duration_ms_missing", int64(wantDurationMissing)},
+	} {
+		if got := numField(t, tot, c.field); got != c.want {
+			t.Errorf("totals.%s = %d, want %d", c.field, got, c.want)
+		}
+	}
+
+	other, ok := tot["by_label_other"].(map[string]any)
+	if !ok {
+		t.Fatalf("totals has no by_label_other with %d labels in scope; totals carries %v", labels, keysOf(tot))
+	}
+	// The folded tail must actually carry duration, or the mutant this test
+	// exists for is invisible here too.
+	if got := numField(t, other, "duration_ms"); got == 0 {
+		t.Errorf("by_label_other.duration_ms = 0 — the folded seats reported %d ms between them, and a "+
+			"rollup that drops the duration column while keeping the token column is exactly the "+
+			"asymmetry round 2 is closing", wantDuration)
+	}
+
+	// All FIVE fields reconcile: kept buckets + rollup == the top-level totals.
+	sums := map[string]int64{}
+	for _, b := range buckets(t, tot) {
+		for _, f := range []string{"dispatches", "tokens", "tokens_missing", "duration_ms", "duration_ms_missing"} {
+			sums[f] += numField(t, b, f)
+		}
+	}
+	for _, f := range []string{"dispatches", "tokens", "tokens_missing", "duration_ms", "duration_ms_missing"} {
+		sums[f] += numField(t, other, f)
+		if got := numField(t, tot, f); sums[f] != got {
+			t.Errorf("by_label + by_label_other %s = %d, but totals.%s = %d — the cap must FOLD the tail "+
+				"on every field, not just the ones round 1 happened to sum", f, sums[f], f, got)
+		}
+	}
+}
+
+// TestDispatchListDeclaresADurationOnlyGap kills the remaining two mutants —
+// narrowing the note's fire condition to `tot.TokensMissing > 0`, and deleting
+// the duration clause from the note's text. Both survived round 1 because every
+// existing issues fixture has tokens missing, so the `||`'s second operand was
+// never the deciding one and the duration clause was never the only true part.
+//
+// This is the scope Addendum 2 item 2 names by hand and that no test constructed:
+// EVERY row reports tokens, NONE reports a duration.
+func TestDispatchListDeclaresADurationOnlyGap(t *testing.T) {
+	cs := oneTask(t)
+	seat(t, cs, 1, "review:security", tokensPtr(100), nil)
+	seat(t, cs, 1, "review:validity", tokensPtr(200), nil)
+	seat(t, cs, 1, "review:coverage", tokensPtr(300), nil)
+
+	env := callEnvelope(t, cs, "dispatch_list", map[string]any{"task_id": 1})
+	tot := totalsOf(t, env)
+
+	if got := numField(t, tot, "tokens_missing"); got != 0 {
+		t.Fatalf("totals.tokens_missing = %d, want 0 — every row reported tokens in this fixture", got)
+	}
+	if got := numField(t, tot, "duration_ms_missing"); got != 3 {
+		t.Fatalf("totals.duration_ms_missing = %d, want 3", got)
+	}
+	if got := numField(t, tot, "duration_ms"); got != 0 {
+		t.Fatalf("totals.duration_ms = %d, want 0", got)
+	}
+
+	issues := issuesOf(t, env)
+	if len(issues) != 1 {
+		t.Fatalf("issues = %#v, want exactly one entry — the token sum is complete and nothing was capped, "+
+			"but totals.duration_ms is a sum over ZERO of 3 rows and that has to declare itself. A reply "+
+			"that says nothing here is the silent undercount criterion 2 forbids, one column over", issues)
+	}
+	note := issues[0]
+	// Naming the column SOMEWHERE is not enough. The note's closing remedy
+	// sentence says "pass tokens/duration_ms on dispatch_close" unconditionally,
+	// so a bare Contains check passes even with the entire count clause deleted —
+	// verified: that mutant survived this assertion in its first form. What has to
+	// hold is that the sentence naming the column also carries the COUNT of rows
+	// that were short, which is the whole no-silent-undercount contract.
+	if !countNamedNear(note, "duration_ms", 3, 40) {
+		t.Errorf("the declaration never says HOW MANY rows lacked a duration (want 3 stated alongside "+
+			"duration_ms): %q\nOn this scope totals.duration_ms is a sum over ZERO of 3 rows; a note that "+
+			"names the column only in a closing \"pass duration_ms next time\" remedy has not declared "+
+			"the gap", note)
+	}
+}
+
+// countNamedNear reports whether SOME occurrence of `axis` in s has the decimal
+// `count` within `window` bytes on either side — "does the sentence that names
+// this column also say how many rows were short?". Deliberately position-based
+// rather than phrase-based: round 2 rewrites this note's prose for items 1 and 5,
+// so an assertion quoting its wording would break on a correct fix, while one
+// quoting nothing at all (a bare Contains) passes on a broken one.
+//
+// WHAT IT DOES NOT GUARANTEE, and the obligation that puts on the caller: the
+// window is a proximity heuristic, so a digit belonging to a NEIGHBOURING clause
+// can satisfy it. In this note the token clause sits immediately before the
+// duration one, so on a fixture where duration_ms_missing equals the token
+// clause's row count, deleting the duration count entirely still matches — the
+// helper finds the neighbour's digit. It catches the coarser mutation (the whole
+// clause removed) either way, but the finer one only when the caller picks a
+// fixture whose count is UNIQUE among every number the note prints:
+// task_id, dispatches, rows returned, tokens_missing, dispatches-tokens_missing,
+// duration_ms_missing, dispatches-duration_ms_missing.
+// TestDispatchListDeclaresADurationOnlyGapWithADistinctCount is the fixture
+// chosen to satisfy that, and the reason it exists beside the simpler one.
+func countNamedNear(s, axis string, count, window int) bool {
+	needle := fmt.Sprintf("%d", count)
+	for i := 0; ; {
+		j := strings.Index(s[i:], axis)
+		if j < 0 {
+			return false
+		}
+		j += i
+		lo, hi := j-window, j+len(axis)+window
+		if lo < 0 {
+			lo = 0
+		}
+		if hi > len(s) {
+			hi = len(s)
+		}
+		if strings.Contains(s[lo:hi], needle) {
+			return true
+		}
+		i = j + len(axis)
+	}
+}
+
+// TestDispatchCloseNextDoesNotWarnOnACompleteClose restores an intent that round
+// 2 left uncovered.
+//
+// Round 1's TestDispatchCloseNextWarnsWhenNoTokensRecorded was written to hold
+// two things: a close missing tokens warns, and — its second assertion — "the
+// warning must not ride every close, or it stops carrying information". It
+// expressed the second half with a close passing `tokens` and nothing else,
+// because under round 1's contract that WAS a complete close.
+//
+// Round 2 changed what complete means. Both fields are independently optional, so
+// a tokens-only close is now a PARTIAL close and correctly warns — about the
+// duration it will never get. That round-1 assertion still passes, and still
+// correctly pins the tokens-missing half, but it no longer witnesses the
+// "not every close" half: its fixture moved to the other side of the line. No
+// test exercised the case that carries that intent now — a close passing BOTH
+// fields — which is a gap in meaning hiding behind a green tick.
+//
+// This is that case. Nothing was lost on a complete close, so there is nothing to
+// warn about: no field reported absent, and above all no permanence clause. That
+// clause ("the close is once-only") is the warning's whole point — it says a
+// number can never be supplied again — and attaching it to a close that supplied
+// both is the same class of false statement round 2 removed from the duration-only
+// reply.
+func TestDispatchCloseNextDoesNotWarnOnACompleteClose(t *testing.T) {
+	cs := oneTask(t)
+
+	// A partial close first, to have this run's own warning in hand rather than a
+	// remembered one — the comparison below is against what the server actually
+	// says today, not against a string this test hard-codes.
+	openPartial := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "investigate"})
+	partial := callEnvelope(t, cs, "dispatch_close", map[string]any{
+		"dispatch_id": int64(openPartial["dispatch_id"].(float64)), "tokens": 4200})
+	partialNext, _ := partial["next"].(string)
+
+	openFull := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "review:refuter"})
+	complete := callEnvelope(t, cs, "dispatch_close", map[string]any{
+		"dispatch_id": int64(openFull["dispatch_id"].(float64)), "tokens": 4200, "duration_ms": 60000})
+	if complete["ok"] != true {
+		t.Fatalf("complete close: %v", complete)
+	}
+	// Grounding: this really is a complete close — both values were recorded.
+	if got, want := complete["tokens"], float64(4200); got != want {
+		t.Fatalf("complete close echoed tokens = %v, want %v", got, want)
+	}
+	if got, want := complete["duration_ms"], float64(60000); got != want {
+		t.Fatalf("complete close echoed duration_ms = %v, want %v", got, want)
+	}
+	next, _ := complete["next"].(string)
+
+	// The permanence clause is the warning's signature: every partial close ends
+	// with it, and it means "this number is gone for good". Nothing is gone here.
+	if strings.Contains(strings.ToLower(next), "once-only") {
+		t.Errorf("next = %q — this close passed BOTH tokens and duration_ms, so nothing was lost and the "+
+			"once-only permanence clause has nothing to warn about. A warning on every close is a warning "+
+			"that carries no information, which is the intent round 1 wrote down and round 2 left "+
+			"unwitnessed once a tokens-only close became a partial one", next)
+	}
+	// And neither field may be reported absent, because neither is.
+	for _, absent := range []string{"no `tokens`", "no `duration_ms`", "no cost recorded"} {
+		if strings.Contains(next, absent) {
+			t.Errorf("next = %q — it reports %q on a close that supplied both fields", next, absent)
+		}
+	}
+	// Structural: a complete close and a partial one must not land on the same
+	// sentence, or the switch is not branching on what it claims to.
+	if next == partialNext {
+		t.Errorf("a complete close and a tokens-only close both got next = %q — the reply does not "+
+			"distinguish the case where nothing is missing from the case where a number was lost forever", next)
+	}
+}
+
+// TestDispatchListDeclaresADurationOnlyGapWithADistinctCount is the strengthened
+// twin of TestDispatchListDeclaresADurationOnlyGap, and it exists because that
+// test's fixture cannot express what this one needs.
+//
+// There, every row reports tokens and none reports a duration — the scope
+// Addendum 2 item 2 names — which forces duration_ms_missing to EQUAL the
+// dispatch count, the returned-row count and the tokens-summed count. Four
+// identical numbers in one sentence, so countNamedNear's window is satisfied by
+// the token clause's digit next door: delete the duration count and the guard
+// still matches. That test stays exactly as it is (it is the named scope, and it
+// kills the fire-condition mutant); this one changes the ONE variable it cannot —
+// it lets some rows report a duration, so duration_ms_missing becomes a number
+// that appears nowhere else in the note.
+//
+// 9 dispatches, all reporting tokens, 2 reporting no duration. The note then
+// prints task_id=1, dispatches=9, returned=9, tokens_missing=0, tokens_summed=9,
+// duration_ms_missing=2, duration_summed=7 — and 2 is unique among them, so a
+// match can only come from the duration clause's own count.
+func TestDispatchListDeclaresADurationOnlyGapWithADistinctCount(t *testing.T) {
+	cs := oneTask(t)
+	const seats, noDuration = 9, 2
+	for i := 1; i <= seats; i++ {
+		var dur *int64
+		if i > noDuration {
+			dur = tokensPtr(int64(i) * 1000)
+		}
+		seat(t, cs, 1, fmt.Sprintf("seat%02d", i), tokensPtr(int64(i)*10), dur)
+	}
+
+	env := callEnvelope(t, cs, "dispatch_list", map[string]any{"task_id": 1})
+	tot := totalsOf(t, env)
+
+	if got := numField(t, tot, "tokens_missing"); got != 0 {
+		t.Fatalf("totals.tokens_missing = %d, want 0 — every row reports tokens, so the note can only be "+
+			"firing on the duration axis", got)
+	}
+	if got := numField(t, tot, "duration_ms_missing"); got != noDuration {
+		t.Fatalf("totals.duration_ms_missing = %d, want %d", got, noDuration)
+	}
+	if got := numField(t, tot, "dispatches"); got != seats {
+		t.Fatalf("totals.dispatches = %d, want %d", got, seats)
+	}
+
+	issues := issuesOf(t, env)
+	if len(issues) != 1 {
+		t.Fatalf("issues = %#v, want exactly one entry — nothing was capped and no bucket was folded, but "+
+			"2 of 9 rows reported no duration, so totals.duration_ms is a partial sum and must declare itself",
+			issues)
+	}
+	note := issues[0]
+
+	// The count that identifies the duration gap must live in the sentence that
+	// names the duration column. With duration_ms_missing unique in this note,
+	// nothing else can supply the digit.
+	if !countNamedNear(note, "duration_ms", noDuration, 40) {
+		t.Errorf("the note names duration_ms but never states its gap of %d beside it: %q\n"+
+			"Every other number the note prints here is 0, 1, 7 or 9, so a match on %d can only come from "+
+			"the duration clause's own count — which is exactly what the no-silent-undercount contract "+
+			"requires the reader to be told", noDuration, note, noDuration)
+	}
+	// Sanity on the fixture's own premise: if a later edit made 2 ambiguous, this
+	// test would quietly weaken back into the one it was written to strengthen.
+	for _, collision := range []int{seats, seats - noDuration, 0} {
+		if collision == noDuration {
+			t.Fatalf("fixture no longer isolates the duration count: %d collides with another number the "+
+				"note prints, so countNamedNear could match a neighbouring clause's digit", noDuration)
+		}
+	}
+}
+
+// TestDispatchCloseNextOnABareCloseIsItsOwnCase closes the last unguarded branch
+// of the four-way switch. Deleting the both-nil arm is invisible to every other
+// test: a close reporting NEITHER field then falls through to the tokens-missing
+// arm and is told it "is summed into the duration total but not the token one" —
+// false, because it reported no duration either, so it is summed into nothing.
+// The round-1 assertion cannot see it, since that text contains "tokens" too and
+// a bare Contains is all it checks.
+//
+// So the guard is structural, in the shape that already worked for the complete
+// close: all three partial replies are captured live in one run and must be
+// mutually distinct. A bare close reading identically to a duration-only close is
+// the fallthrough, stated as a property rather than as a quoted sentence.
+func TestDispatchCloseNextOnABareCloseIsItsOwnCase(t *testing.T) {
+	cs := oneTask(t)
+
+	closeWith := func(label string, args map[string]any) string {
+		t.Helper()
+		open := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": label})
+		args["dispatch_id"] = int64(open["dispatch_id"].(float64))
+		env := callEnvelope(t, cs, "dispatch_close", args)
+		if env["ok"] != true {
+			t.Fatalf("close %s: %v", label, env)
+		}
+		s, _ := env["next"].(string)
+		return s
+	}
+
+	bare := closeWith("investigate", map[string]any{})
+	tokensOnly := closeWith("green", map[string]any{"tokens": 4200})
+	durationOnly := closeWith("review:refuter", map[string]any{"duration_ms": 60000})
+
+	// A close that reported nothing joins NEITHER total, so it must not be handed
+	// either partial sentence — both of those say the seat was summed somewhere.
+	if bare == durationOnly {
+		t.Errorf("a bare close and a duration-only close both got next = %q — the bare close reported no "+
+			"duration, so telling it that it was \"summed into the duration total\" is false about the row "+
+			"just written. This is what deleting the both-nil arm of the switch looks like from outside", bare)
+	}
+	if bare == tokensOnly {
+		t.Errorf("a bare close and a tokens-only close both got next = %q — the bare close reported no "+
+			"tokens either", bare)
+	}
+	// And it must name BOTH fields, because both are what the lead failed to pass
+	// and the close is once-only. The tokens-missing sentence names only one.
+	for _, field := range []string{"tokens", "duration_ms"} {
+		if !strings.Contains(bare, field) {
+			t.Errorf("a bare close's next never mentions %q: %q\nNothing was recorded, so both fields are "+
+				"lost for good and both have to be named — a message that lists one reads as though the "+
+				"other landed", field, bare)
+		}
+	}
+	// Guard the guard: the three partial cases must stay three.
+	if tokensOnly == durationOnly {
+		t.Errorf("a tokens-only and a duration-only close got the same next = %q", tokensOnly)
 	}
 }

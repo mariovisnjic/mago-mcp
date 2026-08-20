@@ -80,10 +80,28 @@ func (h *handlers) dispatchClose(ctx context.Context, _ *mcp.CallToolRequest, in
 	if in.DurationMS != nil {
 		env["duration_ms"] = *in.DurationMS
 	}
+	// The warning branches on BOTH fields, because both are independently
+	// optional and either one missing is a permanent loss: the ended_at guard
+	// makes a second close a not-found, so this reply is the last moment either
+	// number can be supplied.
+	//
+	// A PARTIAL close is not a failed one. Branching on tokens alone told a close
+	// that reported duration_ms and no tokens that it "will not count toward the
+	// task's dispatch_list totals" — false about data the server had just
+	// written, since it counts toward totals.duration_ms and toward its bucket's.
+	// So each case names the axis the seat DOES join as well as the one it
+	// misses.
 	next := "dispatch closed"
-	if in.Tokens == nil {
-		next = "dispatch closed — no `tokens` recorded, so this seat will not count toward the task's " +
-			"dispatch_list totals; pass tokens on the close when the harness reports them"
+	switch {
+	case in.Tokens == nil && in.DurationMS == nil:
+		next = "dispatch closed — no cost recorded: neither `tokens` nor `duration_ms` was passed, so this seat " +
+			"joins neither dispatch_list total. The close is once-only, so there is no later chance to supply them."
+	case in.Tokens == nil:
+		next = "dispatch closed — no `tokens` recorded, so this seat is summed into the duration total but not " +
+			"the token one. The close is once-only, so pass tokens on the close when the harness reports them."
+	case in.DurationMS == nil:
+		next = "dispatch closed — no `duration_ms` recorded, so this seat is summed into the token total but not " +
+			"the duration one. The close is once-only, so pass duration_ms on the close when the harness reports it."
 	}
 	return reply.Emit(reply.OK(next, env))
 }

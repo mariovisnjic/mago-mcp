@@ -55,13 +55,23 @@ const unlabeledDispatchGroup = "(unlabeled)"
 //	"review:security#3"   -> "review:security"   (task 139, dispatches 691-710)
 //	"review:coverage-r2"  -> "review:coverage"   (task 92,  dispatches 431-440)
 //
-// The '-r' clause requires DIGITS after it, which is what keeps "tdd-red" whole.
-// A marker anywhere but the tail is left alone ("revise-r3-tests" is its own
-// bucket): an under-fold shows up as one extra row, never as a wrong sum, so the
-// rule fails in the direction that cannot mislead.
+// Both clauses apply the SAME two conditions, and they have to: the marker must
+// sit at the TAIL, and what follows it must be all DIGITS. That is what keeps
+// "tdd-red" whole (no digits) and "revise-r3-tests" its own bucket (not the
+// tail), and an under-fold shows up as one extra row, never as a wrong sum — so
+// the rule fails in the direction that cannot mislead.
+//
+// Round 2 made the '#' clause obey them too. It used to cut at the FIRST '#'
+// unconditionally, which contradicted this comment and collapsed
+// "review#security" and "review#validity" into one `review` bucket — verbatim
+// the seat-erasing failure the colon-prefix rule was withdrawn for. Live data
+// never exercised it (every '#' label on all 744 rows is a pure trailing
+// "#<digits>"), but the rule is judged on its operative contract, not on
+// prevalence. Tail-anchored means the LAST marker is the one stripped, so
+// "a#1#2" folds to "a#1", exactly as LastIndex already did for '-r'.
 func dispatchGroupKey(label string) string {
 	s := strings.TrimSpace(label)
-	if i := strings.IndexByte(s, '#'); i >= 0 {
+	if i := strings.LastIndexByte(s, '#'); i >= 0 && allDigits(s[i+1:]) {
 		s = s[:i]
 	}
 	if i := strings.LastIndex(s, "-r"); i >= 0 && allDigits(s[i+2:]) {
@@ -174,10 +184,20 @@ func dispatchTotalsOf(rows []store.Dispatch) dispatchTotals {
 	for _, g := range groups {
 		buckets = append(buckets, *g)
 	}
-	// Cost-ranked, so the seat a retro is looking for is at the top; then by row
-	// count, then by label. The third key is what makes the order TOTAL — map
-	// iteration is randomised, so any pair left tied would reorder between two
-	// identical calls.
+	// TOKEN-ranked, then by row count, then by label. The axis is named here and
+	// everywhere the order is advertised, because "costliest" on its own is a
+	// claim this comparator does not make: duration is not an input to it, so on
+	// a scope where seats reported only wall-clock the "costliest" bucket is
+	// simply the alphabetically-first one. Ranking on tokens is the right default
+	// — it is the axis the retro question was posed in — but the reply must not
+	// promise more than it sorts on.
+	//
+	// Tokens and milliseconds are incommensurable and nothing here may add them
+	// into one score; a duration fallback would have to be a separate ordering,
+	// not a blended one.
+	//
+	// The third key is what makes the order TOTAL — map iteration is randomised,
+	// so any pair left tied would reorder between two identical calls.
 	sort.Slice(buckets, func(i, j int) bool {
 		a, b := buckets[i], buckets[j]
 		if a.Tokens != b.Tokens {
@@ -268,14 +288,25 @@ func (h *handlers) dispatchList(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if total == 0 {
 		next = "no " + state + " dispatches in this scope"
 	}
+	// `next` is what the caller routes on, so it summarises BOTH cost axes — one
+	// clause per axis that has anything to report. Summarising only tokens made
+	// the reply deny data it was carrying: on a duration-only scope it said "no
+	// row in this scope reported tokens", which is true of tokens and the only
+	// thing it said, while totals.duration_ms sat correct in the same envelope.
+	// An axis nobody reported contributes no clause rather than a denial; when
+	// neither did, that is stated once.
 	if scoped && tot.Dispatches > 0 {
-		if reported := tot.Dispatches - tot.TokensMissing; reported > 0 {
-			next += fmt.Sprintf(" — totals: %d tokens over %d of %d row(s)", tot.Tokens, reported, tot.Dispatches)
-			if tot.TokensMissing > 0 {
-				next += fmt.Sprintf("; %d reported none", tot.TokensMissing)
-			}
+		clauses := []string{}
+		if n := tot.Dispatches - tot.TokensMissing; n > 0 {
+			clauses = append(clauses, fmt.Sprintf("%d tokens over %d of %d row(s)", tot.Tokens, n, tot.Dispatches))
+		}
+		if n := tot.Dispatches - tot.DurationMSMissing; n > 0 {
+			clauses = append(clauses, fmt.Sprintf("%d ms duration over %d of %d row(s)", tot.DurationMS, n, tot.Dispatches))
+		}
+		if len(clauses) == 0 {
+			next += " — totals: no row in this scope reported a cost on either axis"
 		} else {
-			next += " — totals: no row in this scope reported tokens"
+			next += " — totals: " + strings.Join(clauses, "; ")
 		}
 	}
 
@@ -316,24 +347,41 @@ func (h *handlers) dispatchList(ctx context.Context, _ *mcp.CallToolRequest, in 
 			in.TaskID, state, tot.Dispatches, count,
 			tot.TokensMissing, tot.Dispatches-tot.TokensMissing,
 			tot.DurationMSMissing, tot.Dispatches-tot.DurationMSMissing)
-		// WHICH sentence is true depends on where the caller is standing: at
-		// state=running every row lacks a cost by construction, and calling that a
-		// gap would send the lead looking for data that cannot exist yet.
-		if state == store.DispatchRunning {
-			note += "Every row here is still RUNNING, and only dispatch_close records a cost — so at state=running " +
-				"a full missing-count is the STATE, not a gap in the record. Read state=parked or state=all for closed rows."
-		} else {
-			note += "A dispatch closed without the field, or closed before the field existed, reports NONE — which is " +
-				"not a zero, and is counted rather than summed. Pass tokens/duration_ms on dispatch_close to close the gap."
+		// WHICH sentence is true depends on what is actually in the scope, so it is
+		// derived from the rows rather than from the `state` argument alone. A
+		// still-running dispatch cannot carry a cost — only the close records one —
+		// so diagnosing it as "closed without the field" sends the lead hunting for
+		// a value that was never due. state=all is the DEFAULT, which makes a mixed
+		// running/closed scope the ordinary mid-task read, not an edge case.
+		running := 0
+		for _, d := range all {
+			if d.EndedAt == nil {
+				running++
+			}
+		}
+		switch {
+		case running == tot.Dispatches:
+			note += "Every row here is still RUNNING, and only dispatch_close records a cost — so a full " +
+				"missing-count is the STATE, not a gap in the record. Read state=parked or state=all for closed rows."
+		case running > 0:
+			note += fmt.Sprintf("%d of these are still RUNNING and cannot carry a cost yet — only dispatch_close "+
+				"records one, so that part of the gap is the state rather than a lost value. For the closed rows, a "+
+				"close that omitted the field (or predates it) reports NONE — which is not a zero, and is counted "+
+				"rather than summed.", running)
+		default:
+			note += "Every row here is CLOSED, so each gap is a close that omitted the field, or one predating it: " +
+				"it reports NONE — which is not a zero, and is counted rather than summed. Pass tokens/duration_ms " +
+				"on dispatch_close to close the gap."
 		}
 		issues = append(issues, note)
 	}
 	// And the bucket fold, which is a third independent fact about this reply.
 	if tot.ByLabelOther != nil {
 		issues = append(issues, fmt.Sprintf(
-			"totals.by_label holds the %d costliest seats; the remaining %d label(s) are FOLDED into "+
-				"totals.by_label_other, not dropped — the two reconcile to the top-level totals. Scope by state, or "+
-				"read the rows themselves, to break the tail out.",
+			"totals.by_label holds the %d costliest seats BY TOKENS (the ranking does not read duration_ms, so a "+
+				"seat that reported only wall-clock sorts as free); the remaining %d label(s) are FOLDED into "+
+				"totals.by_label_other, not dropped — the two reconcile to the top-level totals on every field. "+
+				"Scope by state, or read the rows themselves, to break the tail out.",
 			maxDispatchLabelGroups, tot.ByLabelOther.Labels))
 	}
 	if len(issues) > 0 {
