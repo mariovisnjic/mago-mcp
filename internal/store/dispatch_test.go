@@ -60,7 +60,7 @@ func TestDispatchStore(t *testing.T) {
 	}
 
 	// Closing the first one drops it from the active set; the rest stay.
-	if err := st.CloseDispatch(ctx, id); err != nil {
+	if err := st.CloseDispatch(ctx, id, nil, nil); err != nil {
 		t.Fatalf("close dispatch: %v", err)
 	}
 	active, err = st.ActiveDispatches(ctx, 1)
@@ -93,7 +93,7 @@ func TestDispatchStore(t *testing.T) {
 	}
 
 	// Closing a dispatch that does not exist affects zero rows — not-found.
-	if err := st.CloseDispatch(ctx, 999999); !errors.Is(err, ErrNotFound) {
+	if err := st.CloseDispatch(ctx, 999999, nil, nil); !errors.Is(err, ErrNotFound) {
 		t.Errorf("close missing dispatch: err = %v, want ErrNotFound", err)
 	}
 }
@@ -127,7 +127,7 @@ func TestOpenDispatchCeiling(t *testing.T) {
 		t.Fatalf("open past the ceiling: err = %v, want ErrTooManyDispatches", err)
 	}
 	// Closing one frees a slot.
-	if err := st.CloseDispatch(ctx, firstID); err != nil {
+	if err := st.CloseDispatch(ctx, firstID, nil, nil); err != nil {
 		t.Fatalf("close one: %v", err)
 	}
 	if _, err := st.OpenDispatch(ctx, 1, "now there is room", ""); err != nil {

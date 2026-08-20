@@ -86,9 +86,24 @@ always-visible home for the lane link; chat replies stay the fallback.
   tool returned; mago stores it verbatim and NEVER parses it, so any harness's
   format works), and reads it back with **`dispatch_list`** — the
   post-compaction recovery read: `dispatch_list(task_id?, state?, limit?)`
-  returns each dispatch's `{id, task_id, label, handle, started_at, ended_at}`,
+  returns each dispatch's
+  `{id, task_id, label, handle, started_at, ended_at, tokens, duration_ms}`,
   so a cold lead can see which agents it spawned (`state=running`) and which are
-  still resumable (`state=parked`) and wake the right one.
+  still resumable (`state=parked`) and wake the right one. The same row carries
+  the seat's COST, so the retro is a read rather than a transcript
+  archaeology: `dispatch_close` takes an optional `tokens` and `duration_ms` —
+  the numbers the harness reports on the completion wake-up, which the lead
+  already has in hand — and a task-scoped `dispatch_list(task_id=N)` adds a
+  `totals` block over the whole scope (never just the returned page):
+  `{dispatches, tokens, tokens_missing, duration_ms, duration_ms_missing,
+  by_label[]}`, grouped by SEAT with a trailing round marker folded in
+  (`review:security#3` and `review:security-r2` both count under
+  `review:security`), ordered costliest-first, and past 20 seats the tail folds
+  into `by_label_other`. Pass the numbers at the close or they are lost: the
+  close is once-only, and an OMITTED value means "not reported", which is not the
+  same as `0` — a reported zero is summed, an omission is counted, and every sum
+  ships beside the number of rows that reported nothing, so a partial total can
+  never pass for a complete one. Pure telemetry: no gate reads it.
 - Per-seat: resume where there are no independence stakes, cold where a fresh
   verdict matters — the discriminator is INDEPENDENCE, not cost:
 

@@ -28,7 +28,7 @@ func TestParkedChipRendersDistinctFromRunning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open dispatch with handle: %v", err)
 	}
-	if err := st.CloseDispatch(ctx, id); err != nil {
+	if err := st.CloseDispatch(ctx, id, nil, nil); err != nil {
 		t.Fatalf("close (park) dispatch: %v", err)
 	}
 	s := New(st)
@@ -72,7 +72,7 @@ func TestClosedNoHandleRendersNeither(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open dispatch: %v", err)
 	}
-	if err := st.CloseDispatch(ctx, id); err != nil {
+	if err := st.CloseDispatch(ctx, id, nil, nil); err != nil {
 		t.Fatalf("close dispatch: %v", err)
 	}
 	s := New(st)
@@ -99,7 +99,7 @@ func TestFragmentETagChangesOnPark(t *testing.T) {
 		t.Fatalf("open dispatch: %v", err)
 	}
 	running := getFragmentETag(t, s)
-	if err := st.CloseDispatch(context.Background(), id); err != nil {
+	if err := st.CloseDispatch(context.Background(), id, nil, nil); err != nil {
 		t.Fatalf("close (park) dispatch: %v", err)
 	}
 	parked := getFragmentETag(t, s)

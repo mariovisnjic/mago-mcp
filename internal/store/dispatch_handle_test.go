@@ -42,7 +42,7 @@ func TestDispatchHandleRecoverAfterContextLoss(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open dispatch with handle: %v", err)
 	}
-	if err := st.CloseDispatch(ctx, id); err != nil {
+	if err := st.CloseDispatch(ctx, id, nil, nil); err != nil {
 		t.Fatalf("close dispatch: %v", err)
 	}
 
@@ -136,7 +136,7 @@ func TestListDispatchesStateModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open parked: %v", err)
 	}
-	if err := st.CloseDispatch(ctx, parked); err != nil {
+	if err := st.CloseDispatch(ctx, parked, nil, nil); err != nil {
 		t.Fatalf("close parked: %v", err)
 	}
 	// forgotten: closed, no handle.
@@ -144,7 +144,7 @@ func TestListDispatchesStateModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open forgotten: %v", err)
 	}
-	if err := st.CloseDispatch(ctx, forgotten); err != nil {
+	if err := st.CloseDispatch(ctx, forgotten, nil, nil); err != nil {
 		t.Fatalf("close forgotten: %v", err)
 	}
 

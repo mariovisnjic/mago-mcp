@@ -57,7 +57,7 @@ func TestFragmentETagChangesOnDispatch(t *testing.T) {
 	if e2 == e1 {
 		t.Error("fingerprint unchanged after a dispatch opened")
 	}
-	if err := st.CloseDispatch(context.Background(), id); err != nil {
+	if err := st.CloseDispatch(context.Background(), id, nil, nil); err != nil {
 		t.Fatalf("close dispatch: %v", err)
 	}
 	e3 := getFragmentETag(t, s)

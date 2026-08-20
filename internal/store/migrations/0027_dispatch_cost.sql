@@ -1,0 +1,33 @@
+-- 0027_dispatch_cost: the dispatch row gains two nullable telemetry columns so a
+-- retro can answer "which seat earns its keep" from the store instead of from a
+-- session transcript. Task 139's five review rounds cost 26 dispatches (685-710)
+-- whose per-agent usage was visible only in the harness's own completion lines;
+-- the lead HAS those numbers at the close, mago just had nowhere to put them.
+--
+-- Both columns are NULLABLE WITH NO DEFAULT, and that is the load-bearing choice:
+-- NULL means NOT REPORTED and 0 means a genuine zero. A DEFAULT 0 would turn
+-- every pre-existing row — and every close that omits the field — into a reported
+-- zero, which is exactly the conflation the totals block exists to avoid: it sums
+-- the rows that carried a value and COUNTS the ones that did not, so a partial sum
+-- can never pass for a complete one. SQL's own SUM() skips NULLs silently, so the
+-- counting is done in Go over the same rows; the column's job is only to keep the
+-- two states distinguishable.
+--
+-- The close is the ONLY writer, so an OPEN row can never carry a cost — which is
+-- what lets a state=running read explain a full missing-count as the state rather
+-- than as a gap in the record.
+--
+-- The CHECK is a backstop under the tool's own non-negative screen (the
+-- Go-validates / CHECK-backstops split ResolveFinding and 0025 already use): a
+-- count cannot be negative, and a negative one reaching the column would silently
+-- SHRINK a sum. It is legal here even though 0003 records that SQLite has no
+-- ALTER TABLE ... ADD CHECK — that prohibition is on adding a CHECK to an
+-- EXISTING column; one carried by a newly ADDED column is allowed, and the
+-- pre-existing rows take the NULL default, which satisfies it.
+--
+-- Plain ALTER TABLE ADD COLUMN — no index (trivial scale), no table rebuild, so
+-- none of 0005's rebuild hazards apply and the three dispatch states stay derived
+-- from (ended_at, handle) exactly as 0022 left them. 0016/0017/0019/0020/0021/0022
+-- add columns the same way.
+ALTER TABLE dispatches ADD COLUMN tokens      INTEGER CHECK (tokens      IS NULL OR tokens      >= 0);
+ALTER TABLE dispatches ADD COLUMN duration_ms INTEGER CHECK (duration_ms IS NULL OR duration_ms >= 0);

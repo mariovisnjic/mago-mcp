@@ -20,6 +20,21 @@ type Dispatch struct {
 	Handle    *string `json:"handle"`
 	StartedAt string  `json:"started_at"`
 	EndedAt   *string `json:"ended_at"`
+
+	// Tokens and DurationMS are the seat's cost, reported at the close (task 147).
+	// Pointers, and NOT omitempty, both deliberately: a pointer is the only way to
+	// tell tokens=0 (a real zero — the seat ran and cost nothing) from "not
+	// reported" (nobody measured), and dispatch_list's totals treat those two
+	// differently — it SUMS the first and COUNTS the second. No omitempty makes an
+	// unreported value serialize as an explicit "tokens": null, the shape Handle
+	// and EndedAt already have, so an absence is visible rather than inferred from
+	// a missing key.
+	//
+	// Only CloseDispatch writes them, so an OPEN row is nil on both by
+	// construction. ActiveDispatches leaves them nil too — it selects three
+	// columns for the dashboard chip and never reads a cost (see its comment).
+	Tokens     *int64 `json:"tokens"`
+	DurationMS *int64 `json:"duration_ms"`
 }
 
 // Dispatch states, derived from (ended_at, handle) — the vocabulary
@@ -113,9 +128,24 @@ func (s *Store) OpenDispatch(ctx context.Context, taskID int64, label, handle st
 // id — already closed or never existed. There is no status guard: a late
 // wake-up must be able to close a dangling row even after the task itself
 // closed.
-func (s *Store) CloseDispatch(ctx context.Context, id int64) error {
+//
+// tokens and durationMS are the seat's cost as the harness reported it on the
+// completion wake-up. Both are nil-able for the absent-vs-zero distinction: nil
+// means NOT REPORTED and must stay NULL in the column, while a non-nil 0 is a
+// genuine zero. The close is the ONLY writer — an open row can never carry a
+// cost — and it stays once-only: the ended_at IS NULL guard means a second call
+// is ErrNotFound and cannot amend a value.
+//
+// A nil binds SQL NULL, so an unreported cost stays distinguishable from a
+// reported zero. Plain assignment rather than COALESCE: nothing else writes these
+// columns, so a row reaching this UPDATE is NULL on both and there is no prior
+// value to preserve — a COALESCE here would only be able to protect a value that
+// cannot exist. The non-negative screen lives in the tool (dispatch_close) with
+// the CHECK in 0027 as the backstop; the store records what it is handed.
+func (s *Store) CloseDispatch(ctx context.Context, id int64, tokens, durationMS *int64) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE dispatches SET ended_at = datetime('now') WHERE id = ? AND ended_at IS NULL`, id)
+		`UPDATE dispatches SET ended_at = datetime('now'), tokens = ?, duration_ms = ?
+		 WHERE id = ? AND ended_at IS NULL`, tokens, durationMS, id)
 	if err != nil {
 		return err
 	}
@@ -132,6 +162,13 @@ func (s *Store) CloseDispatch(ctx context.Context, id int64) error {
 // ActiveDispatches returns a task's still-open dispatches in id order (empty
 // slice, not nil, so it serializes as [] not null when there are none). Many
 // may be open at once — one per running build subagent.
+//
+// It deliberately selects THREE columns, not the row: its one caller is the
+// dashboard, which renders a chip from the label and hashes (id, label) into the
+// ETag. So the returned Dispatch is partially populated by design — TaskID,
+// Handle, EndedAt, Tokens and DurationMS are all left zero — and the cost columns
+// join that list rather than changing it. A running row has no cost to read
+// anyway: only CloseDispatch writes one.
 func (s *Store) ActiveDispatches(ctx context.Context, taskID int64) ([]Dispatch, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, label, started_at FROM dispatches WHERE task_id = ? AND ended_at IS NULL ORDER BY id`, taskID)
@@ -173,7 +210,9 @@ func (s *Store) ListDispatches(ctx context.Context, f DispatchFilter) ([]Dispatc
 	case DispatchParked:
 		where = append(where, "ended_at IS NOT NULL AND handle IS NOT NULL")
 	}
-	q := `SELECT id, task_id, label, handle, started_at, ended_at FROM dispatches`
+	// The column list and the Scan below are ONE order — extend both together, at
+	// the same position, or every row silently reads shifted values.
+	q := `SELECT id, task_id, label, handle, started_at, ended_at, tokens, duration_ms FROM dispatches`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -188,7 +227,8 @@ func (s *Store) ListDispatches(ctx context.Context, f DispatchFilter) ([]Dispatc
 	dispatches := []Dispatch{}
 	for rows.Next() {
 		var d Dispatch
-		if err := rows.Scan(&d.ID, &d.TaskID, &d.Label, &d.Handle, &d.StartedAt, &d.EndedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.TaskID, &d.Label, &d.Handle, &d.StartedAt, &d.EndedAt,
+			&d.Tokens, &d.DurationMS); err != nil {
 			return nil, err
 		}
 		dispatches = append(dispatches, d)

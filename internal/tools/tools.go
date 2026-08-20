@@ -324,13 +324,15 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.dispatchOpen)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "dispatch_close",
-		Description: "Close a dispatch (by the id dispatch_open returned) on the completion wake-up, clearing its dashboard 'agent running' chip. A handle opened with the dispatch survives the close (it becomes 'parked' — resumable), so a later resume can still reach the agent. Works regardless of the task's status, so a late wake-up can clear a dangling chip. Not-found if already closed or unknown.",
+		Name: "dispatch_close",
+		Description: "Close a dispatch (by the id dispatch_open returned) on the completion wake-up, clearing its dashboard 'agent running' chip. A handle opened with the dispatch survives the close (it becomes 'parked' — resumable), so a later resume can still reach the agent. Works regardless of the task's status, so a late wake-up can clear a dangling chip. Not-found if already closed or unknown. " +
+			"ALSO RECORDS THE SEAT'S COST: pass the optional `tokens` and `duration_ms` the harness reports on that same wake-up, and dispatch_list(task_id=…) can then answer which seat earns its keep. Both are non-negative and stored verbatim; OMITTING one means NOT REPORTED, which is not the same as 0 (a reported 0 is summed, an omission is counted). The close is once-only, so a value not passed here can never be added later.",
 	}, h.dispatchClose)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "dispatch_list",
-		Description: "Read dispatches back with their agent handle and identity — the post-compaction recovery read. A lead that lost its context uses it to resume a previously spawned subagent: pass task_id for one task's dispatches (omit for every task's), state=running (still open), parked (closed but resumable — a handle was kept), or all (the default). The reply carries {id, task_id, label, handle, started_at, ended_at} per row plus count/total, and declares any cap in `issues`.",
+		Name: "dispatch_list",
+		Description: "Read dispatches back with their agent handle and identity — the post-compaction recovery read. A lead that lost its context uses it to resume a previously spawned subagent: pass task_id for one task's dispatches (omit for every task's), state=running (still open), parked (closed but resumable — a handle was kept), or all (the default). The reply carries {id, task_id, label, handle, started_at, ended_at, tokens, duration_ms} per row plus count/total, and declares any cap in `issues`. A cost that was never reported comes back as null, never as 0. " +
+			"With task_id set it is ALSO the retro read: the reply adds a `totals` block — {dispatches, tokens, tokens_missing, duration_ms, duration_ms_missing, by_label[]} — computed over the WHOLE scope, not just the returned page, so `limit` never changes it. by_label groups by SEAT (a trailing round marker, #N or -rN, is folded in, so review:security#3 and review:security-r2 join review:security) and is ordered costliest-first; past 20 seats the tail folds into by_label_other and reconciles. Every sum is paired with the count of rows that reported nothing, and a partial sum says so in `issues`.",
 	}, h.dispatchList)
 
 	mcp.AddTool(server, &mcp.Tool{
