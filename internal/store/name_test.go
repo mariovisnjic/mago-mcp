@@ -40,7 +40,7 @@ func TestDeriveName(t *testing.T) {
 }
 
 func TestCreateTaskStoresNormalizedExplicitName(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestCreateTaskStoresNormalizedExplicitName(t *testing.T) {
 }
 
 func TestDisplayNameDerivedWhenUnset(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestDisplayNameDerivedWhenUnset(t *testing.T) {
 // registering cleanup — the same open dance the other store tests use inline.
 func newNameStore(t *testing.T) (*Store, context.Context) {
 	t.Helper()
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -20,7 +20,7 @@ import (
 // assertion cannot be satisfied by the subject text — only by repo_path flowing
 // through projectLabel.
 func TestTasksPendingWithRepoShowsProject(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

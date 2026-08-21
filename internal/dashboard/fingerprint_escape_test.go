@@ -15,7 +15,7 @@ import (
 // fingerprint is the stubbed diff/fileErr fields under test.
 func stubDiffServer(t *testing.T, files []fileDiff, ferrs []fileErr) *Server {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

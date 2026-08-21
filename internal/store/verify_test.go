@@ -25,7 +25,7 @@ func TestIsValidTier(t *testing.T) {
 }
 
 func TestRecordVerifyRequiresOpenGreen(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

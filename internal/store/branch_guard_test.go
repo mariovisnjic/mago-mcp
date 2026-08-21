@@ -13,7 +13,7 @@ import (
 // branch before it can be stored and handed out — protecting against any
 // future name writer or out-of-band edit.
 func TestStartLaneRefusesUnsafeBranch(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

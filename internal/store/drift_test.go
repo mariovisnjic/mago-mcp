@@ -11,7 +11,7 @@ import (
 // trigger is a backstop BEHIND the app-level guard in RecordReview, so the
 // only way to prove the database enforces it is to write past the app layer.
 func TestReviewInsertNeedsDriftPassBackstop(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

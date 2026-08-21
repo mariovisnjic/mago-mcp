@@ -78,7 +78,7 @@ func TestDesignMigrationGrandfathersExistingData(t *testing.T) {
 	}
 
 	// Open applies 0005 — the rebuild under test.
-	st, err := Open(path)
+	st, err := OpenForTest(path)
 	if err != nil {
 		t.Fatalf("open (migrate) pre-design db: %v", err)
 	}

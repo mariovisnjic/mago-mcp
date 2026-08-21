@@ -33,7 +33,7 @@ import (
 func premortemLaneStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.db")
-	st, err := store.Open(path)
+	st, err := store.OpenForTest(path)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

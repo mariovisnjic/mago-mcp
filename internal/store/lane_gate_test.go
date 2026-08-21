@@ -11,7 +11,7 @@ import (
 // TestAdvanceStageNeedsLane: the app-level half of the lane gate — a task
 // with no open lane doesn't move through stages, it gets ErrNoLane.
 func TestAdvanceStageNeedsLane(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestAdvanceStageNeedsLane(t *testing.T) {
 // is a backstop BEHIND AdvanceStage's check, so prove the database refuses a
 // stage move without a lane even when written past the app layer.
 func TestStageMoveNeedsLaneBackstop(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -55,7 +55,7 @@ func TestReviseBannerExcludesSupersededFail(t *testing.T) {
 // inputs would alias under an unescaped delimiter.
 func laneServer(t *testing.T, name, subject, diff string) *Server {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

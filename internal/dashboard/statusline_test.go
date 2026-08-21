@@ -29,7 +29,7 @@ func getStatusline(t *testing.T, s *Server) *httptest.ResponseRecorder {
 }
 
 func TestStatuslineEmptyWithoutLanes(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/test.db")
+	st, err := store.OpenForTest(t.TempDir() + "/test.db")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestStatuslinePicksMostRecentLaneAndCountsRest(t *testing.T) {
 }
 
 func TestStatuslineSubjectCapped(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/test.db")
+	st, err := store.OpenForTest(t.TempDir() + "/test.db")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestStatuslineSubjectCapped(t *testing.T) {
 // trimmed on write) and would otherwise clear screens, rewrite titles, or
 // break the one-line contract.
 func TestStatuslineSanitizesControlRunes(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/test.db")
+	st, err := store.OpenForTest(t.TempDir() + "/test.db")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

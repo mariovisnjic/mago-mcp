@@ -17,7 +17,7 @@ import (
 
 func newRepoStore(t *testing.T) (*Store, context.Context) {
 	t.Helper()
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

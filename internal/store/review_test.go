@@ -11,7 +11,7 @@ import (
 // so the only way to prove the database enforces it is to write past the app
 // layer.
 func TestReviewReportsUniqueBackstop(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

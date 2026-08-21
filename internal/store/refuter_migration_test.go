@@ -93,7 +93,7 @@ func TestRefuterMigrationWidensSeatChecks(t *testing.T) {
 	}
 
 	// Open applies 0024 — the rebuild under test.
-	st, err := Open(path)
+	st, err := OpenForTest(path)
 	if err != nil {
 		t.Fatalf("open (migrate) pre-0024 db: %v", err)
 	}

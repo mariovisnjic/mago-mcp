@@ -127,7 +127,7 @@ func TestRepoPathMigrationBackfillsFromWorktreePath(t *testing.T) {
 	}
 
 	// Open applies the remaining migration(s) — the ones under test.
-	st, err := Open(path)
+	st, err := OpenForTest(path)
 	if err != nil {
 		t.Fatalf("open (migrate) pre-findings db: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestRepoPathMigrationBackfillsFromWorktreePath(t *testing.T) {
 // finding_list(repo_path=…)); this pins the column and the value the reader gets
 // back, which is what makes the observable path more than a coincidence.
 func TestStartLaneWritesRepoPath(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

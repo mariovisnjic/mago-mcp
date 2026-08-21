@@ -50,7 +50,7 @@ import (
 // carries.
 func classedTask(t *testing.T, riskClass string) (*Store, context.Context) {
 	t.Helper()
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -969,7 +969,7 @@ func TestIllegalTransitionOutranksTheMatrixGate(t *testing.T) {
 // with no lane is refused for the lane, not for the matrix, whatever its class.
 // The lane is the enforced FIRST step of every task (0007_lane_gate.sql).
 func TestLaneGateOutranksTheMatrixGate(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

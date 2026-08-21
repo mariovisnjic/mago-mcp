@@ -29,7 +29,7 @@ import (
 // cap gates. Returns the handlers to drive review_close against.
 func twoPriorRevises(t *testing.T) (*handlers, context.Context) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

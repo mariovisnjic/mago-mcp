@@ -97,6 +97,9 @@ func runContendedAt(t *testing.T, path string, write func(*Store, int64) error) 
 
 	handles := make([]*Store, contendedWriters)
 	for i := range handles {
+		// Production Open, deliberately not OpenForTest (task 149): this file's
+		// contract is write behaviour under contention at the configuration
+		// production runs, synchronous=FULL included.
 		st, err := Open(path)
 		if err != nil {
 			t.Fatalf("open handle %d: %v", i, err)

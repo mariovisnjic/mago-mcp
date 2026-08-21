@@ -455,6 +455,26 @@ func dsn(path string, extraPragmas ...string) string {
 // pending migrations. An empty path defaults to ~/.mago-mcp/store.db. Returns
 // ErrBadDBPath for a path that is not a filesystem path.
 func Open(path string) (*Store, error) {
+	return open(path)
+}
+
+// OpenForTest is Open for a TEST FIXTURE: identical in every respect except
+// that both handles run with synchronous(OFF), so commits stop fsyncing. A
+// fresh store applies every migration, and at SQLite's default
+// synchronous=FULL those commits are ~40ms of a ~64ms open (measured, task
+// 149) — durability bought for a database the test's temp dir deletes moments
+// later. The pragma rides the same composed DSN as everything else, so a
+// DSN-shaped path is refused here exactly as in Open, and production
+// durability lives in Open alone: dsn_test.go pins its DSNs verbatim, and
+// TestOpenSynchronousStaysFull pins the effect.
+func OpenForTest(path string) (*Store, error) {
+	return open(path, "synchronous(OFF)")
+}
+
+// open is the shared body of Open and OpenForTest. extraPragmas land after
+// each handle's own foreign_keys(...) in the composed DSN (see dsn), so the
+// migration handle and the live handle both carry them.
+func open(path string, extraPragmas ...string) (*Store, error) {
 	// Before the default branch, and before anything touches the filesystem:
 	// only the CALLER's value is ambiguous (a $HOME that happens to contain '?'
 	// must not make the server unstartable), and a refusal must not leave a
@@ -546,7 +566,7 @@ func Open(path string) (*Store, error) {
 	// is closed before the real one opens, so no connection with enforcement
 	// off outlives the migrations; foreign_key_check inside each migration's
 	// transaction backstops what enforcement would have caught.
-	mdb, err := sql.Open("sqlite", dsn(path, "foreign_keys(OFF)"))
+	mdb, err := sql.Open("sqlite", dsn(path, append([]string{"foreign_keys(OFF)"}, extraPragmas...)...))
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -567,7 +587,7 @@ func Open(path string) (*Store, error) {
 	}
 
 	// foreign_keys(ON) — enforce FK constraints (off by default in SQLite).
-	db, err := sql.Open("sqlite", dsn(path, "foreign_keys(ON)"))
+	db, err := sql.Open("sqlite", dsn(path, append([]string{"foreign_keys(ON)"}, extraPragmas...)...))
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}

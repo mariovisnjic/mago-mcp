@@ -451,7 +451,7 @@ func TestDispatchCostMigrationLeavesExistingRowsNull(t *testing.T) {
 	}
 
 	// Open applies the migration under test.
-	st, err := Open(path)
+	st, err := OpenForTest(path)
 	if err != nil {
 		t.Fatalf("open (migrate) pre-cost db: %v", err)
 	}

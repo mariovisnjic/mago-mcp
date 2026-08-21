@@ -151,7 +151,7 @@ func TestTasksOverviewCarriesNoDiff(t *testing.T) {
 // so an injected <script> renders inert; and the page is self-contained (no
 // external asset URLs — only relative /#lane-N deep links).
 func TestTasksOverviewEscapesSubject(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -34,7 +34,7 @@ import (
 // "mago-mcp", "go-torrent", and "unassigned".
 func newStoreMultiRepo(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestTasksRowsCarryBothDataAttrs(t *testing.T) {
 // writes repo_path verbatim, so the metacharacter basename reaches the template
 // unfiltered; a correct handler renders it escaped as "&lt;script&gt;alert(2)".
 func TestTasksEscapesProject(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -261,7 +261,7 @@ func TestTasksNoSeparatorWhenOneGroupEmpty(t *testing.T) {
 	}
 
 	// (b) done-only: one abandoned task, no active tasks → no divider.
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

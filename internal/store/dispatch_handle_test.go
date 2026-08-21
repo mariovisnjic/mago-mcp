@@ -18,7 +18,7 @@ import (
 // for a dispatch, which tracks a running subagent and needs no lane.
 func dispatchTaskStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

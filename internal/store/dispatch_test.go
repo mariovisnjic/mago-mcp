@@ -15,7 +15,7 @@ import (
 // A dispatch record needs no lane — it tracks a running build subagent, which
 // starts before the first stage move, so a bare CreateTask is enough setup.
 func TestDispatchStore(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestDispatchStore(t *testing.T) {
 // loop of opens without closes is refused past the ceiling, and closing one
 // frees a slot again (the ceiling counts only OPEN rows).
 func TestOpenDispatchCeiling(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

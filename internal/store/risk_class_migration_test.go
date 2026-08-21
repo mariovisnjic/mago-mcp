@@ -120,7 +120,7 @@ func TestRiskClassMigrationIsAdditive(t *testing.T) {
 	}
 
 	// Open applies the remaining migration — the one under test.
-	st, err := Open(path)
+	st, err := OpenForTest(path)
 	if err != nil {
 		t.Fatalf("open (migrate) pre-risk-class db: %v", err)
 	}

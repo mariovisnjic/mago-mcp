@@ -89,7 +89,7 @@ func TestPremortemMigrationAddsTableAndTrigger(t *testing.T) {
 	}
 
 	// Open applies 0026 — the migration under test.
-	st, err := Open(path)
+	st, err := OpenForTest(path)
 	if err != nil {
 		t.Fatalf("open (migrate) pre-0026 db: %v", err)
 	}

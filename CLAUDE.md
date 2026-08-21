@@ -28,6 +28,7 @@ Two binaries under `cmd/`, shared code under `internal/`:
 go build -o mago-mcp ./cmd/mago-mcp    # the MCP server binary
 go build -o mago-dash ./cmd/dashboard  # the dashboard binary
 go test ./...                          # run all tests
+TMPDIR=/dev/shm go test ./...          # tmpfs alternative — test DBs skip disk fsync entirely
 go vet ./...                           # static checks
 ```
 

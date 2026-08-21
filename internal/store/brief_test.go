@@ -13,7 +13,7 @@ import (
 // and every addendum in order, BriefAddenda lists them, and a closed task
 // refuses the append. Written before the implementation, per the workflow.
 func TestAmendBriefStore(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestAmendBriefStore(t *testing.T) {
 // a duplicate (task_id, seq) row is refused at the DB level even on a
 // straight-SQL insert that bypasses AmendBrief's MAX(seq)+1 computation.
 func TestBriefAddendaUniqueSeq(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

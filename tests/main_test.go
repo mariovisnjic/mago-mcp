@@ -43,7 +43,7 @@ func newTestClientDash(t *testing.T, dashURL string) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
