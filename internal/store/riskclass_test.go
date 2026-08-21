@@ -237,6 +237,49 @@ func TestMatrixRecognizerAcceptsHeadingsAndRejectsProse(t *testing.T) {
 				"caps defeats it. Same class as the deliberate-defeat limit: nobody types this by accident, " +
 				"where a wrapped prose line is pasted by accident every day. Tightening this row later is " +
 				"an improvement — flip it and say so"},
+		{"short label-shaped denial ending in a colon",
+			"we built the matrix and it raced:\n", true, true,
+			"TOLERATED RESIDUAL, and the SECOND one — riskclass.go's ACCEPTED LIMIT paragraph names it in " +
+				"prose (`a short label-shaped sentence ending in a colon`) beside the ALL-CAPS one, but only " +
+				"the ALL-CAPS one had a row, so half a documented tolerance was unpinned. Branch (2)'s marker " +
+				"is the colon, and three words before the word plus none after is inside both budgets, so a " +
+				"lead who ends a short denial with a colon satisfies it. Deliberate typing, like the row " +
+				"above, not the pasted-prose class. If the recognizer now REFUSES it that is a TIGHTENING to " +
+				"record — flip the row to want=false and drop the limit flag; do not widen the regex to " +
+				"restore it"},
+
+		// ==== ROUND 3 — DISCRIMINATION: one row per branch-(2) knob ====
+		// A drift check mutated matrixSection nine ways; six went red on the rows
+		// above and THREE passed the whole table, so three of branch (2)'s
+		// structural choices were documented in riskclass.go and constrained by
+		// nothing. One row each, chosen so that widening the knob flips exactly
+		// that row and nothing else — a row that only re-asserts a verdict some
+		// other row already carries adds no discriminating power (finding 256's
+		// lesson: 11 rows, three materially different regexes, identical verdicts).
+		{"code comment quoting the gate — the paren-position mutant's own case",
+			"// The matrix gate (task 145): a concurrent- or destructive-classed task owes a\n", false, false,
+			"riskclass.go:53-65 says labelParen is admitted in EXACTLY ONE position — glued to the word — " +
+				"and cites THIS line (this repo's own store.go:968) as the measurement: allowing a " +
+				"parenthetical anywhere in the label lets the bracket bridge the words between `matrix` and " +
+				"the later colon, and the line passes. Nothing pinned that, so the restriction the comment " +
+				"calls load-bearing could be relaxed silently. Design evidence quotes code with file:line " +
+				"citations as a matter of course, so a code comment clearing the gate is finding 254's class " +
+				"exactly"},
+		{"denial with a colon — four words before the word",
+			"we never built a matrix:\n", false, false,
+			"pins branch (2)'s {0,3} PRE-word budget, which nothing else does. The colon-less " +
+				"`we never built a matrix` row above does NOT pin it: that line is refused by the missing " +
+				"colon and the missing capitals, so a {0,8} budget refuses it too (measured). Add the colon " +
+				"and the line becomes a branch-2 candidate whose only remaining defence is the word count — " +
+				"`we never built a` is four words. Widen {0,3} and evidence DENYING a matrix satisfies the " +
+				"gate that exists to demand one"},
+		{"label-shaped line trailing too much after the word",
+			"Matrix of states that we considered and then rejected for good reasons:\n", false, false,
+			"pins branch (2)'s {0,4} POST-word budget, the mirror of the row above and equally unpinned. " +
+				"`Matrix of states:` is an ACCEPTED row two blocks up, so the word alphabet, the leading " +
+				"position and the colon are all satisfied here — the only thing refusing this line is the " +
+				"count of words after `matrix`, nine of them. Widen {0,4} and a sentence saying the matrix " +
+				"was REJECTED reads as a matrix section"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -178,6 +178,69 @@ func TestTaskUpdateRefusesUnknownRiskClass(t *testing.T) {
 	assertNamesTheClasses(t, env)
 }
 
+// TestRiskClassRefusalIsEntryPointAware pins the OTHER half of the refusal, the
+// half riskClassRefusal (task_create.go:39-59) exists for and that nothing
+// asserted: the two tools are told different things about how to end up
+// unclassified, because "omit it" means two different things.
+//
+//   - at task_create, an omitted field leaves the task UNSET — so "omit it" is
+//     the correct instruction;
+//   - at task_update, an omitted field leaves the existing class UNCHANGED — so
+//     a caller told to "omit it for unset" would be told to do the one thing
+//     that cannot unset anything. The clear is `risk_class=""`.
+//
+// Asserted in BOTH directions per tool — the wording each one must carry AND the
+// other tool's wording it must not — because a single shared sentence would
+// satisfy any one-sided presence check while being wrong at task_update, which
+// is exactly the state the entry-point-aware refusal replaced. The clear is the
+// escape hatch the matrix gate's own refusal points at, so getting it wrong here
+// makes a mis-classified task a dead end, and mago has no human channel.
+func TestRiskClassRefusalIsEntryPointAware(t *testing.T) {
+	t.Run("task_create says OMIT for unclassified", func(t *testing.T) {
+		cs := newTestClient(t)
+		env := callEnvelope(t, cs, "task_create", map[string]any{"subject": "bad class", "risk_class": "spicy"})
+		if env["ok"] != false || env["reason"] != "invalid-argument" {
+			t.Fatalf("task_create with risk_class 'spicy': want invalid-argument, got %v", env)
+		}
+		blob := strings.ToLower(envText(env))
+		for _, want := range []string{"omit", "unclassified"} {
+			if !strings.Contains(blob, want) {
+				t.Errorf("task_create's refusal does not say to %q — at CREATE an omitted field is what "+
+					"leaves the task unset, and a refusal that does not say so leaves the caller guessing "+
+					"which of the three named classes to invent: %v", want, env)
+			}
+		}
+		if strings.Contains(blob, `risk_class=""`) {
+			t.Errorf("task_create's refusal offers the task_update wording (risk_class=\"\") — there is "+
+				"nothing to CLEAR on a task that does not exist yet; the create-side instruction is to "+
+				"omit the field: %v", env)
+		}
+	})
+
+	t.Run("task_update names risk_class=\"\" to CLEAR", func(t *testing.T) {
+		cs := newTestClient(t)
+		callEnvelope(t, cs, "task_create", map[string]any{"subject": "ok"})
+		env := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "risk_class": "spicy"})
+		if env["ok"] != false || env["reason"] != "invalid-argument" {
+			t.Fatalf("task_update with risk_class 'spicy': want invalid-argument, got %v", env)
+		}
+		blob := strings.ToLower(envText(env))
+		if !strings.Contains(blob, `risk_class=""`) {
+			t.Errorf("task_update's refusal does not name risk_class=\"\" as the clear — at UPDATE, "+
+				"omitting the field leaves the existing class UNCHANGED, so the empty string is the only "+
+				"way to unset one: %v", env)
+		}
+		if !strings.Contains(blob, "clear") {
+			t.Errorf("task_update's refusal never says what risk_class=\"\" DOES: %v", env)
+		}
+		if strings.Contains(blob, "omit it to leave this task unclassified") {
+			t.Errorf("task_update's refusal carries the task_create wording — it tells the caller to omit "+
+				"the field for unset, which at UPDATE leaves whatever is already there unchanged. That is "+
+				"the one instruction that cannot unset anything: %v", env)
+		}
+	})
+}
+
 // assertNamesTheClasses checks a refusal lists the legal values somewhere the
 // caller reads — a refusal that only says "no" makes the caller guess.
 func assertNamesTheClasses(t *testing.T, env map[string]any) {

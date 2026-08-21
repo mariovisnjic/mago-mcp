@@ -106,9 +106,18 @@ const notLower = `(?:[^\na-z]|x)`
 // simultaneously refuses long, honest headings (a 4-axis matrix heading is 61
 // characters). The word counts that remain in branch (2) ({0,3} before the word,
 // {0,4} after) are a secondary bound on an already-structural shape, not the
-// discriminator: they are what refuses `we never built a matrix` (four words
-// before the word) once the label alphabet has already refused everything with
-// punctuation in it.
+// discriminator — and WHICH string each one refuses matters, because round 2
+// stated it wrongly. The bare `we never built a matrix` is NOT what {0,3}
+// refuses: that line dies on the missing colon (branch 2) and the missing
+// capitals (branch 3), and measured, a {0,8} pre-word bound refuses it too. What
+// {0,3} actually refuses is the COLON-TERMINATED variant, `we never built a
+// matrix:` — four words before the word, a branch-2 candidate whose only
+// remaining defence IS the count — and what {0,4} refuses is a label-shaped line
+// trailing too much after it (`Matrix of states that we considered and then
+// rejected for good reasons:`, which a {0,12} bound admits, next to the accepted
+// `Matrix of states:`). Both bounds bite only once the label alphabet has already
+// refused everything with punctuation in it. riskclass_test.go carries one row
+// per bound, so widening either goes red.
 //
 // DELIBERATELY NOT "the word matrix appears somewhere". Task 139's round-4 stage
 // evidence (stage_log 530) contains "closing the untested quadrant of the intent
