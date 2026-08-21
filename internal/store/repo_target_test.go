@@ -30,7 +30,7 @@ func newRepoStore(t *testing.T) (*Store, context.Context) {
 func TestCreateTaskStoresRepoAtInsert(t *testing.T) {
 	st, ctx := newRepoStore(t)
 	const repo = "/home/mario/Code/Projects/go-torrent"
-	task, err := st.CreateTask(ctx, "carries a repo", "", "", repo)
+	task, err := st.CreateTask(ctx, "carries a repo", "", "", repo, "")
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestCreateTaskStoresRepoAtInsert(t *testing.T) {
 // value as before the feature (criterion 4: existing behavior untouched).
 func TestCreateTaskEmptyRepoStaysEmpty(t *testing.T) {
 	st, ctx := newRepoStore(t)
-	task, err := st.CreateTask(ctx, "no repo", "", "", "")
+	task, err := st.CreateTask(ctx, "no repo", "", "", "", "")
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
@@ -68,11 +68,11 @@ func TestCreateTaskEmptyRepoStaysEmpty(t *testing.T) {
 // subject/status pointers: nil leaves it unchanged.
 func TestUpdateTaskSetsRepo(t *testing.T) {
 	st, ctx := newRepoStore(t)
-	if _, err := st.CreateTask(ctx, "tag me later", "", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "tag me later", "", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	repo := "/home/mario/Code/Projects/mago-mcp"
-	got, err := st.UpdateTask(ctx, 1, nil, nil, &repo)
+	got, err := st.UpdateTask(ctx, 1, nil, nil, &repo, nil)
 	if err != nil {
 		t.Fatalf("update task: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestUpdateTaskSetsRepo(t *testing.T) {
 	}
 	// A nil repo leaves it unchanged: update the subject only, repo must survive.
 	newSub := "renamed"
-	got, err = st.UpdateTask(ctx, 1, &newSub, nil, nil)
+	got, err = st.UpdateTask(ctx, 1, &newSub, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("update subject only: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestUpdateTaskSetsRepo(t *testing.T) {
 func TestRepoSetPendingIsNotLaneOpen(t *testing.T) {
 	st, ctx := newRepoStore(t)
 	const repo = "/home/mario/Code/Projects/go-torrent"
-	task, err := st.CreateTask(ctx, "pending with a repo", "", "", repo)
+	task, err := st.CreateTask(ctx, "pending with a repo", "", "", repo, "")
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestRepoSetPendingIsNotLaneOpen(t *testing.T) {
 func TestStartLaneAcceptsPresetRepo(t *testing.T) {
 	st, ctx := newRepoStore(t)
 	const repo = "/home/mario/Code/Projects/go-torrent"
-	if _, err := st.CreateTask(ctx, "preset then start", "", "", repo); err != nil {
+	if _, err := st.CreateTask(ctx, "preset then start", "", "", repo, ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	started, err := st.StartLane(ctx, 1, "mago/1-preset-then-start", "/tmp/wt/1", repo)

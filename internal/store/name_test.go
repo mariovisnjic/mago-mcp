@@ -47,7 +47,7 @@ func TestCreateTaskStoresNormalizedExplicitName(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 
-	task, err := st.CreateTask(ctx, "some subject", "", "My Fancy Name!", "")
+	task, err := st.CreateTask(ctx, "some subject", "", "My Fancy Name!", "", "")
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
@@ -158,11 +158,11 @@ func TestCreateTaskDisambiguatesCollidingNames(t *testing.T) {
 		// Both subjects derive to the same 22-char slug "statusline-surface-the"
 		// under the word-boundary rule; auto-naming (name="") stores name=''
 		// for both, so without a collision pass both DisplayName the same.
-		a, err := st.CreateTask(ctx, "Statusline surface: the dashboard lane link", "", "", "")
+		a, err := st.CreateTask(ctx, "Statusline surface: the dashboard lane link", "", "", "", "")
 		if err != nil {
 			t.Fatalf("create A: %v", err)
 		}
-		b, err := st.CreateTask(ctx, "Statusline surface: the docks overflow now", "", "", "")
+		b, err := st.CreateTask(ctx, "Statusline surface: the docks overflow now", "", "", "", "")
 		if err != nil {
 			t.Fatalf("create B: %v", err)
 		}
@@ -190,11 +190,11 @@ func TestCreateTaskDisambiguatesCollidingNames(t *testing.T) {
 
 	t.Run("explicit names colliding", func(t *testing.T) {
 		st, ctx := newNameStore(t)
-		a, err := st.CreateTask(ctx, "first subject", "", "shared-name", "")
+		a, err := st.CreateTask(ctx, "first subject", "", "shared-name", "", "")
 		if err != nil {
 			t.Fatalf("create A: %v", err)
 		}
-		b, err := st.CreateTask(ctx, "second subject", "", "shared-name", "")
+		b, err := st.CreateTask(ctx, "second subject", "", "shared-name", "", "")
 		if err != nil {
 			t.Fatalf("create B: %v", err)
 		}
@@ -215,11 +215,11 @@ func TestCreateTaskDisambiguatesCollidingNames(t *testing.T) {
 			DeriveName("Step 12: consolidator seat now") != base {
 			t.Fatalf("test premise broken: both subjects must derive to %q", base)
 		}
-		a, err := st.CreateTask(ctx, "Step 12: consolidator seat", "", "", "")
+		a, err := st.CreateTask(ctx, "Step 12: consolidator seat", "", "", "", "")
 		if err != nil {
 			t.Fatalf("create A: %v", err)
 		}
-		b, err := st.CreateTask(ctx, "Step 12: consolidator seat now", "", "", "")
+		b, err := st.CreateTask(ctx, "Step 12: consolidator seat now", "", "", "", "")
 		if err != nil {
 			t.Fatalf("create B: %v", err)
 		}
@@ -253,7 +253,7 @@ func TestCollisionLeavesExistingRowsUntouched(t *testing.T) {
 		t.Fatalf("legacy insert id: %v", err)
 	}
 
-	fresh, err := st.CreateTask(ctx, "Shared subject", "", "", "")
+	fresh, err := st.CreateTask(ctx, "Shared subject", "", "", "", "")
 	if err != nil {
 		t.Fatalf("create colliding task: %v", err)
 	}

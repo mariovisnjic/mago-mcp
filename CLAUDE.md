@@ -61,6 +61,39 @@ always-visible home for the lane link; chat replies stay the fallback.
   evidence), implement, `task_advance` to `green` (passing output), only then
   complete. Build mago itself the same way — design first, red run before
   implementation, green run after.
+- Risk class — enumerate the state matrix at DESIGN time, enforced by the
+  server: a task carries an optional `risk_class` (`concurrent` |
+  `destructive` | `pure`, unset by default), set at `task_create` or
+  `task_update` and shown by `task_read` / `task_list`. For a `concurrent` or
+  `destructive` task the server REFUSES `task_advance(to_stage=design)`
+  (`no-matrix`) until the evidence carries a state/interleaving-MATRIX section
+  — recognized dumbly as a heading LINE containing the word "matrix": an ATX
+  heading (`## State matrix`, `### winner × loser × shutdown-latch matrix`) or
+  a label line ending in `matrix` / `MATRIX:`, case-insensitive. A mention
+  inside a sentence does not count — that is the whole point of the line
+  anchors — and the server checks only that the heading is THERE: enumerating
+  the cells is the lead's job, the same way every other gate here records
+  shape and never judges content. Only the DESIGN advance is gated; red/green
+  evidence is test output and owes no matrix. Task 139 is why: it was both
+  classes, its design evidence never says "matrix", and rounds 2-5 were each
+  ONE MISSED CELL of the same winner-intent × loser-intent × shutdown-latch
+  matrix (findings 221, 222, 223, 224) — when round 5's validity seat finally
+  walked the whole matrix, every cell checked out immediately, so the matrix
+  was cheap and only its ABSENCE was expensive. `pure` and unset gate nothing,
+  which makes classifying opt-in; `pure` is still worth setting, because it
+  records that the question was asked and answered rather than never raised. A
+  mis-classification is never a dead end — `task_update(risk_class="pure")`,
+  or `risk_class=""` to clear it outright, and the refusal itself says so.
+  Classifying a task AFTER its design advance refuses nothing retroactively:
+  the gate keys on the advance, not on a stored debt. One more thing rides the
+  class: a risk-classed task's `drift_check` asks an extra question, and its
+  reply repeats it — does any TEST PIN a behavior that CONTRADICTS the brief's
+  safety clauses? Task 139's round-1 drift check passed with "assertions are
+  behavioral … No drift" while a test pinned exactly such a behavior
+  (empty-root → nil though a marked folder existed), and the next round paid a
+  full four-seat panel to find it as finding 215. A test asserting today's
+  wrong answer reads as coverage and sails through a check that only counts
+  criteria.
 - Dispatch model — the lead orchestrates, it does not do the work: each build
   stage runs as a subagent so the main (lead) session stays free to talk while
   the work runs. mago is a stdio MCP server and CANNOT spawn OR resume agents —
@@ -196,7 +229,10 @@ always-visible home for the lane link; chat replies stay the fallback.
      re-run. The brief can grow mid-task — when the ask gains scope (the AoC
      part-2 case, or acceptance criteria added after `task_create`), append it
      with `task_amend_brief`; the drift check reads the composed brief, so the
-     new clauses are covered like any other.
+     new clauses are covered like any other. On a `concurrent` or
+     `destructive` task the checklist gains one question — does any TEST PIN a
+     behavior that CONTRADICTS the brief's safety clauses? — and the reply's
+     `next` repeats it; see the risk-class convention above for why.
   3. Spawn the round's required checker agents in parallel over the lane's diff:
      **security** (injection, quoting, secrets, resource abuse), **validity**
      (correctness, transactions, migrations, idioms), **coverage** (does the

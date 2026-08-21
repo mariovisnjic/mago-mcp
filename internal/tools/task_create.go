@@ -5,16 +5,46 @@ import (
 	"strings"
 
 	"github.com/mariovisnjic/mago-mcp/internal/reply"
+	"github.com/mariovisnjic/mago-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // taskCreateInput is the argument schema for task_create. The `jsonschema` tag
 // text becomes the field description the model sees when deciding how to call.
 type taskCreateInput struct {
-	Subject string `json:"subject" jsonschema:"one-line description of the task"`
-	Brief   string `json:"brief,omitempty" jsonschema:"the initial ask or ticket text (e.g. the Jira description) — the coverage checker reviews the implementation against this at close"`
-	Name    string `json:"name,omitempty" jsonschema:"optional short obvious name (slug) for the task — derived from the subject when omitted; normalized to lowercase-hyphen either way"`
-	Repo    string `json:"repo,omitempty" jsonschema:"optional absolute path to the target git repository — stored so /tasks shows the task's project even while it is still pending (before a lane exists); omit for none"`
+	Subject   string `json:"subject" jsonschema:"one-line description of the task"`
+	Brief     string `json:"brief,omitempty" jsonschema:"the initial ask or ticket text (e.g. the Jira description) — the coverage checker reviews the implementation against this at close"`
+	Name      string `json:"name,omitempty" jsonschema:"optional short obvious name (slug) for the task — derived from the subject when omitted; normalized to lowercase-hyphen either way"`
+	Repo      string `json:"repo,omitempty" jsonschema:"optional absolute path to the target git repository — stored so /tasks shows the task's project even while it is still pending (before a lane exists); omit for none"`
+	RiskClass string `json:"risk_class,omitempty" jsonschema:"optional risk class: concurrent | destructive | pure. concurrent or destructive makes task_advance(to_stage='design') REQUIRE a state/interleaving-matrix section in the evidence — a heading line containing the word 'matrix'. pure records that the question was asked and answered; omit for unset. Both gate nothing"`
+}
+
+// cleanRiskClassArg validates a caller-supplied risk class. Shared by task_create
+// and task_update, the way cleanRepoArg (lane.go) is shared by the tools that
+// write repo_path — one vocabulary, so the two entry points cannot disagree about
+// what is storable.
+//
+// "" is accepted and means UNSET — omitted at create, "clear it" at update. It is
+// deliberately absent from store.ValidRiskClasses (see riskclass.go): "" is the
+// absence of a class, not a fourth choice, so it is handled here in the callers
+// rather than listed as an option the model might pick.
+func cleanRiskClassArg(raw string) (riskClass string, ok bool) {
+	rc := strings.TrimSpace(raw)
+	if rc == "" {
+		return "", true
+	}
+	return rc, store.IsValidRiskClass(rc)
+}
+
+// riskClassRefusal is the shared refusal for an unknown risk class: it NAMES the
+// legal values, which is the whole reason the Go mirror exists in front of the
+// column CHECK (store.go's ValidStatuses comment).
+func riskClassRefusal(raw string) reply.Envelope {
+	return reply.Fail(
+		"invalid-argument",
+		"use one of: "+strings.Join(store.ValidRiskClasses, ", ")+" — or omit it for unset (pure and unset gate nothing; concurrent and destructive require a matrix section at the design advance)",
+		"unknown risk class: "+truncEcho(strings.TrimSpace(raw)),
+	)
 }
 
 // taskCreate validates the subject, inserts the task, and returns its id.
@@ -43,8 +73,16 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	if !ok {
 		return reply.Emit(reply.Fail("invalid-argument", "pass repo as an absolute path to the target git repo, or omit it", "repo must be an absolute path"))
 	}
+	// risk_class is the task's optional risk class (task 145). Validated against
+	// the Go mirror of the column CHECK so the caller gets the legal values named
+	// rather than a raw constraint error; blank stores '' (unset), which is what
+	// every task carried before this field existed and what gates nothing.
+	riskClass, ok := cleanRiskClassArg(in.RiskClass)
+	if !ok {
+		return reply.Emit(riskClassRefusal(in.RiskClass))
+	}
 
-	task, err := h.store.CreateTask(ctx, subject, brief, name, repo)
+	task, err := h.store.CreateTask(ctx, subject, brief, name, repo, riskClass)
 	if err != nil {
 		return reply.Emit(dbFail(err))
 	}
@@ -63,6 +101,13 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	// project /tasks will show); omitted when none was given, like task_start.
 	if task.RepoPath != "" {
 		env["repo_path"] = task.RepoPath
+	}
+	// Echo the class back so the caller can confirm what it committed to — a
+	// concurrent or destructive task now owes a matrix section at its design
+	// advance. Omitted when unset, so an unclassed create's reply is byte-for-byte
+	// what it was before this field existed.
+	if task.RiskClass != "" {
+		env["risk_class"] = task.RiskClass
 	}
 	// The dashboard link rides along from the very first call as the
 	// machine-readable fallback — its human home is the status line

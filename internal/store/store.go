@@ -151,6 +151,11 @@ type Store struct {
 // RepoPath is the key finding_list's cross-task scope groups on, so it is on the
 // read surface for one reason: a repo scope nothing can tell you the value of is
 // a scope no caller can use.
+//
+// RiskClass is "" (unset) unless somebody classified the task — which is what
+// every row written before migration 0028 reads as, and unset gates nothing.
+// omitempty, so an unclassed task's projection is byte-for-byte what it was
+// before the column existed.
 type Task struct {
 	ID           int64  `json:"task_id"`
 	Subject      string `json:"subject"`
@@ -161,6 +166,7 @@ type Task struct {
 	Branch       string `json:"branch,omitempty"`
 	WorktreePath string `json:"worktree_path,omitempty"`
 	RepoPath     string `json:"repo_path,omitempty"`
+	RiskClass    string `json:"risk_class,omitempty"`
 	CreatedAt    string `json:"created_at"`
 	UpdatedAt    string `json:"updated_at"`
 }
@@ -234,13 +240,16 @@ func (t Task) LaneOpen() bool {
 }
 
 // taskColumns is the SELECT list shared by GetTask and ListTasks, kept in one
-// place so the column order always matches the Scan order below.
-const taskColumns = `id, subject, name, brief, status, stage, branch, worktree_path, repo_path, created_at, updated_at`
+// place so the column order always matches the Scan order below. It is also the
+// reason a new task column reaches all seven SELECT sites in one edit — and why
+// a desync between this list and scanTask fails LOUDLY (a Scan destination-count
+// mismatch on every task read) rather than silently on one path.
+const taskColumns = `id, subject, name, brief, status, stage, branch, worktree_path, repo_path, risk_class, created_at, updated_at`
 
 // scanTask reads one row (in taskColumns order) into a Task.
 func scanTask(row interface{ Scan(...any) error }) (Task, error) {
 	var t Task
-	err := row.Scan(&t.ID, &t.Subject, &t.Name, &t.Brief, &t.Status, &t.Stage, &t.Branch, &t.WorktreePath, &t.RepoPath, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.Subject, &t.Name, &t.Brief, &t.Status, &t.Stage, &t.Branch, &t.WorktreePath, &t.RepoPath, &t.RiskClass, &t.CreatedAt, &t.UpdatedAt)
 	return t, err
 }
 
@@ -604,12 +613,15 @@ func readBackFault() error {
 // so whatever was passed lands slug-safe; "" stores empty and readers derive
 // from the subject instead. repo is the task's target repo path stored in
 // repo_path (task 113) — the caller validates/canonicalises it; "" means none.
+// riskClass is the optional risk class (task 145) — "" means unset, which is what
+// every task carried before migration 0028 and what gates nothing; the caller
+// validates it against ValidRiskClasses, and the column CHECK is the backstop.
 //
 // The INSERT and the read-back of the new row share ONE transaction, so a
 // read-back failure rolls the INSERT back rather than leaving a durable task
 // the caller is told did not land. Without that, a retry after a failed
 // read-back would insert a SECOND row (tasks has no uniqueness on subject).
-func (s *Store) CreateTask(ctx context.Context, subject, brief, name, repo string) (Task, error) {
+func (s *Store) CreateTask(ctx context.Context, subject, brief, name, repo, riskClass string) (Task, error) {
 	// base is the effective derived name this task would carry: from the
 	// explicit name when one was passed, else from the subject. An explicit
 	// name is STORED (storeName = base); an auto-named task stores '' and
@@ -652,7 +664,14 @@ func (s *Store) CreateTask(ctx context.Context, subject, brief, name, repo strin
 	// task's target IS its future lane repo — so nothing new has to be read: the
 	// dashboard's projectLabel and finding_list's cross-task scope already key on
 	// it. Empty ('') stays the "unknown repo" value it was before this feature.
-	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (subject, brief, name, repo_path) VALUES (?, ?, ?, ?)`, subject, brief, storeName, repo)
+	//
+	// risk_class rides the same INSERT (task 145). Naming the column here rather
+	// than letting it default is what makes a classification survive the create;
+	// '' is the column's own default, so an unclassed create writes exactly the
+	// value the migration would have given it.
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO tasks (subject, brief, name, repo_path, risk_class) VALUES (?, ?, ?, ?, ?)`,
+		subject, brief, storeName, repo, riskClass)
 	if err != nil {
 		return Task{}, err
 	}
@@ -764,14 +783,22 @@ func (s *Store) ListTasks(ctx context.Context, status string) ([]Task, error) {
 	return tasks, rows.Err()
 }
 
-// UpdateTask changes the subject, status and/or target repo of a task and bumps
-// updated_at. A nil pointer means "leave this field unchanged". repo sets the
-// repo_path column (task 113) — the same column task_start writes — so an
-// existing pending task can be tagged with its project; the caller validates and
-// canonicalises it. Returns ErrNotFound if no task has the given id. Callers
-// should validate status (IsValidStatus) first; the DB CHECK constraint is the
-// backstop.
-func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status, repo *string) (Task, error) {
+// UpdateTask changes the subject, status, target repo and/or risk class of a
+// task and bumps updated_at. A nil pointer means "leave this field unchanged".
+// repo sets the repo_path column (task 113) — the same column task_start writes
+// — so an existing pending task can be tagged with its project; the caller
+// validates and canonicalises it. Returns ErrNotFound if no task has the given
+// id. Callers should validate status (IsValidStatus) first; the DB CHECK
+// constraint is the backstop.
+//
+// riskClass is a POINTER for the same tri-state reason subject and status are,
+// and it uses all three states: nil leaves the class alone, a pointer to a named
+// class sets it, and a pointer to "" CLEARS it. The clear is load-bearing — it is
+// the escape hatch the matrix gate's refusal points at, and mago has no human
+// channel, so a mis-classified task must never be a dead end. Validated by the
+// caller against ValidRiskClasses (which excludes ""), with the column CHECK
+// (which admits it) as the backstop.
+func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status, repo, riskClass *string) (Task, error) {
 	// Column names are hard-coded (never user input); values are parameterized.
 	sets := []string{}
 	var args []any
@@ -786,6 +813,10 @@ func (s *Store) UpdateTask(ctx context.Context, id int64, subject, status, repo 
 	if repo != nil {
 		sets = append(sets, "repo_path = ?")
 		args = append(args, *repo)
+	}
+	if riskClass != nil {
+		sets = append(sets, "risk_class = ?")
+		args = append(args, *riskClass)
 	}
 	sets = append(sets, "updated_at = datetime('now')")
 
@@ -898,9 +929,10 @@ type StageEvent struct {
 
 // AdvanceStage moves a task to its next TDD stage and records the evidence in
 // stage_log, both in one transaction. It refuses a task with no open lane
-// (ErrNoLane), a closed task (ErrTaskClosed), and any move that skips the
-// plan→design→red→green(→red) order (ErrIllegalTransition). Callers validate
-// the stage NAME (IsValidStage); this enforces the ORDER.
+// (ErrNoLane), a closed task (ErrTaskClosed), any move that skips the
+// plan→design→red→green(→red) order (ErrIllegalTransition), and a design advance
+// whose evidence owes a matrix section and has none (ErrNoMatrix). Callers
+// validate the stage NAME (IsValidStage); this enforces the ORDER.
 func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string) (Task, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -908,8 +940,12 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 	}
 	defer tx.Rollback() // no-op once Commit has succeeded
 
-	var status, cur, worktree string
-	err = tx.QueryRowContext(ctx, `SELECT status, stage, worktree_path FROM tasks WHERE id = ?`, id).Scan(&status, &cur, &worktree)
+	// risk_class rides this same SELECT rather than a second read (task 145), so
+	// the gate below decides on the class as it stood at the instant the head and
+	// the stage were read — a concurrent task_update cannot land between them.
+	var status, cur, worktree, riskClass string
+	err = tx.QueryRowContext(ctx, `SELECT status, stage, worktree_path, risk_class FROM tasks WHERE id = ?`, id).
+		Scan(&status, &cur, &worktree, &riskClass)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -927,6 +963,39 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 	}
 	if stageAfter[cur] != to {
 		return Task{}, fmt.Errorf("%w: %s -> %s", ErrIllegalTransition, cur, to)
+	}
+
+	// The matrix gate (task 145): a concurrent- or destructive-classed task owes a
+	// state/interleaving-matrix SECTION in its design evidence. Task 139 shipped a
+	// design with no matrix (stage_log 523) and then spent rounds 2-5 on cells of
+	// the one matrix nobody had enumerated — every post-round-1 defect (findings
+	// 221-224) a missed cell, and when round 5's validity seat finally walked the
+	// whole thing every cell checked out immediately.
+	//
+	// Presence only, never content: the server records and gates on SHAPE, and
+	// enumerating the cells is the lead's job. See HasMatrixSection for the two
+	// accepted heading shapes and for why a bare mention does not count.
+	//
+	// AFTER the transition check, so a stage skip is still reported as a stage
+	// skip rather than sending the caller to fix the wrong thing. `to == "design"`
+	// is load-bearing and not decoration: a classed task's design→red, red→green
+	// and green→red advances carry TEST OUTPUT, which has no matrix in it and needs
+	// none — a gate that ignored `to` would deadlock every classed task at its
+	// second advance. Since to == "design" is reachable only from cur == "plan"
+	// (stageAfter), this and the pre-mortem gate below can never both fire.
+	//
+	// The class is re-read on every advance (above), never remembered from create,
+	// which is what makes the refusal's escape hatch real: task_update to 'pure'
+	// or to '' clears the obligation, and a task classified AFTER its design
+	// advance is not retroactively refused anything — the gate keys on the ADVANCE,
+	// not on a stored debt.
+	//
+	// No trigger backstops this one. SQLite has no regex, so a trigger could only
+	// encode a strictly weaker mention-test, and a DB predicate weaker than the Go
+	// one is the divergence 0026's comment names as its own defect class.
+	// ErrIllegalTransition, four lines up, is the precedent for a Go-only gate.
+	if to == "design" && RequiresMatrix(riskClass) && !HasMatrixSection(evidence) {
+		return Task{}, fmt.Errorf("%w (risk_class %q)", ErrNoMatrix, riskClass)
 	}
 
 	// The pre-mortem gate (task 142): a green→red loop-back that implements a fix

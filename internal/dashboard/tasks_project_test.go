@@ -26,7 +26,7 @@ func TestTasksPendingWithRepoShowsProject(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	// A single PENDING task carrying its target repo — never started, so no lane.
-	if _, err := st.CreateTask(context.Background(), "phase zero residue cleanup", "", "", "/home/mario/Code/Projects/go-torrent"); err != nil {
+	if _, err := st.CreateTask(context.Background(), "phase zero residue cleanup", "", "", "/home/mario/Code/Projects/go-torrent", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	s := New(st)

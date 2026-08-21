@@ -49,14 +49,14 @@ func newStoreThreeStates(t *testing.T) *store.Store {
 	t.Helper()
 	st := newStoreWithLane(t) // task 1: "Dashboard me", in_progress lane
 	ctx := context.Background()
-	if _, err := st.CreateTask(ctx, pendingSubject, "", "", ""); err != nil { // task 2, pending
+	if _, err := st.CreateTask(ctx, pendingSubject, "", "", "", ""); err != nil { // task 2, pending
 		t.Fatalf("create pending task: %v", err)
 	}
-	if _, err := st.CreateTask(ctx, abandonedSubject, "", "", ""); err != nil { // task 3
+	if _, err := st.CreateTask(ctx, abandonedSubject, "", "", "", ""); err != nil { // task 3
 		t.Fatalf("create abandoned task: %v", err)
 	}
 	abandoned := "abandoned"
-	if _, err := st.UpdateTask(ctx, 3, nil, &abandoned, nil); err != nil {
+	if _, err := st.UpdateTask(ctx, 3, nil, &abandoned, nil, nil); err != nil {
 		t.Fatalf("abandon task 3: %v", err)
 	}
 	return st
@@ -156,7 +156,7 @@ func TestTasksOverviewEscapesSubject(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.CreateTask(context.Background(), `<script>alert(1)</script>`, "", "", ""); err != nil {
+	if _, err := st.CreateTask(context.Background(), `<script>alert(1)</script>`, "", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	s := New(st)
@@ -204,7 +204,7 @@ func TestTasksLinkThrough(t *testing.T) {
 func TestTasksNoDeepLinkForClosedLane(t *testing.T) {
 	st := newStoreWithLane(t) // task 1: "Dashboard me", lane started, in_progress
 	abandoned := "abandoned"
-	if _, err := st.UpdateTask(context.Background(), 1, nil, &abandoned, nil); err != nil {
+	if _, err := st.UpdateTask(context.Background(), 1, nil, &abandoned, nil, nil); err != nil {
 		t.Fatalf("abandon task 1: %v", err)
 	}
 	s := New(st)

@@ -19,9 +19,15 @@ type taskUpdateInput struct {
 	Subject *string `json:"subject,omitempty" jsonschema:"new subject (omit to leave unchanged)"`
 	Status  *string `json:"status,omitempty" jsonschema:"new status: pending|in_progress|completed|abandoned (omit to leave unchanged)"`
 	Repo    string  `json:"repo,omitempty" jsonschema:"absolute path to the task's target git repository — sets repo_path so /tasks shows its project while pending; empty/omitted leaves it unchanged"`
+	// RiskClass is a POINTER, not a plain string like Repo, because all three
+	// states are wanted here: omitted (nil) leaves the class alone, a named class
+	// sets it, and an explicit "" CLEARS it. Repo's blank-means-unchanged shape
+	// cannot express a clear at all — and here the clear is load-bearing, because
+	// it is the escape hatch the matrix gate's refusal points at.
+	RiskClass *string `json:"risk_class,omitempty" jsonschema:"new risk class: concurrent | destructive | pure — concurrent and destructive require a state/interleaving-matrix section (a heading line containing the word 'matrix') in the design evidence, pure and unset gate nothing. Pass \"\" to CLEAR a wrong classification; omit to leave unchanged"`
 }
 
-// taskUpdate changes a task's subject and/or status.
+// taskUpdate changes a task's subject, status, target repo and/or risk class.
 func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in taskUpdateInput) (*mcp.CallToolResult, any, error) {
 	// repo tags the task's target repo (repo_path) so /tasks shows its project
 	// while it is still pending (task 113); validated like task_start's repo_path
@@ -32,8 +38,12 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	if !ok {
 		return reply.Emit(reply.Fail("invalid-argument", "pass repo as an absolute path to the target git repo, or omit it", "repo must be an absolute path"))
 	}
-	if in.Subject == nil && in.Status == nil && repo == "" {
-		return reply.Emit(reply.Fail("invalid-argument", "provide subject, status and/or repo to change", "nothing to update"))
+	// The same lesson, one field later (task 145): a risk_class-only update is a
+	// legitimate change — it is the whole backfill path for the tasks that already
+	// exist — so the guard below counts it too. Missing that would make
+	// classifying an existing task impossible while every other test stayed green.
+	if in.Subject == nil && in.Status == nil && repo == "" && in.RiskClass == nil {
+		return reply.Emit(reply.Fail("invalid-argument", "provide subject, status, repo and/or risk_class to change", "nothing to update"))
 	}
 
 	// Validate + normalize the provided fields before touching the DB.
@@ -54,6 +64,18 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 			"use one of: "+strings.Join(store.ValidStatuses, ", "),
 			"unknown status: "+*in.Status,
 		))
+	}
+	// The risk class, normalized through the same validator task_create uses so
+	// the two entry points cannot disagree about what is storable. A pointer to ""
+	// survives as a pointer to "" — that is the CLEAR, and collapsing it to nil
+	// here would silently turn "clear this" into "leave it alone".
+	var riskClass *string
+	if in.RiskClass != nil {
+		rc, ok := cleanRiskClassArg(*in.RiskClass)
+		if !ok {
+			return reply.Emit(riskClassRefusal(*in.RiskClass))
+		}
+		riskClass = &rc
 	}
 
 	// The TDD gate, pre-checked here for a friendly refusal (the CHECK
@@ -129,7 +151,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	if repo != "" {
 		repoPtr = &repo
 	}
-	task, err := h.store.UpdateTask(ctx, in.TaskID, subject, in.Status, repoPtr)
+	task, err := h.store.UpdateTask(ctx, in.TaskID, subject, in.Status, repoPtr, riskClass)
 	if errors.Is(err, store.ErrNotFound) {
 		return reply.Emit(reply.NotFound(in.TaskID))
 	}
@@ -149,6 +171,11 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	// Echo the stored repo so the caller can confirm the project /tasks will show.
 	if task.RepoPath != "" {
 		env["repo_path"] = task.RepoPath
+	}
+	// And the stored class, so a set is confirmable — and, by its ABSENCE, so is a
+	// clear: an unset task carries no risk_class key at all, here as everywhere.
+	if task.RiskClass != "" {
+		env["risk_class"] = task.RiskClass
 	}
 	return reply.Emit(reply.OK("updated", env))
 }

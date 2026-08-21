@@ -53,6 +53,15 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 			"status":  t.Status,
 			"stage":   t.Stage,
 		}
+		// The risk class rides the LEAN row: it is one short word, and which tasks
+		// are concurrent or destructive is exactly what a lead scanning the list
+		// wants to see. Not behind `lane` — a class is independent of whether a lane
+		// was ever opened — and omitted when unset, so an unclassed task's row costs
+		// precisely what it cost before this field existed, which is what keeps the
+		// budget note above true for the hundred-plus tasks already in the store.
+		if t.RiskClass != "" {
+			item["risk_class"] = t.RiskClass
+		}
 		if in.Lane && t.LaneOpen() {
 			item["branch"] = t.Branch
 			item["worktree_path"] = t.WorktreePath

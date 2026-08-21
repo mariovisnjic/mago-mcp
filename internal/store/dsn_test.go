@@ -384,7 +384,7 @@ func TestOpenRefusesDSNShapedPath(t *testing.T) {
 				t.Cleanup(func() { st.Close() })
 
 				// It is a working store, not just an opened handle.
-				if _, err := st.CreateTask(context.Background(), "accepted path", "", "", ""); err != nil {
+				if _, err := st.CreateTask(context.Background(), "accepted path", "", "", "", ""); err != nil {
 					t.Fatalf("CreateTask on %q: %v", path, err)
 				}
 

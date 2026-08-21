@@ -45,6 +45,19 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 		return reply.Emit(reply.Fail("no-lane", "open a lane with task_start first — it returns the worktree command and the clickable dashboard link, the enforced first step of every task", err.Error()))
 	case errors.Is(err, store.ErrIllegalTransition):
 		return reply.Emit(reply.Fail("illegal-transition", "the order is plan → design (investigation) → red (failing tests) → green (passing tests) → red (next cycle)", err.Error()))
+	case errors.Is(err, store.ErrNoMatrix):
+		return reply.Emit(reply.Fail("no-matrix",
+			"this task is classed concurrent or destructive, so its design evidence owes a "+
+				"state/interleaving-MATRIX section: enumerate the interacting states as cells, before any code "+
+				"exists. Task 139 shipped a design with no matrix and then spent four review rounds on cells "+
+				"nobody had listed — and when a checker finally walked the whole matrix, every cell checked out "+
+				"at once. Add a heading LINE containing the word \"matrix\" — an ATX heading (\"## State "+
+				"matrix\", \"### winner × loser × shutdown-latch matrix\") or a label line ending in "+
+				"\"matrix\"/\"MATRIX:\" — then task_advance again. A mention inside a sentence does not count. "+
+				"The server checks only that the heading is THERE; enumerating the cells is yours. "+
+				"If the classification was wrong: task_update(task_id=N, risk_class=\"pure\") records that the "+
+				"question was asked and answered, and risk_class=\"\" clears it altogether.",
+			err.Error()))
 	case errors.Is(err, store.ErrNoPremortem):
 		return reply.Emit(reply.Fail("no-premortem",
 			"the last review round closed 'revise', so this loop-back implements a fix nobody has attacked yet. "+

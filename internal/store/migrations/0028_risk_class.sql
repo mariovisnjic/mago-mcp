@@ -1,0 +1,61 @@
+-- 0028_risk_class: an optional RISK CLASS on a task, and (in Go) the
+-- state/interleaving-matrix section a concurrent- or destructive-classed task
+-- owes at its design advance. (Task 145.)
+--
+-- The motivating record is task 139 (go-torrent, both concurrent AND
+-- destructive), five review rounds. Its design evidence (stage_log 523) never
+-- says "matrix", and rounds 2-5 were each ONE MISSED CELL of the same
+-- winner-intent x loser-intent x shutdown-latch matrix:
+--   221 loser-intent x winner-intent  ("files were not deleted" while the winner deletes them)
+--   222 shutdown-latch x return-point (refusal returned after <-h.done)
+--   223 shutdown-latch x mark-state   (refusal strands the deleting mark)
+--   224 post-latch ask x pre-latch claimed winner
+-- When round 5's validity seat finally walked the whole matrix, every cell
+-- checked out immediately. The first mention of a matrix anywhere on the task is
+-- stage_log 530 -- round FOUR, in running prose. Nothing in the protocol forced
+-- the walk at design time, which is what this column buys.
+--
+-- PURELY ADDITIVE: one ALTER TABLE ADD COLUMN. No rebuild, no backfill, no
+-- trigger. None of 0005's rebuild hazards apply and tasks keeps its FIVE
+-- triggers -- tasks_review_gate (0004, recreated verbatim by 0005),
+-- tasks_stage_needs_lane (0007), tasks_completion_drift_gate (0013),
+-- tasks_completion_verify_gate (0019), tasks_red_needs_premortem (0026).
+-- 0020_findings.sql:35-38 says "four"; that comment predates 0026.
+-- 0010_name.sql:9 and 0020_findings.sql:47 are the precedents for adding a
+-- column to a populated tasks with no rebuild.
+--
+-- Existing rows read '' (unset) and are UNGATED. Unlike 0026, this migration is
+-- additive in BEHAVIOUR as well as in schema: no in-flight task is retroactively
+-- asked for anything, because nothing is classified until someone classifies it.
+--
+-- NOT NULL DEFAULT '' rather than nullable, per 0020_findings.sql:44-46:
+-- "unknown" stays ONE value instead of two (NULL and ''), which a
+-- `WHERE risk_class = ?` would otherwise disagree about.
+--
+-- '' IS in the CHECK and is deliberately NOT in store.ValidRiskClasses. The
+-- column must admit it -- it is the default every pre-0028 row takes, so a CHECK
+-- without it would make this very statement unappliable -- while the Go mirror
+-- must not offer it, because '' is the ABSENCE of a class, not a fourth choice.
+-- The tools layer handles it explicitly as omit (task_create) / clear
+-- (task_update). Stated at both ends: see store/riskclass.go.
+--
+-- 'pure' gates nothing, and is still worth storing: it is a RECORDED statement
+-- that the classification was considered and answered, which is the difference
+-- between "not risky" and "nobody asked".
+--
+-- NO TRIGGER BACKSTOP, unlike 0007's lane gate and 0026's pre-mortem gate. The
+-- gate is a regex over the evidence TEXT, and SQLite has no regex, no line
+-- anchors and no word boundaries: a trigger could only encode
+-- `NEW.evidence NOT LIKE '%matrix%'`, which a passing MENTION satisfies --
+-- measured, task 139's stage_log 530 contains "the untested quadrant of the
+-- intent matrix" in prose. A DB predicate WEAKER than the Go one is the
+-- divergence 0026_premortem.sql:29-34 names as a defect class in its own right.
+-- The in-function precedent for a Go-only gate is ErrIllegalTransition
+-- (store.go): the TDD ORDER has never had a trigger either.
+--
+-- FOR THE NEXT AUTHOR WHO REBUILDS tasks (the 0003/0005 shape): carry this CHECK
+-- across verbatim, the way 0005 had to recreate 0004's trigger. DROP TABLE drops
+-- a table's CHECKs with it, silently.
+
+ALTER TABLE tasks ADD COLUMN risk_class TEXT NOT NULL DEFAULT ''
+    CHECK (risk_class IN ('', 'concurrent', 'destructive', 'pure'));

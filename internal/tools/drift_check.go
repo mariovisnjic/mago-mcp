@@ -51,9 +51,38 @@ func (h *handlers) driftCheck(ctx context.Context, _ *mcp.CallToolRequest, in dr
 	if verdict == "fail" {
 		next = "drift fail — fix the drift (a fresh red→green cycle if code changes), then re-run drift_check"
 	}
-	return reply.Emit(reply.OK(next, reply.Envelope{
+	// The risk-classed clause (task 145). DERIVED from the store rather than
+	// remembered, on task_advance's precedent (its green branch derives `shipped`
+	// the same way): deriving it means the hint can never lie about a class that
+	// changed after the task was created. A derivation error degrades the reply —
+	// the drift check itself already landed — so the hint falls back to the plain
+	// one and the error surfaces in `issues` instead of being swallowed.
+	//
+	// Task 139's ROUND-1 drift check passed with "Test fidelity: assertions are
+	// behavioral … No drift" while a test PINNED the safety-contradicting behaviour
+	// that became finding 215 (empty root → nil though a marked folder existed;
+	// remove_files_test.go:132-148). Round 2's report then had to say that test
+	// "now pins the honest side". The question below is the one that would have
+	// caught it, and it is asked only of the tasks whose brief has safety clauses
+	// to contradict — an unclassed task's hint is unchanged, byte for byte.
+	var issues []string
+	task, terr := h.store.GetTask(ctx, in.TaskID)
+	switch {
+	case terr != nil:
+		issues = append(issues, terr.Error())
+	case store.RequiresMatrix(task.RiskClass):
+		next += ". This task is classed " + task.RiskClass + ", so the check also asks: does any TEST " +
+			"PIN a behaviour that CONTRADICTS the brief's safety clauses? A test asserting today's wrong " +
+			"answer reads as coverage and sails through a drift check that only counts criteria"
+	}
+
+	env := reply.Envelope{
 		"task_id":      in.TaskID,
 		"verdict":      verdict,
 		"stage_log_id": dc.StageLogID,
-	}))
+	}
+	if len(issues) > 0 {
+		env["issues"] = issues
+	}
+	return reply.Emit(reply.OK(next, env))
 }

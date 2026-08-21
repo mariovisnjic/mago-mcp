@@ -261,6 +261,13 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		out["repo_path"] = task.RepoPath
 		out["watch_command"] = watchCommand(task.WorktreePath)
 	}
+	// The risk class, in a block of its OWN and not the lane block above: a class
+	// is set at task_create or task_update and is independent of whether a lane
+	// was ever opened, so a pending unstarted task must still report it. Omitted
+	// when unset, which is every task written before migration 0028.
+	if task.RiskClass != "" {
+		out["risk_class"] = task.RiskClass
+	}
 
 	// The anchors, all from ONE store snapshot (store.ReadAnchors), each computed
 	// by the in-transaction helper the gates themselves use. They are returned

@@ -286,8 +286,9 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.ping)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "task_create",
-		Description: "Create a new task (status 'pending'). Pass the initial ask or ticket text as 'brief' — the coverage checker reviews the implementation against it at close.",
+		Name: "task_create",
+		Description: "Create a new task (status 'pending'). Pass the initial ask or ticket text as 'brief' — the coverage checker reviews the implementation against it at close. " +
+			"Optional risk_class: concurrent | destructive | pure (omit for unset). concurrent or destructive makes task_advance(to_stage='design') REQUIRE a state/interleaving-matrix section in the evidence — recognized dumbly as a heading LINE containing the word \"matrix\": either an ATX heading (\"## State matrix\", \"### winner × loser × shutdown-latch matrix\") or a label line ending in \"matrix\" or \"MATRIX:\", case-insensitive. A mention inside a sentence does not count. The server checks the heading is THERE, never what is under it — enumerating the cells is yours. pure and unset gate nothing; pure is worth setting anyway, because it records that the question was asked and answered.",
 	}, h.taskCreate)
 
 	// The one tool whose description and InputSchema are both composed in its own
@@ -309,8 +310,9 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.taskList)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "task_update",
-		Description: "Update a task's subject and/or status by id. Omitted fields are left unchanged. Completing a task requires stage 'green' plus a shipped review round — see task_advance and review_close.",
+		Name: "task_update",
+		Description: "Update a task's subject, status, target repo and/or risk_class by id. Omitted fields are left unchanged. Completing a task requires stage 'green' plus a shipped review round — see task_advance and review_close. " +
+			"risk_class is concurrent | destructive | pure, and it is also the BACKFILL path for tasks created before they were classified: concurrent or destructive makes task_advance(to_stage='design') require a matrix section — a heading LINE containing the word \"matrix\" (an ATX heading, or a label line ending in \"matrix\"/\"MATRIX:\"). Pass risk_class=\"\" to CLEAR a wrong classification; a class-only update is a real update, not \"nothing to update\".",
 	}, h.taskUpdate)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -336,8 +338,9 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.dispatchList)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "task_advance",
-		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round. The green → red loop-back that follows a review_close(revise) is additionally gated on a pre-mortem for THAT round (premortem_record) — the fix the review asked for gets attacked as a sketch before it is implemented. One pre-mortem per revise: a second revise opens a new round and owes its own, even though no stage move separates them.",
+		Name: "task_advance",
+		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round. The green → red loop-back that follows a review_close(revise) is additionally gated on a pre-mortem for THAT round (premortem_record) — the fix the review asked for gets attacked as a sketch before it is implemented. One pre-mortem per revise: a second revise opens a new round and owes its own, even though no stage move separates them. " +
+			"A task classed concurrent or destructive (risk_class, set at task_create/task_update) additionally owes a state/interleaving-MATRIX section in its DESIGN evidence — a heading LINE containing the word \"matrix\": an ATX heading (\"## State matrix\", \"### winner × loser × shutdown-latch matrix\") or a label line ending in \"matrix\"/\"MATRIX:\", case-insensitive; a mention inside a sentence does not count. Only the design advance is gated — red/green evidence is test output and owes no matrix. The server checks the heading exists, never the cells. Task 139 shipped a design with no matrix and paid four review rounds for cells nobody had listed.",
 	}, h.taskAdvance)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -352,8 +355,9 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.premortemRecord)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "drift_check",
-		Description: "Record the cheap post-green drift check (criteria coverage vs the brief, scope, test fidelity) at the current stage head. A pass unlocks review_report; a re-run at the same head supersedes.",
+		Name: "drift_check",
+		Description: "Record the cheap post-green drift check (criteria coverage vs the brief, scope, test fidelity) at the current stage head. A pass unlocks review_report; a re-run at the same head supersedes. " +
+			"On a task classed concurrent or destructive the checklist gains one question, and the reply's `next` repeats it: does any TEST PIN a behaviour that CONTRADICTS the brief's safety clauses? A test asserting today's wrong answer reads as coverage and sails through a check that only counts criteria — task 139's round-1 drift pass did exactly that, and the next round paid a full four-seat panel to find it.",
 	}, h.driftCheck)
 
 	mcp.AddTool(server, &mcp.Tool{

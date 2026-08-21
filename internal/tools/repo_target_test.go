@@ -88,7 +88,7 @@ func TestTaskCreateRejectsRelativeRepo(t *testing.T) {
 // (the old "nothing to update" guard only knew subject/status).
 func TestTaskUpdateSetsRepoOnly(t *testing.T) {
 	h, ctx := newRepoHandlers(t)
-	if _, err := h.store.CreateTask(ctx, "tag me", "", "", ""); err != nil {
+	if _, err := h.store.CreateTask(ctx, "tag me", "", "", "", ""); err != nil {
 		t.Fatalf("seed task: %v", err)
 	}
 	res, _, err := h.taskUpdate(ctx, nil, taskUpdateInput{TaskID: 1, Repo: "/home/mario/Code/Projects/mago-mcp/."})
@@ -113,7 +113,7 @@ func TestTaskUpdateSetsRepoOnly(t *testing.T) {
 // task_update refuses a relative repo (criterion: relative-path rejection).
 func TestTaskUpdateRejectsRelativeRepo(t *testing.T) {
 	h, ctx := newRepoHandlers(t)
-	if _, err := h.store.CreateTask(ctx, "tag me", "", "", ""); err != nil {
+	if _, err := h.store.CreateTask(ctx, "tag me", "", "", "", ""); err != nil {
 		t.Fatalf("seed task: %v", err)
 	}
 	res, _, err := h.taskUpdate(ctx, nil, taskUpdateInput{TaskID: 1, Repo: "relative/path"})
@@ -131,7 +131,7 @@ func TestTaskUpdateRejectsRelativeRepo(t *testing.T) {
 // guard: the repo must actually be stored for this to be the intended case.
 func TestTaskListNoLaneFieldsForPendingWithRepo(t *testing.T) {
 	h, ctx := newRepoHandlers(t)
-	if _, err := h.store.CreateTask(ctx, "pending with repo", "", "", "/home/mario/Code/Projects/go-torrent"); err != nil {
+	if _, err := h.store.CreateTask(ctx, "pending with repo", "", "", "/home/mario/Code/Projects/go-torrent", ""); err != nil {
 		t.Fatalf("seed task: %v", err)
 	}
 	task, err := h.store.GetTask(ctx, 1)

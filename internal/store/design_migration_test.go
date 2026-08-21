@@ -95,7 +95,7 @@ func TestDesignMigrationGrandfathersExistingData(t *testing.T) {
 	}
 
 	// The new stage is live: a fresh task moves plan -> design.
-	fresh, err := st.CreateTask(ctx, "post-migration", "", "", "")
+	fresh, err := st.CreateTask(ctx, "post-migration", "", "", "", "")
 	if err != nil {
 		t.Fatalf("create fresh task: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestDesignMigrationGrandfathersExistingData(t *testing.T) {
 		t.Fatalf("record verify on migrated task: %v", err)
 	}
 	status := "completed"
-	if _, err := st.UpdateTask(ctx, 2, nil, &status, nil); err == nil || !strings.Contains(err.Error(), "review gate") {
+	if _, err := st.UpdateTask(ctx, 2, nil, &status, nil, nil); err == nil || !strings.Contains(err.Error(), "review gate") {
 		t.Errorf("completion without a ship after migration: err = %v, want the review-gate refusal", err)
 	}
 }

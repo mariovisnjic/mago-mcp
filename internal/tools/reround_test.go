@@ -36,7 +36,7 @@ func twoPriorRevises(t *testing.T) (*handlers, context.Context) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 
-	if _, err := st.CreateTask(ctx, "cap me", "", "", ""); err != nil {
+	if _, err := st.CreateTask(ctx, "cap me", "", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	if _, err := st.StartLane(ctx, 1, "mago/1-lane", "/tmp/lane-1", ""); err != nil {
