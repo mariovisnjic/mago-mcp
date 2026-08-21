@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 // This file is task_read's MANIFEST projection: for every history, the same
@@ -182,9 +183,14 @@ func (s *Store) VerifyLogManifest(ctx context.Context, id int64) ([]VerifyRunMan
 // they ARE the shape — what the declaration means for the round — and they are
 // short.
 type ReviewScopeManifest struct {
-	Class                string   `json:"class"`
-	Roster               []string `json:"roster"`
-	Why                  string   `json:"why"`
+	Class  string   `json:"class"`
+	Roster []string `json:"roster"`
+	Why    string   `json:"why"`
+	// OptionalRoster mirrors the verbatim shape (task 146): short like Roster,
+	// so it stays — only bodies project to byte counts. omitempty on BOTH
+	// shapes, so an untagged row drops the key on each side alike and the
+	// verbatim/manifest key parity holds row by row.
+	OptionalRoster       []string `json:"optional_roster,omitempty"`
 	DeclaredBytes        int      `json:"declared_bytes"`
 	NameStatusBytes      int      `json:"name_status_bytes"`
 	DeltaBytes           int      `json:"delta_bytes"`
@@ -200,7 +206,7 @@ type ReviewScopeManifest struct {
 // table.
 func (s *Store) ScopeLogManifest(ctx context.Context, id int64) ([]ReviewScopeManifest, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT s.id, s.class, s.why, LENGTH(CAST(s.declared AS BLOB)), LENGTH(CAST(s.name_status AS BLOB)),
+		SELECT s.id, s.class, s.why, s.optional_roster, LENGTH(CAST(s.declared AS BLOB)), LENGTH(CAST(s.name_status AS BLOB)),
 		       LENGTH(CAST(s.delta AS BLOB)), LENGTH(CAST(s.delta_name_status AS BLOB)), s.round,
 		       s.stage_log_id, s.created_at
 		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, id)
@@ -214,11 +220,13 @@ func (s *Store) ScopeLogManifest(ctx context.Context, id int64) ([]ReviewScopeMa
 	for rows.Next() {
 		var sc ReviewScopeManifest
 		var scopeID int64
-		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &sc.DeclaredBytes, &sc.NameStatusBytes,
+		var optional string
+		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &optional, &sc.DeclaredBytes, &sc.NameStatusBytes,
 			&sc.DeltaBytes, &sc.DeltaNameStatusBytes, &sc.Round,
 			&sc.StageLogID, &sc.CreatedAt); err != nil {
 			return nil, err
 		}
+		sc.OptionalRoster = strings.Fields(optional)
 		scopes = append(scopes, sc)
 		ids = append(ids, scopeID)
 	}

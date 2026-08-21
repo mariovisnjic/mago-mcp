@@ -181,7 +181,7 @@ func TestRecordScopeCarriesForwardFailedSeat(t *testing.T) {
 	ctx := context.Background()
 	// Empty delta -> falls back to the cumulative's class (small); coverage
 	// still carries forward from its round-1 fail.
-	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "")
+	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("record round-2 scope: %v", err)
 	}
@@ -199,7 +199,7 @@ func TestRecordScopeCarriesForwardFailedSeat(t *testing.T) {
 func TestRecordScopeAllPassRoundDoesNotWiden(t *testing.T) {
 	st := revisedRound(t) // round 1 all-pass, closed revise
 	ctx := context.Background()
-	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "")
+	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("record round-2 scope: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestScopeTriggerHonorsCarriedForwardRoster(t *testing.T) {
 	st := revisedRoundCoverageFailed(t)
 	ctx := context.Background()
 
-	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "")
+	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("record round-2 scope: %v", err)
 	}

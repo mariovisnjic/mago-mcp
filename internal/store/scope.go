@@ -22,6 +22,18 @@ type ReviewScope struct {
 	Class  string   `json:"class"`
 	Roster []string `json:"roster"`
 	Why    string   `json:"why"`
+	// OptionalRoster is the round's OPTIONAL tier (task 146): size-roster seats
+	// that passed the previous round with this round's delta inside the file set
+	// they cleared. Only the DEMAND is lifted — running one is always allowed,
+	// its report records and voids a stale consolidation like any other — and
+	// review_scope_checkers keeps storing the required set alone, so every gate
+	// reads one table (0030's header states the invariant).
+	OptionalRoster []string `json:"optional_roster,omitempty"`
+	// RiskClass rides the RecordScope reply ONLY (RosterWhy's rule): the task's
+	// class, read in the same transaction, so the tool can advise a
+	// concurrent/destructive lead that force_full_roster exists. Never
+	// serialized — it is a tasks column, not a scope-row fact.
+	RiskClass string `json:"-"`
 	// RosterWhy is the per-seat reason behind the roster — "coverage: failed
 	// round 1", the size clause for a size-derived seat — so a lead can tell a
 	// correct roster from a coincidentally-correct one (criterion 12). It rides
@@ -159,9 +171,8 @@ func isDocsPath(p string) bool {
 // for audit.
 //
 // The classification is pure and deterministic — same declaration, same roster.
-func classifyDiff(numstat, nameStatus string) (class string, roster []string, why string, paths map[string]bool, err error) {
+func classifyDiff(numstat, nameStatus string) (class string, roster []string, why string, paths map[string]bool, binaries int, err error) {
 	files, lines, added := 0, 0, 0
-	binaries := 0
 	allDocs := true
 	// Per-path facts for the name_status cross-check: removed counts for the
 	// "an A file removed nothing" rule (binaries are skipped — their counts
@@ -176,21 +187,21 @@ func classifyDiff(numstat, nameStatus string) (class string, roster []string, wh
 		}
 		parts := strings.Split(line, "\t")
 		if len(parts) != 3 || strings.TrimSpace(parts[2]) == "" {
-			return "", nil, "", nil, fmt.Errorf("%w: %q is not an added\\tremoved\\tpath line", ErrBadNumstat, line)
+			return "", nil, "", nil, 0, fmt.Errorf("%w: %q is not an added\\tremoved\\tpath line", ErrBadNumstat, line)
 		}
 		// Git's rename syntax ("old => new", "dir/{old => new}/file") is not
 		// a path, and classifying it would let the old prefix speak for the
 		// new file (the round-1 finding). Declare with --no-renames instead,
 		// which lists a rename as a plain delete + add.
 		if strings.Contains(parts[2], " => ") {
-			return "", nil, "", nil, fmt.Errorf("%w: %q is a rename line — re-run as 'git diff --numstat --no-renames'", ErrBadNumstat, line)
+			return "", nil, "", nil, 0, fmt.Errorf("%w: %q is a rename line — re-run as 'git diff --numstat --no-renames'", ErrBadNumstat, line)
 		}
 		// A path declared twice is a garbled paste (a double-paste, a
 		// concatenation of two runs) — refuse, never classify: the maps
 		// collapse last-wins, and a last line that removes nothing would
 		// defeat the "an A file removed nothing" cross-check below.
 		if _, dup := removedByPath[parts[2]]; dup || binaryByPath[parts[2]] {
-			return "", nil, "", nil, fmt.Errorf("%w: %q declared twice — re-paste a single 'git diff --numstat --no-renames' run", ErrBadNumstat, parts[2])
+			return "", nil, "", nil, 0, fmt.Errorf("%w: %q declared twice — re-paste a single 'git diff --numstat --no-renames' run", ErrBadNumstat, parts[2])
 		}
 		files++
 		paths[parts[2]] = true
@@ -205,37 +216,37 @@ func classifyDiff(numstat, nameStatus string) (class string, roster []string, wh
 		a, err1 := strconv.Atoi(parts[0])
 		removed, err2 := strconv.Atoi(parts[1])
 		if err1 != nil || err2 != nil || a < 0 || removed < 0 {
-			return "", nil, "", nil, fmt.Errorf("%w: %q has non-numeric counts", ErrBadNumstat, line)
+			return "", nil, "", nil, 0, fmt.Errorf("%w: %q has non-numeric counts", ErrBadNumstat, line)
 		}
 		lines += a + removed
 		added += a
 		removedByPath[parts[2]] = removed
 	}
 	if files == 0 {
-		return "", nil, "", nil, fmt.Errorf("%w: no files declared", ErrBadNumstat)
+		return "", nil, "", nil, 0, fmt.Errorf("%w: no files declared", ErrBadNumstat)
 	}
 
 	declared, allAdds, err := crossCheckNameStatus(nameStatus, removedByPath, binaryByPath)
 	if err != nil {
-		return "", nil, "", nil, err
+		return "", nil, "", nil, 0, err
 	}
 
 	switch {
 	case allDocs && binaries == 0:
 		return "docs-only", []string{"coverage"},
-			fmt.Sprintf("all %d path(s) are docs — no code surface; coverage judges the text against the brief", files), paths, nil
+			fmt.Sprintf("all %d path(s) are docs — no code surface; coverage judges the text against the brief", files), paths, binaries, nil
 	case binaries > 0:
 		return "full", append([]string{}, ValidCheckers...),
-			fmt.Sprintf("%d binary file(s) in the diff — size unknowable from numstat, conservative full roster", binaries), paths, nil
+			fmt.Sprintf("%d binary file(s) in the diff — size unknowable from numstat, conservative full roster", binaries), paths, binaries, nil
 	case files <= smallMaxFiles && lines <= smallMaxLines:
 		return "small", []string{"security", "validity", "refuter"},
-			fmt.Sprintf("%d file(s), %d changed line(s) — coverage was already screened by the drift check; security never drops for code; the refuter red-teams every code diff", files, lines), paths, nil
+			fmt.Sprintf("%d file(s), %d changed line(s) — coverage was already screened by the drift check; security never drops for code; the refuter red-teams every code diff", files, lines), paths, binaries, nil
 	case declared && allAdds && files <= leafMaxFiles && added <= leafMaxLines:
 		return "leaf", []string{"validity", "coverage", "refuter"},
-			fmt.Sprintf("%d added file(s), %d added line(s), additions-only — leaf roster: no existing file touched, validity judges the new code, coverage matches it to the brief; the refuter red-teams every code diff", files, added), paths, nil
+			fmt.Sprintf("%d added file(s), %d added line(s), additions-only — leaf roster: no existing file touched, validity judges the new code, coverage matches it to the brief; the refuter red-teams every code diff", files, added), paths, binaries, nil
 	default:
 		return "full", append([]string{}, ValidCheckers...),
-			fmt.Sprintf("%d file(s), %d changed line(s) — full roster", files, lines), paths, nil
+			fmt.Sprintf("%d file(s), %d changed line(s) — full roster", files, lines), paths, binaries, nil
 	}
 }
 
@@ -261,33 +272,68 @@ func classifyDiff(numstat, nameStatus string) (class string, roster []string, wh
 // a narrowing bug silently skips a checker seat, the worst failure this
 // codebase can have.
 func DeriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string, round int, carrySeats []string) (class string, roster []string, why string, err error) {
-	class, roster, why, _, err = deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus, round, carrySeats)
+	class, roster, _, why, _, err = deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus, round, carrySeats, optionalInputs{})
 	return class, roster, why, err
 }
 
-// deriveScope is DeriveScope's worker: it additionally returns the per-seat
-// roster reasons for the RecordScope reply. Pure and DB-free — the round and the
-// carry-forward set are computed by RecordScope and passed in.
-func deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string, round int, carrySeats []string) (class string, roster []string, why string, rosterWhy map[string]string, err error) {
+// ScopeOptions are the caller's declarations beside the diff pastes — the
+// RoundMeta precedent: a struct named at every call site rather than a fifth
+// adjacent positional argument.
+type ScopeOptions struct {
+	// ForceFullRoster suppresses the OPTIONAL tier for this declaration: every
+	// seat the size class and carry-forward derive stays required. It changes
+	// the tiering only, never the size derivation — the escape hatch a
+	// destructive-risk task's lead reaches for.
+	ForceFullRoster bool
+}
+
+// optionalInputs is the round-history evidence the optional tier derives from,
+// computed by RecordScope inside its transaction (like the carry-forward set)
+// and passed into the pure worker. The zero value means "no evidence": no seat
+// goes optional, which is the fail-safe and what DeriveScope's pure callers get.
+type optionalInputs struct {
+	// prevPassSeats holds the seats with an operative round-(N-1) PASS — the
+	// carriedSeats query with the opposite verdict, pinned to the same prior
+	// decision head.
+	prevPassSeats map[string]bool
+	// prevPaths is the cleared surface: the path set of the previous round's
+	// operative scope declaration. nil means no prior declaration (the round ran
+	// the undeclared fallback), under which nothing is provably cleared.
+	prevPaths map[string]bool
+	// force mirrors ScopeOptions.ForceFullRoster.
+	force bool
+}
+
+// deriveScope is DeriveScope's worker: it additionally returns the optional
+// tier and the per-seat roster reasons for the RecordScope reply. Pure and
+// DB-free — the round, the carry-forward set and the optional evidence are
+// computed by RecordScope and passed in.
+func deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string, round int, carrySeats []string, opt optionalInputs) (class string, roster, optionalRoster []string, why string, rosterWhy map[string]string, err error) {
 	// The cumulative always classifies — it is the always-present declaration,
 	// and a parse failure here is the same ErrBadNumstat / ErrBadNameStatus as
 	// before, surfaced before any delta work.
-	cumClass, cumRoster, cumWhy, cumPaths, err := classifyDiff(cumNumstat, cumNameStatus)
+	cumClass, cumRoster, cumWhy, cumPaths, _, err := classifyDiff(cumNumstat, cumNameStatus)
 	if err != nil {
-		return "", nil, "", nil, err
+		return "", nil, nil, "", nil, err
 	}
 
 	// Pick the diff the roster derives from — the fail-safe table. Only ever
 	// narrows on a delta proven to be a subset of the cumulative; every other
-	// branch holds or widens.
+	// branch holds or widens. The optional tier keys on the same proof: only a
+	// TRUSTED delta (parsed, subset) carries its paths forward, so the
+	// delta-mismatch fail-safe suppresses optionality along with the narrowing.
 	sizeClass, sizeRoster, sizeWhy := cumClass, cumRoster, cumWhy
+	var deltaPaths map[string]bool
+	deltaBinaries := 0
+	deltaTrusted := false
 	if round >= 2 && strings.TrimSpace(deltaNumstat) != "" {
-		dClass, dRoster, dWhy, dPaths, derr := classifyDiff(deltaNumstat, deltaNameStatus)
+		dClass, dRoster, dWhy, dPaths, dBinaries, derr := classifyDiff(deltaNumstat, deltaNameStatus)
 		if derr != nil {
-			return "", nil, "", nil, deltaErr(derr)
+			return "", nil, nil, "", nil, deltaErr(derr)
 		}
 		if subsetPaths(dPaths, cumPaths) {
 			sizeClass, sizeRoster, sizeWhy = dClass, dRoster, dWhy
+			deltaPaths, deltaBinaries, deltaTrusted = dPaths, dBinaries, true
 		} else {
 			sizeClass = "full"
 			sizeRoster = append([]string{}, ValidCheckers...)
@@ -295,16 +341,63 @@ func deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string
 		}
 	}
 
-	roster, rosterWhy, why = composeRoster(sizeRoster, sizeWhy, carrySeats, round)
-	return sizeClass, roster, why, rosterWhy, nil
+	optionalSet := optionalSeats(sizeRoster, deltaPaths, deltaBinaries, deltaTrusted, carrySeats, opt)
+	roster, optionalRoster, rosterWhy, why = composeRoster(sizeRoster, sizeWhy, carrySeats, optionalSet, round)
+	return sizeClass, roster, optionalRoster, why, rosterWhy, nil
 }
 
-// composeRoster unions the carry-forward seats onto the size-derived roster —
-// only ever WIDENING — orders the result by ValidCheckers, and composes both the
-// human `why` (the size clause first, so the existing substring contract holds,
-// then a "<seat>: failed round N" clause per carried seat) and the structured
-// per-seat RosterWhy.
-func composeRoster(sizeRoster []string, sizeWhy string, carrySeats []string, round int) (roster []string, rosterWhy map[string]string, why string) {
+// optionalSeats applies the eligibility rules (task 146) and returns the
+// size-roster seats whose DEMAND is lifted this round. Every rule is a proof
+// requirement, and any missing proof fails toward required — the same direction
+// every other branch in this file falls:
+//
+//   - the delta must be TRUSTED (declared, parsed, subset of the cumulative);
+//   - the caller must not have forced the full roster;
+//   - a previous-round declaration must exist (prevPaths nil means the round
+//     ran the undeclared fallback — nothing is provably cleared);
+//   - the delta must carry no binary (its size is unknowable from numstat, so
+//     nothing about it is provably within any surface);
+//   - the delta's paths must all lie inside the cleared set;
+//   - the seat itself must hold an operative previous-round PASS and must not
+//     be carried forward as failed (the carry always wins).
+//
+// The never-empty floor: when every size seat would go optional and nothing is
+// carried, the last ValidCheckers-ordered size seat stays required — the
+// refuter on a code class, coverage on docs-only — because a zero-seat round
+// would consolidate over an empty pile and close over nothing, the extreme form
+// of the narrowing this file names as its worst failure.
+func optionalSeats(sizeRoster []string, deltaPaths map[string]bool, deltaBinaries int, deltaTrusted bool, carrySeats []string, opt optionalInputs) map[string]bool {
+	if !deltaTrusted || opt.force || opt.prevPaths == nil || deltaBinaries > 0 || !subsetPaths(deltaPaths, opt.prevPaths) {
+		return nil
+	}
+	carried := map[string]bool{}
+	for _, c := range carrySeats {
+		carried[c] = true
+	}
+	optional := map[string]bool{}
+	for _, c := range sizeRoster {
+		if opt.prevPassSeats[c] && !carried[c] {
+			optional[c] = true
+		}
+	}
+	if len(optional) == len(sizeRoster) && len(carrySeats) == 0 {
+		floor := ""
+		for _, c := range ValidCheckers {
+			if optional[c] {
+				floor = c
+			}
+		}
+		delete(optional, floor)
+	}
+	return optional
+}
+
+// composeRoster splits the size-derived seats into the required roster (unioned
+// with the carry-forward, which only ever WIDENS) and the optional tier, orders
+// both by ValidCheckers, and composes the human `why` (the size clause first,
+// so the existing substring contract holds, then a per-seat clause for each
+// carried and each optional seat) alongside the structured per-seat RosterWhy.
+func composeRoster(sizeRoster []string, sizeWhy string, carrySeats []string, optionalSet map[string]bool, round int) (roster, optionalRoster []string, rosterWhy map[string]string, why string) {
 	member := map[string]bool{}
 	for _, c := range sizeRoster {
 		member[c] = true
@@ -317,22 +410,30 @@ func composeRoster(sizeRoster []string, sizeWhy string, carrySeats []string, rou
 
 	rosterWhy = map[string]string{}
 	roster = []string{}
+	optionalRoster = []string{}
 	whyParts := []string{sizeWhy}
 	prev := round - 1
 	for _, c := range ValidCheckers {
 		if !member[c] {
 			continue
 		}
-		roster = append(roster, c)
-		if carried[c] {
+		switch {
+		case carried[c]:
+			roster = append(roster, c)
 			reason := fmt.Sprintf("%s: failed round %d", c, prev)
 			rosterWhy[c] = reason
 			whyParts = append(whyParts, reason)
-		} else {
+		case optionalSet[c]:
+			optionalRoster = append(optionalRoster, c)
+			reason := fmt.Sprintf("%s: passed round %d; delta within cleared surface", c, prev)
+			rosterWhy[c] = reason
+			whyParts = append(whyParts, reason)
+		default:
+			roster = append(roster, c)
 			rosterWhy[c] = sizeWhy
 		}
 	}
-	return roster, rosterWhy, strings.Join(whyParts, "; ")
+	return roster, optionalRoster, rosterWhy, strings.Join(whyParts, "; ")
 }
 
 // subsetPaths reports whether every path in sub also appears in super.
@@ -428,20 +529,25 @@ func crossCheckNameStatus(nameStatus string, removedByPath map[string]int, binar
 	return true, allAdds, nil
 }
 
-// carriedSeats returns the distinct checkers that returned `fail` in the given
-// (previous) round, pinned to that round's decision head — the seats a revise
-// round must re-hear regardless of how small its delta is (criterion 11). The
-// verdicts operative when round `p` closed are the ones at the prior decision's
+// seatsWithVerdict returns the distinct checkers that returned the given
+// verdict in the given (previous) round, pinned to that round's decision head.
+// With 'fail' it is the carry-forward set — the seats a revise round must
+// re-hear regardless of how small its delta is (criterion 11), which only ever
+// WIDENS the roster. With 'pass' it is the optional tier's evidence (task 146),
+// which only ever lifts a DEMAND under the proofs optionalSeats requires. One
+// parameterised query rather than two hand-written twins, per decisionCurrent's
+// precedent: a second copy is how a predicate silently splits. The verdicts
+// operative when round `p` closed are the ones at the prior decision's
 // stage_log_id; currentRound = closed decisions + 1, so for round >= 2 the
 // prior decision row always exists and the subquery is never null in a
-// reachable state. This only ever WIDENS the roster.
-func carriedSeats(ctx context.Context, tx *sql.Tx, id int64, prevRound int) ([]string, error) {
+// reachable state.
+func seatsWithVerdict(ctx context.Context, tx *sql.Tx, id int64, prevRound int, verdict string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT checker FROM review_reports
-		WHERE task_id = ? AND round = ? AND verdict = 'fail'
+		WHERE task_id = ? AND round = ? AND verdict = ?
 		  AND stage_log_id = (SELECT stage_log_id FROM review_decisions
 		                      WHERE task_id = ? AND round = ? ORDER BY id DESC LIMIT 1)`,
-		id, prevRound, id, prevRound)
+		id, prevRound, verdict, id, prevRound)
 	if err != nil {
 		return nil, err
 	}
@@ -468,13 +574,45 @@ func carriedSeats(ctx context.Context, tx *sql.Tx, id int64, prevRound int) ([]s
 	return seats, nil
 }
 
+// prevClearedPaths returns the CLEARED SURFACE the optional tier proves deltas
+// against: the path set of the previous round's operative scope declaration —
+// the newest review_scopes row for that round at the head its decision closed
+// at, the same pinning seatsWithVerdict uses. The round column matters: a
+// revise close writes no stage_log row, so the current round's re-declaration
+// shares the head, and head alone would let this round's own paste speak for
+// the previous panel's. nil without error when no such declaration exists (the
+// round ran the undeclared fallback — nothing is provably cleared) or when the
+// stored text does not parse (unreachable for a row this store validated at its
+// own write; nil is the fail-safe either way: no cleared set, nothing optional).
+func prevClearedPaths(ctx context.Context, tx *sql.Tx, id int64, prevRound int) (map[string]bool, error) {
+	var declared, nameStatus string
+	err := tx.QueryRowContext(ctx, `
+		SELECT declared, name_status FROM review_scopes
+		WHERE task_id = ?1 AND round = ?2
+		  AND stage_log_id = (SELECT stage_log_id FROM review_decisions
+		                      WHERE task_id = ?1 AND round = ?2 ORDER BY id DESC LIMIT 1)
+		ORDER BY id DESC LIMIT 1`, id, prevRound).Scan(&declared, &nameStatus)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, _, _, paths, _, cerr := classifyDiff(declared, nameStatus)
+	if cerr != nil {
+		return nil, nil
+	}
+	return paths, nil
+}
+
 // RecordScope derives the roster from the declared numstat — plus the optional
 // name_status companion ("" means none), the optional round DELTA declarations,
 // and the seats that failed the previous round — and records all of it at the
-// task's current stage head. The round and the carry-forward set are computed
-// inside the transaction (never trusted from the caller). Refused when the task
-// is missing (ErrNotFound), closed (ErrTaskClosed), not yet green (ErrNotGreen)
-// or a declaration doesn't parse (ErrBadNumstat, ErrBadNameStatus,
+// task's current stage head. The round, the carry-forward set and the optional
+// tier's evidence (previous-round passes and the cleared surface, task 146) are
+// computed inside the transaction (never trusted from the caller). Refused when
+// the task is missing (ErrNotFound), closed (ErrTaskClosed), not yet green
+// (ErrNotGreen) or a declaration doesn't parse (ErrBadNumstat, ErrBadNameStatus,
 // ErrBadDeltaNumstat, ErrBadDeltaNameStatus). A re-declaration at the same head
 // supersedes — the newest one is what gates, like the drift check.
 //
@@ -482,7 +620,7 @@ func carriedSeats(ctx context.Context, tx *sql.Tx, id int64, prevRound int) ([]s
 // active termination rule and the newest recorded round_commit (task 148) — read
 // in the same transaction. Neither affects the derivation: they are context the
 // tool layer turns into guidance.
-func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, deltaNumstat, deltaNameStatus string) (ReviewScope, error) {
+func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, deltaNumstat, deltaNameStatus string, opts ScopeOptions) (ReviewScope, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ReviewScope{}, err
@@ -501,24 +639,43 @@ func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, 
 		return ReviewScope{}, err
 	}
 
-	// The carry-forward seats — only for round >= 2 (round 1 has no previous
-	// round). The union in deriveScope only ever widens the roster.
+	// The carry-forward seats and the optional tier's evidence — only for
+	// round >= 2 (round 1 has no previous round). The carry union in deriveScope
+	// only ever widens the roster; the optional evidence only ever lifts a
+	// demand under optionalSeats' proofs.
 	var carrySeats []string
+	opt := optionalInputs{force: opts.ForceFullRoster}
 	if round >= 2 {
-		if carrySeats, err = carriedSeats(ctx, tx, id, round-1); err != nil {
+		if carrySeats, err = seatsWithVerdict(ctx, tx, id, round-1, "fail"); err != nil {
+			return ReviewScope{}, err
+		}
+		passSeats, err := seatsWithVerdict(ctx, tx, id, round-1, "pass")
+		if err != nil {
+			return ReviewScope{}, err
+		}
+		opt.prevPassSeats = map[string]bool{}
+		for _, c := range passSeats {
+			opt.prevPassSeats[c] = true
+		}
+		if opt.prevPaths, err = prevClearedPaths(ctx, tx, id, round-1); err != nil {
 			return ReviewScope{}, err
 		}
 	}
 
-	class, roster, why, rosterWhy, err := deriveScope(numstat, nameStatus, deltaNumstat, deltaNameStatus, round, carrySeats)
+	class, roster, optionalRoster, why, rosterWhy, err := deriveScope(numstat, nameStatus, deltaNumstat, deltaNameStatus, round, carrySeats, opt)
 	if err != nil {
 		return ReviewScope{}, err
 	}
 
+	forced := 0
+	if opts.ForceFullRoster {
+		forced = 1
+	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO review_scopes (task_id, stage_log_id, class, why, declared, name_status, delta, delta_name_status, round)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, head, class, why, numstat, nameStatus, deltaNumstat, deltaNameStatus, round)
+		`INSERT INTO review_scopes (task_id, stage_log_id, class, why, declared, name_status, delta, delta_name_status, round, optional_roster, forced_full)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, head, class, why, numstat, nameStatus, deltaNumstat, deltaNameStatus, round,
+		strings.Join(optionalRoster, " "), forced)
 	if err != nil {
 		return ReviewScope{}, err
 	}
@@ -534,14 +691,22 @@ func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, 
 	}
 
 	// The round's inherited context, read in THIS transaction so the rule the
-	// reply states and the round it states it for are one observation.
+	// reply states and the round it states it for are one observation. The risk
+	// class rides along for the same reason — the advisory the tool composes
+	// from it must describe the task as this declaration found it.
 	meta, err := activeRoundMeta(ctx, tx, id)
 	if err != nil {
 		return ReviewScope{}, err
 	}
+	var riskClass string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT risk_class FROM tasks WHERE id = ?`, id).Scan(&riskClass); err != nil {
+		return ReviewScope{}, err
+	}
 
 	sc := ReviewScope{
-		Class: class, Roster: roster, Why: why, RosterWhy: rosterWhy,
+		Class: class, Roster: roster, OptionalRoster: optionalRoster, Why: why, RosterWhy: rosterWhy,
+		RiskClass:        riskClass,
 		TerminationRule:  meta.EffectiveRule(),
 		PriorRoundCommit: meta.RoundCommit, PriorRoundCommitRound: meta.RoundCommitRound,
 		Declared: numstat, NameStatus: nameStatus,
@@ -624,7 +789,7 @@ func (s *Store) RequiredRosterCurrent(ctx context.Context, id int64) ([]string, 
 // ScopeLog returns a task's scope declarations in the order they were made.
 func (s *Store) ScopeLog(ctx context.Context, id int64) ([]ReviewScope, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT s.id, s.class, s.why, s.declared, s.name_status, s.delta, s.delta_name_status, s.round, s.stage_log_id, s.created_at
+		SELECT s.id, s.class, s.why, s.optional_roster, s.declared, s.name_status, s.delta, s.delta_name_status, s.round, s.stage_log_id, s.created_at
 		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, id)
 	if err != nil {
 		return nil, err
@@ -636,10 +801,12 @@ func (s *Store) ScopeLog(ctx context.Context, id int64) ([]ReviewScope, error) {
 	for rows.Next() {
 		var sc ReviewScope
 		var scopeID int64
-		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &sc.Declared, &sc.NameStatus,
+		var optional string
+		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &optional, &sc.Declared, &sc.NameStatus,
 			&sc.Delta, &sc.DeltaNameStatus, &sc.Round, &sc.StageLogID, &sc.CreatedAt); err != nil {
 			return nil, err
 		}
+		sc.OptionalRoster = strings.Fields(optional) // "" stores "none": zero fields, omitempty drops the key
 		scopes = append(scopes, sc)
 		ids = append(ids, scopeID)
 	}

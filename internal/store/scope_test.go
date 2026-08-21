@@ -43,7 +43,7 @@ func TestScopeTriggerAllowsReducedRoster(t *testing.T) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()
 
-	if _, err := st.RecordScope(ctx, 1, "2\t1\tREADME.md", "", "", ""); err != nil {
+	if _, err := st.RecordScope(ctx, 1, "2\t1\tREADME.md", "", "", "", ScopeOptions{}); err != nil {
 		t.Fatalf("record docs-only scope: %v", err)
 	}
 	if _, _, err := st.RecordReview(ctx, 1, "coverage", "pass", "doc ok"); err != nil {
@@ -72,7 +72,7 @@ func TestScopeTriggerRefusesMissingRequired(t *testing.T) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()
 
-	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", ""); err != nil {
+	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "", ScopeOptions{}); err != nil {
 		t.Fatalf("record small scope: %v", err)
 	}
 	if _, _, err := st.RecordReview(ctx, 1, "security", "pass", "no findings"); err != nil {
@@ -104,7 +104,7 @@ func TestScopeTriggerHonorsLeafRoster(t *testing.T) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()
 
-	if _, err := st.RecordScope(ctx, 1, "112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go", "", ""); err != nil {
+	if _, err := st.RecordScope(ctx, 1, "112\t0\tpuzzles/day7.go", "A\tpuzzles/day7.go", "", "", ScopeOptions{}); err != nil {
 		t.Fatalf("record leaf scope: %v", err)
 	}
 	if _, _, err := st.RecordReview(ctx, 1, "validity", "pass", "no findings"); err != nil {

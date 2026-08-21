@@ -71,7 +71,7 @@ func TestConsolidatorChipStaleAfterLateReport(t *testing.T) {
 	ctx := context.Background()
 	advance(t, st, "design", "red", "green")
 	driftPass(t, st)
-	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", ""); err != nil {
+	if _, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "", store.ScopeOptions{}); err != nil {
 		t.Fatalf("record small scope: %v", err)
 	}
 	report(t, st, "security", "pass", "no findings")

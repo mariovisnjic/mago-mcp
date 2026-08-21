@@ -21,6 +21,11 @@ type reviewScopeInput struct {
 	// one-line revise no longer re-runs the full panel. Ignored on round 1.
 	DeltaNumstat    string `json:"delta_numstat,omitempty" jsonschema:"optional (round >= 2): the ROUND delta's shape, verbatim 'git diff --numstat --no-renames <prev-round-commit>' — the roster derives from this, not the cumulative"`
 	DeltaNameStatus string `json:"delta_name_status,omitempty" jsonschema:"optional companion: verbatim 'git diff --name-status --no-renames <prev-round-commit>' for the round delta"`
+	// The escape hatch for the optional tier (task 146). Guidance is asymmetric
+	// on purpose: risk_class never forces this mechanically — task 139, the
+	// tier's own grounding case, was destructive, and auto-forcing would nullify
+	// the feature exactly where its waste was measured.
+	ForceFullRoster bool `json:"force_full_roster,omitempty" jsonschema:"optional (round >= 2): keep every derived seat REQUIRED — suppress the optional tier a previous-round pass would otherwise earn. The size derivation is unchanged; only the tiering is. Reach for it when a fresh full panel matters more than the saved seats (destructive-risk tasks may want it)"`
 }
 
 // reviewScope records the lane's declared diff shape and returns the checker
@@ -55,7 +60,8 @@ func (h *handlers) reviewScope(ctx context.Context, _ *mcp.CallToolRequest, in r
 		return reply.Emit(reply.Fail("invalid-argument", "keep the delta declaration under 64KB — name-status lines only, not the diff body", "delta_name_status exceeds the 64KB limit"))
 	}
 
-	sc, err := h.store.RecordScope(ctx, in.TaskID, numstat, nameStatus, deltaNumstat, deltaNameStatus)
+	sc, err := h.store.RecordScope(ctx, in.TaskID, numstat, nameStatus, deltaNumstat, deltaNameStatus,
+		store.ScopeOptions{ForceFullRoster: in.ForceFullRoster})
 	switch {
 	case errors.Is(err, store.ErrBadDeltaNumstat):
 		return reply.Emit(reply.Fail("invalid-argument", "each delta_numstat line must be `added<TAB>removed<TAB>path` — the verbatim `git diff --numstat --no-renames <prev-round-commit>` output", err.Error()))
@@ -76,11 +82,19 @@ func (h *handlers) reviewScope(ctx context.Context, _ *mcp.CallToolRequest, in r
 	}
 
 	next := "spawn the required checkers (" + strings.Join(sc.Roster, ", ") + ") and record each with review_report — after a passing drift_check"
+	if len(sc.OptionalRoster) > 0 {
+		next += ". Optional this round (passed last round; delta within their cleared surface): " +
+			strings.Join(sc.OptionalRoster, ", ") + " — running one is always allowed and its report counts, but the round closes without it"
+	}
 	env := reply.OK(next, reply.Envelope{
 		"task_id": in.TaskID,
 		"class":   sc.Class,
 		"roster":  sc.Roster,
-		"why":     sc.Why,
+		// The optional tier, unconditional like roster: an empty list is the
+		// statement "nothing was excused this round", which a reader must be
+		// able to tell from a server that does not report one.
+		"optional_roster": sc.OptionalRoster,
+		"why":             sc.Why,
 		// The severity floor this round's consolidator judges new findings
 		// against — whatever a review_close recorded, or the default until one
 		// does. Unconditional: a consolidator that has to go ASK for the floor
@@ -115,8 +129,24 @@ func (h *handlers) reviewScope(ctx context.Context, _ *mcp.CallToolRequest, in r
 	// and mago never runs git, so it cannot check that a stored hash still resolves
 	// — refusing on one it cannot validate would strand a lead whose only way
 	// forward is a fabricated paste.
+	issues := []string{}
 	if sc.Round >= 2 && deltaNumstat == "" {
-		env["issues"] = []string{deltaGuidance(sc)}
+		issues = append(issues, deltaGuidance(sc))
+	}
+	// The risk-class advisory (task 146): a concurrent/destructive task whose
+	// derivation just excused seats is told the escape hatch exists — and told
+	// ONLY. Auto-forcing on risk_class would nullify the tier on exactly its
+	// grounding case (task 139 was destructive), and a mechanical rider on the
+	// class would be the gate 0028 deliberately did not arm. Guidance, never a
+	// refusal — the deltaGuidance rule.
+	if len(sc.OptionalRoster) > 0 && (sc.RiskClass == "concurrent" || sc.RiskClass == "destructive") {
+		issues = append(issues, fmt.Sprintf("this task is risk-classed %s and %d seat(s) were tagged optional — "+
+			"the tags come from pass-history and delta shape, not a safety judgment; re-run with "+
+			"force_full_roster=true if this round should demand the full derived roster anyway",
+			sc.RiskClass, len(sc.OptionalRoster)))
+	}
+	if len(issues) > 0 {
+		env["issues"] = issues
 	}
 	return reply.Emit(env)
 }

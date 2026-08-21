@@ -80,6 +80,12 @@ func TestReviewScopeRoundDeltaNarrows(t *testing.T) {
 
 	// Round 2: the cumulative is still large, but the round's DELTA is one small
 	// file (a subset of the cumulative). The roster derives from the delta.
+	//
+	// Since task 146 the delta's class SPLITS into tiers: every size seat passed
+	// round 1 and the delta stays inside the files that round declared, so
+	// security and validity go optional and the refuter holds the never-empty
+	// floor as the one required seat. The class is unchanged — the tier is a
+	// demand split, not a size change.
 	scope := callEnvelope(t, cs, "review_scope", map[string]any{
 		"task_id":       1,
 		"numstat":       big,
@@ -88,7 +94,12 @@ func TestReviewScopeRoundDeltaNarrows(t *testing.T) {
 		t.Fatalf("round-2 small delta over a large cumulative: want class small (delta-derived), got %v", scope)
 	}
 	roster, _ := scope["roster"].([]any)
-	if len(roster) != 3 || roster[0] != "security" || roster[1] != "validity" || roster[2] != "refuter" {
-		t.Fatalf("round-2 roster = %v, want [security validity refuter] (the delta's class)", scope["roster"])
+	if len(roster) != 1 || roster[0] != "refuter" {
+		t.Fatalf("round-2 roster = %v, want [refuter] — the delta's class minus the seats its pass-history "+
+			"made optional, with the refuter holding the floor (task 146)", scope["roster"])
+	}
+	optional, _ := scope["optional_roster"].([]any)
+	if len(optional) != 2 || optional[0] != "security" || optional[1] != "validity" {
+		t.Fatalf("round-2 optional_roster = %v, want [security validity]", scope["optional_roster"])
 	}
 }

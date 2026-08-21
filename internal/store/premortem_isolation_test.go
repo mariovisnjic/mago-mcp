@@ -170,7 +170,7 @@ func TestPremortemFailIsNotCarriedIntoTheNextRoster(t *testing.T) {
 	}
 
 	// Round 3's roster, derived with round 2's fail verdicts carried forward.
-	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "")
+	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("record scope for round 3: %v", err)
 	}

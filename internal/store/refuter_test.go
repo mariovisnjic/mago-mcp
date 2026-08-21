@@ -155,7 +155,7 @@ func TestRecordScopeCarriesForwardRefuterFail(t *testing.T) {
 	// Round 2: a small cumulative — the size class alone would be
 	// {security, validity, refuter}; the carry-forward is what this pins, so
 	// assert the WHY names the round-1 fail, not just membership.
-	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "")
+	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "", "", "", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("record round-2 scope: %v", err)
 	}
