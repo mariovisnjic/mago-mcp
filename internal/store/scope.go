@@ -37,12 +37,17 @@ type ReviewScope struct {
 	//
 	// TerminationRule is already RESOLVED — the recorded rule, or the default —
 	// because every reader wants the floor in force, not the raw column.
-	// PriorRoundCommit is "" when no close ever recorded one, which is what keeps
-	// the round >= 2 guidance silent on a task that never adopted the field.
-	TerminationRule  string `json:"termination_rule,omitempty"`
-	PriorRoundCommit string `json:"prior_round_commit,omitempty"`
-	Declared         string `json:"declared"`
-	NameStatus       string `json:"name_status"`
+	// PriorRoundCommit is "" when no close ever recorded one — which no longer
+	// means silence, only a different message (finding 257) — and
+	// PriorRoundCommitRound (0 when none) names the round whose close recorded it.
+	// That round is carried rather than inferred because the sticky read can reach
+	// back PAST the previous close, so "the current round minus one" is wrong on
+	// exactly the path the field exists to serve (finding 258).
+	TerminationRule       string `json:"termination_rule,omitempty"`
+	PriorRoundCommit      string `json:"prior_round_commit,omitempty"`
+	PriorRoundCommitRound int    `json:"prior_round_commit_round,omitempty"`
+	Declared              string `json:"declared"`
+	NameStatus            string `json:"name_status"`
 	// Delta / DeltaNameStatus are the verbatim round-delta declarations (the
 	// diff since the previous round), "" when none; Round is the round this
 	// scope was declared for (currentRound at the write). Round 1 has no
@@ -537,7 +542,8 @@ func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, 
 
 	sc := ReviewScope{
 		Class: class, Roster: roster, Why: why, RosterWhy: rosterWhy,
-		TerminationRule: meta.EffectiveRule(), PriorRoundCommit: meta.RoundCommit,
+		TerminationRule:  meta.EffectiveRule(),
+		PriorRoundCommit: meta.RoundCommit, PriorRoundCommitRound: meta.RoundCommitRound,
 		Declared: numstat, NameStatus: nameStatus,
 		Delta: deltaNumstat, DeltaNameStatus: deltaNameStatus,
 		Round: round, StageLogID: head,

@@ -164,21 +164,29 @@ always-visible home for the lane link; chat replies stay the fallback.
      fail-safes to the full roster on any mismatch, and it carries forward every
      seat that returned `fail` last round regardless of the delta's size (so the
      seat that raised a finding confirms it closed). This needs **one commit per
-     round in the lane** — commit each round's work before opening the next, so
-     `<prev-round-commit>` names a real snapshot; that commit also gives the
-     drift seat a diffable per-round baseline instead of forcing it to
-     reconstruct scope from mtimes. mago is git-blind: it never runs git, so
-     the delta is a paste, like the cumulative. So that `<prev-round-commit>`
-     survives the lead, **record it at the close**: `review_close` takes an
-     optional `round_commit` — the hash you just made, stored verbatim and never
-     verified — and the next round's `review_scope` names it back to you. Passed
-     nothing to diff against, a round declares only the cumulative and pays the
-     wider roster, which is why a round ≥ 2 declaration with a stored commit and
-     no `delta_numstat` comes back with an `issues` entry naming that hash and the
-     exact command: guidance, never a refusal — the cumulative roster is the
-     conservative one, and mago cannot check that the hash still resolves. The
-     `why` in the reply names why each seat is in the roster (its size clause or
-     `<seat>: failed round N`).
+     round in the lane**, and WHEN it is made is load-bearing: commit AFTER the
+     seats have reported and BEFORE you close the round — that hash is the state
+     they reviewed, and the `review_consolidate` reply says so, because it is the
+     last surface on which you can still act. Then **record it on that same
+     close**: `review_close` takes an optional `round_commit`, stored verbatim and
+     never verified. Committing after the close instead loses the recording
+     entirely — the close is once per round (`currentRound` is
+     `COUNT(decisions)+1`, so a repeat is refused `incomplete-review`), so a hash
+     made afterwards has no row left to land on; and a hash captured after the
+     next fix lands would make the following delta silently omit work. That commit
+     also gives the drift seat a diffable per-round baseline instead of forcing it
+     to reconstruct scope from mtimes. mago is git-blind: it never runs git, so
+     the delta is a paste, like the cumulative — and so is the boundary. A
+     round ≥ 2 declaration without `delta_numstat` therefore always comes back
+     with an `issues` entry, in one of two shapes: with a hash on record it names
+     that hash, WHICH round's close recorded it and how far back that is (the
+     sticky read can reach past the previous close, so the delta may span several
+     rounds); with none on record it says so and sends you to `git log` for the
+     previous round's commit — the narrowing needs no stored hash at all, since
+     the roster derives from the delta you paste. Guidance, never a refusal: the
+     cumulative roster is the conservative one, and mago can neither find nor
+     check a commit for you. The `why` in the reply names why each seat is in the
+     roster (its size clause or `<seat>: failed round N`).
   2. Run the drift check — a cheap read of the lane's diff against the
      task's `brief` (criteria coverage, scope, test fidelity) — and record it
      with `drift_check`. A pass unlocks `review_report` — and stays required

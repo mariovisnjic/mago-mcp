@@ -37,7 +37,7 @@ type TaskAnchors struct {
 	// transaction as Round and the decision rows it is derived from, for the reason
 	// this struct exists — a separate read could hand back a rule from a close the
 	// same reply's decision section does not contain.
-	Meta RoundMeta
+	Meta ActiveRoundMeta
 	// The verbatim halves, filled only when the caller asks for bodies. They are
 	// the SAME two queries as Reports/Decisions above with the bodies included, so
 	// reading them separately — which is what task_read did — is one more

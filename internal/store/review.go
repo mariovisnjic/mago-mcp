@@ -91,6 +91,26 @@ type RoundMeta struct {
 	RoundCommit string
 }
 
+// ActiveRoundMeta is the RESOLVED view of a task's round metadata — what
+// activeRoundMeta reads back, as opposed to what one close wrote. It embeds
+// RoundMeta so EffectiveRule serves both, and adds the one fact only a read can
+// know: WHICH round's close recorded the commit.
+//
+// A distinct type rather than two more fields on RoundMeta, because RoundMeta is
+// the WRITE shape passed into CloseReview: a resolved-only field sitting on it
+// would be silently ignored by the INSERT, which is a trap for the next caller
+// that sets it.
+type ActiveRoundMeta struct {
+	RoundMeta
+	// RoundCommitRound is the round whose close recorded RoundCommit; 0 when no
+	// close ever recorded one. It is what makes the round >= 2 guidance's
+	// attribution TRUE on the sticky path — the sticky read can reach back past
+	// the previous close, so the current round minus one is not the answer
+	// (finding 258), and the gap is itself worth telling a lead: a boundary two
+	// rounds back means the delta covers two rounds of work.
+	RoundCommitRound int
+}
+
 // EffectiveRule is the ONE place the default substitutes for an undeclared rule.
 // review_scope and task_read both resolve through it, so the two surfaces can
 // never disagree about which floor is in force — which is the whole value of
@@ -397,34 +417,30 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 // either: each close's own value stays on its own row, so task_read's decision
 // history still answers "when did the floor change, and to what".
 //
-// For round_commit "newest non-empty" IS "the previous round's snapshot", and the
-// fallback when a close omitted one names an OLDER commit — which yields a LARGER
-// delta and therefore a WIDER roster, the direction DeriveScope already commits
-// to. review_scope names the hash it found, so a lead can see it is a round or
-// two behind.
+// For round_commit "newest non-empty" IS "the previous round's snapshot" only
+// when the previous close actually recorded one; otherwise it reaches further
+// back, which yields a LARGER delta and therefore a WIDER roster — the direction
+// DeriveScope already commits to. That reach is why RoundCommitRound exists: the
+// hash alone cannot say WHICH close recorded it, and a message that guesses gets
+// it wrong on exactly the sticky path the field exists to serve (finding 258).
 //
 // Two queries rather than one row: the columns are independent declarations, and
 // a close that recorded a commit but no rule must not shadow an earlier rule.
-func activeRoundMeta(ctx context.Context, tx *sql.Tx, id int64) (RoundMeta, error) {
-	var m RoundMeta
-	for _, col := range []struct {
-		query string
-		into  *string
-	}{
-		{`SELECT termination_rule FROM review_decisions
-		  WHERE task_id = ? AND termination_rule <> '' ORDER BY id DESC LIMIT 1`, &m.TerminationRule},
-		{`SELECT round_commit FROM review_decisions
-		  WHERE task_id = ? AND round_commit <> '' ORDER BY id DESC LIMIT 1`, &m.RoundCommit},
-	} {
-		err := tx.QueryRowContext(ctx, col.query, id).Scan(col.into)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue // never declared: the zero value already says so
-		}
-		if err != nil {
-			return RoundMeta{}, err
-		}
+func activeRoundMeta(ctx context.Context, tx *sql.Tx, id int64) (ActiveRoundMeta, error) {
+	var a ActiveRoundMeta
+	err := tx.QueryRowContext(ctx, `SELECT termination_rule FROM review_decisions
+		 WHERE task_id = ? AND termination_rule <> '' ORDER BY id DESC LIMIT 1`, id).Scan(&a.TerminationRule)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ActiveRoundMeta{}, err
 	}
-	return m, nil
+	// The commit carries its ROUND out with it, from the same row — derived, never
+	// guessed from the current round (0012's rule applied to a message).
+	err = tx.QueryRowContext(ctx, `SELECT round_commit, round FROM review_decisions
+		 WHERE task_id = ? AND round_commit <> '' ORDER BY id DESC LIMIT 1`, id).Scan(&a.RoundCommit, &a.RoundCommitRound)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ActiveRoundMeta{}, err
+	}
+	return a, nil // sql.ErrNoRows leaves the zero value, which already says "never declared"
 }
 
 // StageHead returns the id of the task's newest stage_log row (0 if none) —

@@ -52,8 +52,23 @@ func (h *handlers) reviewConsolidate(ctx context.Context, _ *mcp.CallToolRequest
 		return reply.Emit(dbFail(err))
 	}
 
+	// This `next` is where the COMMIT instruction lives, and the placement is
+	// structural rather than editorial (finding 257). review_close's own reply is
+	// composed AFTER the decision row is written, so no wording of it can put a
+	// hash on the row it is describing — and there is no second chance, because a
+	// repeat close at the same head is refused `incomplete-review` (currentRound is
+	// COUNT(decisions)+1). Consolidation is the last hop at which "commit, then
+	// close with the hash" is still actionable, and therefore the only surface that
+	// can make the round AFTER this one cheap.
+	//
+	// Unconditional on the proposal: a ship can be voided by a later stage move,
+	// and the round that follows then needs the same boundary a revise's would.
 	return reply.Emit(reply.OK(
-		"consolidation recorded (proposal: "+proposal+") — decide the round with review_close (ship|revise)",
+		"consolidation recorded (proposal: "+proposal+"). COMMIT the lane now (git add -A && git commit) — "+
+			"that hash captures the code the seats just reviewed. Then decide with review_close "+
+			"(ship|revise) and pass it as round_commit on that same call, so the following panel can be "+
+			"scoped to a delta instead of the whole lane diff. review_close is once per round, so a hash "+
+			"made afterwards has no row left to land on.",
 		reply.Envelope{
 			"task_id":      in.TaskID,
 			"round":        rc.Round,

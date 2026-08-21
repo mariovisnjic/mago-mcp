@@ -20,6 +20,27 @@ import (
 // not a report".
 const maxTerminationRuleBytes = 2048
 
+// ruleFenceOpen / ruleFenceClose delimit the caller-supplied termination rule
+// where a reply embeds it in server prose. LOAD-BEARING, not decoration:
+// everything before the first open marker is what the SERVER said, everything
+// after it is data the caller wrote, and the repo's own guards scan only the
+// former (tests/findings_test.go, via instructionRegion).
+//
+// The problem is concrete and was live: this reply appends the active rule to a
+// `next` that tests/findings_test.go scans for claims the SERVER made. A rule
+// containing `finding_list(...)` made that guard count two named calls and fatal;
+// one containing "this round" tripped its round-scoping check. Caller data was
+// breaking the repo's own guard, and any reader — human or model — had no way to
+// tell the server's instruction from the task's stored text.
+//
+// A reader cuts at the FIRST open marker and takes to the FINAL close marker,
+// never a paired match: the rule is free text, so it may contain either marker
+// itself, and a paired strip would truncate at the caller's own.
+const (
+	ruleFenceOpen  = "«"
+	ruleFenceClose = "»"
+)
+
 // maxRoundCommitBytes caps the round commit, on the dispatch handle's precedent
 // (dispatch_open.go): an opaque token the server records verbatim and NEVER
 // parses, bounded only so one cannot bloat the store or the replies that echo
@@ -165,9 +186,20 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		// Two more things the next round's reader needs, and this is the reply it
 		// is guaranteed to see (same reason as the pointer above).
 		//
-		// The COMMIT instruction goes here rather than at the next review_scope
-		// because it is only actionable NOW: once the fix is written the round's
-		// boundary is gone, and review_scope can then do nothing but say so.
+		// The commit clause is bound to STATE, not to a DEADLINE, and that is
+		// finding 257's correction. The round-1 wording — "pass that hash when you
+		// close the NEXT review round" — has a second reading in which the lead
+		// commits whatever exists later and hands it to a round that never reviewed
+		// it, and a lead following it left round 2 with no boundary at all. What
+		// makes a hash worth recording is that it captures the code the SEATS READ;
+		// one captured after the fix lands would make the following delta silently
+		// omit work. review_consolidate carries the actionable form of this (it runs
+		// before the decision row exists, so a lead can still act); here it is the
+		// standing rule.
+		//
+		// It no longer claims review_scope derives the delta. It does not: mago is
+		// git-blind, so the LEAD runs git and pastes the result, and review_scope
+		// only ever reads what it is handed.
 		//
 		// The FLOOR is the one CloseReview resolved after the write, not the value
 		// this call passed: a close that omitted the rule inherits the one already
@@ -176,14 +208,16 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		//
 		// The wording names no round NUMBER and avoids "this/that round":
 		// tests/findings_test.go's TestReviseCloseDescribesTheQueryItActuallyNames
-		// scans this whole string for a round-scoping claim, because the
-		// finding_list pointer above is NOT round-scoped and must never read as if
-		// it were. Prose appended to a shared `next` inherits its guards — which is
-		// what caught the first draft of this sentence.
-		next += ". Then COMMIT the lane (git add -A && git commit) and pass that hash as " +
-			"review_close(round_commit=...) when you close the next review round — review_scope needs it to " +
-			"derive the roster from what changed since that commit, instead of the cumulative lane diff, " +
-			"which only grows. The severity floor now in force: " + activeRule
+		// scans this reply for a round-scoping claim, because the finding_list
+		// pointer above is NOT round-scoped and must never read as if it were.
+		// Prose appended to a shared `next` inherits its guards — which is what
+		// caught the first draft of this sentence.
+		next += ". The commit that captures the code these seats just reviewed is the boundary the " +
+			"following panel diffs against — make it before you close a round and record it with " +
+			"review_close(round_commit=...) on that same call, because the close is once per round and a " +
+			"hash made afterwards has no row left to land on. You run git and paste the delta; mago is " +
+			"blind to it. The severity floor now in force: " +
+			ruleFenceOpen + activeRule + ruleFenceClose
 	}
 	env := reply.OK(next, reply.Envelope{
 		"task_id":  in.TaskID,

@@ -3201,9 +3201,18 @@ func TestReviseCloseDescribesTheQueryItActuallyNames(t *testing.T) {
 	env := closeRevise(2)
 	next, _ := env["next"].(string)
 
-	calls := namedCall.FindAllString(next, -1)
+	// Scanned over the INSTRUCTION REGION, not the whole `next` (task 148 round 2).
+	// This reply embeds the task's active termination_rule — caller-supplied free
+	// text — and every scan below asks what the SERVER claimed. Unfenced, a rule
+	// containing `finding_list(...)` makes this count 2 and fatal here, and one
+	// containing "this round" trips the round-scoping check below: caller data
+	// breaking the repo's own guard. instructionRegion cuts at the first fence
+	// marker (and returns the whole string when there is no fence, so this holds
+	// for replies that embed nothing).
+	instr := instructionRegion(next)
+	calls := namedCall.FindAllString(instr, -1)
 	if len(calls) != 1 {
-		t.Fatalf("review_close(revise) next names %d finding_list calls, want exactly 1: %q", len(calls), next)
+		t.Fatalf("review_close(revise) next names %d finding_list calls, want exactly 1: %q", len(calls), instr)
 	}
 	mustPasteable(t, cs, "review_close(revise)", calls[0])
 
@@ -3215,15 +3224,15 @@ func TestReviseCloseDescribesTheQueryItActuallyNames(t *testing.T) {
 		t.Fatalf("%s returned %v, want %v — the fixture needs one open required item from EACH round, or the claim "+
 			"below has nothing to be wrong about", calls[0], got, want)
 	}
-	if m := regexp.MustCompile(`(?i)\b(this|that|the current|the closing)\s+round\b`).FindString(next); m != "" {
+	if m := regexp.MustCompile(`(?i)\b(this|that|the current|the closing)\s+round\b`).FindString(instr); m != "" {
 		t.Errorf("review_close(revise) next scopes %s to %q: %q\n"+
 			"it does not scope to a round. store.FindingFilter (internal/store/findings.go:117-123) has no Round "+
 			"field and where() emits a bare `f.required = 1` (findings.go:170-172), so that call just returned %v — "+
 			"round 1's leftover among them. The closer that pastes it checks off a list it did not make",
 			calls[0], m, next, listTitles(t, rows))
 	}
-	if strings.Contains(next, "round 2") {
-		t.Errorf("review_close(revise) next names the round number: %q — same claim, spelled with a digit", next)
+	if strings.Contains(instr, "round 2") {
+		t.Errorf("review_close(revise) next names the round number: %q — same claim, spelled with a digit", instr)
 	}
 	// Not weakened: the pointer still has to exist and still has to narrow to the
 	// required items (TestReviseCloseNamesTheRoundsRequiredItems' two assertions).

@@ -499,12 +499,20 @@ func TestReviewScopeSilentWhenDeltaDeclared(t *testing.T) {
 // AC5 — round 1, and tasks with no stored commit, are untouched
 // ---------------------------------------------------------------------------
 
-// TestRoundOneAndCommitlessTasksAreUntouched pins criterion 5 from both sides.
-// Round 1 has no previous round to diff against, and a task whose closes never
-// recorded a commit has no boundary to name — in neither case may an entry
-// appear, or every task that never adopts the field pays a permanent false
-// warning on every declaration.
-func TestRoundOneAndCommitlessTasksAreUntouched(t *testing.T) {
+// TestRoundOneIsUntouched pins criterion 5. Round 1 has no previous round to
+// diff against, so no delta exists to ask for and no entry may appear.
+//
+// CORRECTED IN ROUND 2 (finding 257). This test used to assert a SECOND case —
+// that a round-2 task whose closes recorded no commit also gets silence — and
+// that half was wrong: it encoded the defect as a contract. Round 1 has nothing
+// to pass (no previous round exists), so a commitless round 2 is the MODAL
+// re-round, and silencing it there is exactly the full-panel waste the feature
+// exists to remove. The lead is not helpless without a stored hash: deriveScope
+// never reads one, so the boundary can come from the lane's own git log and the
+// pasted delta narrows the roster regardless. That case now has a POSITIVE
+// expectation and lives in TestRoundTwoGetsGuidanceWhenNoCommitWasRecorded; what
+// remains here is the case that is still genuinely untouched.
+func TestRoundOneIsUntouched(t *testing.T) {
 	// Round 1: no closes at all, so nothing could have been stored.
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "round one untouched")
@@ -526,18 +534,6 @@ func TestRoundOneAndCommitlessTasksAreUntouched(t *testing.T) {
 			"DELTA guidance, not excluded from the rule echo")
 	}
 
-	// Round 2 on a task whose round-1 close recorded no commit.
-	other := newTestClient(t)
-	otherID, cumulative := deltaHintSetup(t, other, "no commit stored", "")
-	otherScope := scopeAt(t, other, otherID, cumulative, nil)
-	if issues := strList(t, otherScope, "issues"); len(issues) != 0 {
-		t.Errorf("round-2 review_scope on a task with NO stored round_commit emitted %v — with no hash "+
-			"there is no command to hand over, and a warning naming nothing is noise on every round of "+
-			"every task that never adopts the field", issues)
-	}
-	if got := num(t, otherScope, "round"); got != 2 {
-		t.Fatalf("round = %v, want 2 — the fixture must be past round 1 or this test is vacuous", got)
-	}
 }
 
 // ---------------------------------------------------------------------------
