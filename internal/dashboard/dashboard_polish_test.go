@@ -33,7 +33,7 @@ func TestReviseBannerExcludesSupersededFail(t *testing.T) {
 	report(t, st, "coverage", "fail", "operative coverage fail")
 	report(t, st, "refuter", "pass", "tried and could not")
 	consolidateStore(t, st, "revise")
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix coverage"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix coverage", store.RoundMeta{}); err != nil {
 		t.Fatalf("close revise: %v", err)
 	}
 	premortem(t, st, "pass") // task 142's gate: the loop-back needs one first

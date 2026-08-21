@@ -165,7 +165,7 @@ func revisedRoundCoverageFailed(t *testing.T) *Store {
 	if _, _, err := st.RecordConsolidation(ctx, 1, "revise", "coverage failed — fix and re-review"); err != nil {
 		t.Fatalf("consolidation: %v", err)
 	}
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "close criterion 3"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "close criterion 3", RoundMeta{}); err != nil {
 		t.Fatalf("close revise: %v", err)
 	}
 	return st

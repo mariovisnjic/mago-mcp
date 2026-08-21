@@ -82,13 +82,13 @@ func TestCloseReviewNeedsVerifyPass(t *testing.T) {
 	ctx := context.Background()
 	fullPassingRound(t, st, ctx)
 
-	if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); !errors.Is(err, ErrNoVerifyPass) {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "", RoundMeta{}); !errors.Is(err, ErrNoVerifyPass) {
 		t.Fatalf("ship without a verify: err = %v, want ErrNoVerifyPass", err)
 	}
 	if _, err := st.RecordVerify(ctx, 1, "slice", "rendered the component in jsdom with mock data", "prod feed flow: staging QA", "pass"); err != nil {
 		t.Fatalf("record verify pass: %v", err)
 	}
-	if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "", RoundMeta{}); err != nil {
 		t.Fatalf("ship after a passing verify: %v", err)
 	}
 }
@@ -131,7 +131,7 @@ func TestCompletionTriggerNeedsVerify(t *testing.T) {
 	if _, err := st.RecordVerify(ctx, 1, "delivery", "ran it end to end", "none", "pass"); err != nil {
 		t.Fatalf("record verify pass: %v", err)
 	}
-	if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "", RoundMeta{}); err != nil {
 		t.Fatalf("close ship: %v", err)
 	}
 

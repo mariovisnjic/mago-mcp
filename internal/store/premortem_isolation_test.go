@@ -117,7 +117,7 @@ func TestPremortemDoesNotMoveTheReportPile(t *testing.T) {
 	if _, err := st.RecordVerify(ctx, 1, "static", "suite green", "none", "pass"); err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	if _, _, _, err := st.CloseReview(ctx, 1, "ship", "roster unanimous"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "roster unanimous", RoundMeta{}); err != nil {
 		t.Errorf("close after a pre-mortem landed: %v — want the consolidation still operative", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestPremortemFailDoesNotTripTheShipFailAck(t *testing.T) {
 	}
 
 	// Empty notes on purpose: the fail-ack gate is exactly "ship + no notes".
-	if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "", RoundMeta{}); err != nil {
 		if errors.Is(err, ErrUnacknowledgedFail) {
 			t.Fatal("a failing pre-mortem tripped the ship fail-ack gate — it must gate nothing by itself")
 		}
@@ -165,7 +165,7 @@ func TestPremortemFailIsNotCarriedIntoTheNextRoster(t *testing.T) {
 	if _, _, err := st.RecordConsolidation(ctx, 1, "revise", "one more pass"); err != nil {
 		t.Fatalf("consolidate: %v", err)
 	}
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", ""); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); err != nil {
 		t.Fatalf("close round 2 as revise: %v", err)
 	}
 

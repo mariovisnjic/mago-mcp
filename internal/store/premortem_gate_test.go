@@ -52,7 +52,7 @@ func revisedTask(t *testing.T) (*Store, context.Context) {
 	st := scopedGreenTask(t)
 	ctx := context.Background()
 	closeableReviseRound(t, st, ctx)
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", ""); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); err != nil {
 		t.Fatalf("close round as revise: %v", err)
 	}
 	return st, ctx
@@ -176,7 +176,7 @@ func TestPremortemAtOlderHeadDoesNotSatisfyGate(t *testing.T) {
 		t.Fatalf("drift at the new head: %v", err)
 	}
 	closeableReviseRound(t, st, ctx)
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", ""); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); err != nil {
 		t.Fatalf("close round 2 as revise: %v", err)
 	}
 
@@ -215,7 +215,7 @@ func TestAdvanceUngatedAfterShipClose(t *testing.T) {
 	if _, err := st.RecordVerify(ctx, 1, "static", "suite green", "none", "pass"); err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	if _, _, _, err := st.CloseReview(ctx, 1, "ship", "roster unanimous"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "roster unanimous", RoundMeta{}); err != nil {
 		t.Fatalf("close ship: %v", err)
 	}
 

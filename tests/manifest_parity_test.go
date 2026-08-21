@@ -142,9 +142,19 @@ func multibyteEverything(t *testing.T, cs *mcp.ClientSession, id float64) {
 		"verdict":  "pass"}); env["ok"] != true {
 		t.Fatalf("verify not ok: %v", env)
 	}
+	// Both round-metadata fields (task 148) carry a NON-EMPTY value here. The
+	// parity assertion compares KEY SETS, so it would already catch a manifest
+	// projection that dropped a column even with both left empty — but a
+	// manifest reader that hardcodes "" instead of scanning the column would
+	// survive that, and this is the fixture where every other section's value is
+	// real too. The rule carries an em-dash like every other body in this
+	// fixture; round_commit stays inside the ref-safe alphabet, because the
+	// server echoes it back inside a git command a human pastes.
 	if env := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": id, "decision": "revise",
-		"notes": "revise " + emDash + " fix the ordering, then a fresh round"}); env["ok"] != true {
+		"notes":            "revise " + emDash + " fix the ordering, then a fresh round",
+		"termination_rule": "round-1 floor " + emDash + " a pessimistic-direction finding is a latent note",
+		"round_commit":     "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"}); env["ok"] != true {
 		t.Fatalf("review_close(revise) not ok: %v", env)
 	}
 
@@ -206,9 +216,15 @@ func multibyteEverything(t *testing.T, cs *mcp.ClientSession, id float64) {
 		"verdict":  "pass"}); env["ok"] != true {
 		t.Fatalf("round 2 verify not ok: %v", env)
 	}
+	// Round 2 records DIFFERENT round metadata from round 1, so the two decision
+	// rows carry distinct values: a manifest reader that returned the same
+	// column for every row — or that read the sticky ACTIVE value instead of the
+	// row's own — would otherwise pass with both rows agreeing by accident.
 	if env := callEnvelope(t, cs, "review_close", map[string]any{
 		"task_id": id, "decision": "ship",
-		"notes": "shipped " + emDash + " one note carried forward as a findings row"}); env["ok"] != true {
+		"notes":            "shipped " + emDash + " one note carried forward as a findings row",
+		"termination_rule": "round-2 floor " + emDash + " only a valid-input defect reopens the chain",
+		"round_commit":     "fedcba9876543210fedcba9876543210fedcba98"}); env["ok"] != true {
 		t.Fatalf("review_close not ok: %v", env)
 	}
 

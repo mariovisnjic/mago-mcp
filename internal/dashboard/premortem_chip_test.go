@@ -61,7 +61,7 @@ func revisedLane(t *testing.T, st *store.Store) {
 		report(t, st, c, "pass", "no findings")
 	}
 	consolidateStore(t, st, "revise")
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix the ordering before the next round"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix the ordering before the next round", store.RoundMeta{}); err != nil {
 		t.Fatalf("close revise: %v", err)
 	}
 }

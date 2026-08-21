@@ -26,7 +26,7 @@ func TestCompletionTriggerNeedsDriftPass(t *testing.T) {
 	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
 		t.Fatalf("record verify pass: %v", err)
 	}
-	if _, _, _, err := st.CloseReview(ctx, 1, "ship", "all pass"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "all pass", RoundMeta{}); err != nil {
 		t.Fatalf("close ship: %v", err)
 	}
 

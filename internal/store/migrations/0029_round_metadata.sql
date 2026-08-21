@@ -1,0 +1,54 @@
+-- 0029_round_metadata: the round's decision row gains two optional CONTEXT
+-- columns so a later round reads back what the previous one decided, instead of
+-- re-deriving it. Folded from tasks 143 and 144 — same edit shape, one migration.
+--
+-- termination_rule is the severity floor for the rest of the review chain. Task
+-- 139 ran five rounds because its floor — "a NEW finding that is
+-- pessimistic-direction, cosmetic, or requires a narrower interleaving than the
+-- last confirmed defect is recorded latent, not fixed" — was invented ad hoc by
+-- the round-4 consolidator. Recorded from round 1 and echoed by every later
+-- review_scope and task_read, each round's consolidator judges against it rather
+-- than re-deriving ship/revise philosophy from scratch.
+--
+-- round_commit is the lane commit capturing the round's code state, recorded by
+-- the LEAD. mago never runs git and never verifies it — the value is opaque and
+-- is stored verbatim, exactly as 0022 stores a dispatch handle. review_scope on
+-- round >= 2 names it back so the caller can declare the round DELTA instead of
+-- the cumulative lane diff: in task 139 the lane stayed uncommitted through
+-- round 4, so rounds 2-4 declared cumulative diffs of 758-911 lines and paid the
+-- full four-seat roster for deltas of ~30-120 lines.
+--
+-- NEITHER COLUMN GATES ANYTHING. No trigger reads either one, and none may grow
+-- a clause that does: both are context, like findings (0020) — an unrecorded
+-- rule never blocks a close, a ship or a completion. A gate over one would be a
+-- second review_close(revise) wearing a different name.
+--
+-- WHY NOT NULL DEFAULT '' AND NOT 0027'S NULLABLE-WITH-NO-DEFAULT. 0027 needed
+-- NULL because for a COUNT, 0 and "not reported" are different measurements its
+-- totals block must sum and count separately. Here empty and absent are ONE
+-- statement — there is no "reported empty rule" — and the active-value read is
+-- literally `WHERE <col> <> ''`, which is exactly the WHERE 0021_round_delta's
+-- header says a single absent-value keeps from disagreeing about. Pre-existing
+-- rows take '' and read as unset, with no backfill.
+--
+-- WHY NO CHECK ON round_commit. It is opaque — the server never parses it — and
+-- the only screen it needs belongs to the TOOL layer, which interpolates it into
+-- a git command it suggests to a human: tools.safeRef refuses a value that would
+-- read as a git flag at the ref position or carry a shell metacharacter, the
+-- same screen store.safeBranch applies to a branch for the same reason, and
+-- neither is backed by a column CHECK. A CHECK here would additionally make a
+-- legitimate historical value unrepresentable if that alphabet ever widens.
+--
+-- Plain ALTER TABLE ADD COLUMN — no index (trivial scale), no table rebuild, so
+-- none of 0005's rebuild hazards apply and the SIX triggers that read this table
+-- survive untouched: tasks_review_gate (0004, recreated 0005),
+-- review_decisions_fresh_reports (0004 -> 0008 -> 0015 -> 0024),
+-- review_decisions_need_consolidation (0009 -> 0024),
+-- review_decisions_need_drift_pass (0011), review_decisions_need_verify (0019)
+-- and review_decisions_current_round (0012). Not one of them names a column list
+-- or INSERTs into the table, so a new column is invisible to all six — as it is
+-- to the SELECT MAX(id) subqueries at 0004:52, 0005:50, 0012:19/27 and
+-- 0026:109/115, and to the re-round cap's COUNT(decision='revise') in Go.
+-- 0016/0017/0019/0020/0021/0022/0027 add columns the same way.
+ALTER TABLE review_decisions ADD COLUMN termination_rule TEXT NOT NULL DEFAULT '';
+ALTER TABLE review_decisions ADD COLUMN round_commit     TEXT NOT NULL DEFAULT '';

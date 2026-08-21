@@ -281,12 +281,20 @@ type ReviewReportManifest struct {
 }
 
 // ReviewDecisionManifest is one round decision without its notes.
+//
+// termination_rule and round_commit ride this projection VERBATIM — `notes`
+// stays the section's only manifested body. They are short shape-class values,
+// the treatment ReviewScopeManifest gives class/why/round ("they ARE the shape
+// … and they are short") and FindingManifest gives Resolution: a byte count
+// would answer nothing, since reading the rule back IS the point of the column.
 type ReviewDecisionManifest struct {
-	Round      int    `json:"round"`
-	Decision   string `json:"decision"`
-	NotesBytes int    `json:"notes_bytes"`
-	StageLogID int64  `json:"stage_log_id"`
-	CreatedAt  string `json:"created_at"`
+	Round           int    `json:"round"`
+	Decision        string `json:"decision"`
+	NotesBytes      int    `json:"notes_bytes"`
+	TerminationRule string `json:"termination_rule"`
+	RoundCommit     string `json:"round_commit"`
+	StageLogID      int64  `json:"stage_log_id"`
+	CreatedAt       string `json:"created_at"`
 }
 
 // ReviewLogManifest is ReviewLog without the report and notes bodies. task_read
@@ -341,7 +349,8 @@ func reviewLogManifest(ctx context.Context, tx *sql.Tx, id int64) ([]ReviewRepor
 	}
 
 	drows, err := tx.QueryContext(ctx,
-		`SELECT round, decision, LENGTH(CAST(notes AS BLOB)), stage_log_id, created_at
+		`SELECT round, decision, LENGTH(CAST(notes AS BLOB)), termination_rule, round_commit,
+		        stage_log_id, created_at
 		 FROM review_decisions WHERE task_id = ? ORDER BY id`, id)
 	if err != nil {
 		return nil, nil, err
@@ -351,7 +360,8 @@ func reviewLogManifest(ctx context.Context, tx *sql.Tx, id int64) ([]ReviewRepor
 	decisions := []ReviewDecisionManifest{}
 	for drows.Next() {
 		var d ReviewDecisionManifest
-		if err := drows.Scan(&d.Round, &d.Decision, &d.NotesBytes, &d.StageLogID, &d.CreatedAt); err != nil {
+		if err := drows.Scan(&d.Round, &d.Decision, &d.NotesBytes, &d.TerminationRule, &d.RoundCommit,
+			&d.StageLogID, &d.CreatedAt); err != nil {
 			return nil, nil, err
 		}
 		decisions = append(decisions, d)

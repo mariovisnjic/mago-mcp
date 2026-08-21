@@ -27,12 +27,79 @@ type ReviewReport struct {
 // ReviewDecision is the closing step's verdict on one review round.
 // StageLogID is the stage_log head the decision was made at — the completion
 // gate honors a ship only while that head is still the task's latest.
+//
+// TerminationRule and RoundCommit are the round's CONTEXT (task 148, migration
+// 0029), each "" when this close declared none. Neither carries omitempty,
+// unlike Notes above: the manifest twin's key set is compared against this shape
+// (tests/manifest_parity_test.go), so a key that vanishes on an empty value
+// would break parity on exactly the rows where both are empty — the common case.
+// It is also Dispatch.Tokens' reasoning, that an absence is better made visible
+// than inferred from a missing key.
 type ReviewDecision struct {
-	Round      int    `json:"round"`
-	Decision   string `json:"decision"`
-	Notes      string `json:"notes,omitempty"`
-	StageLogID int64  `json:"stage_log_id"`
-	CreatedAt  string `json:"created_at"`
+	Round           int    `json:"round"`
+	Decision        string `json:"decision"`
+	Notes           string `json:"notes,omitempty"`
+	TerminationRule string `json:"termination_rule"`
+	RoundCommit     string `json:"round_commit"`
+	StageLogID      int64  `json:"stage_log_id"`
+	CreatedAt       string `json:"created_at"`
+}
+
+// DefaultTerminationRule is the severity floor a review chain runs under until a
+// review_close records one of its own. Task 139 ran five rounds because its floor
+// was invented ad hoc by the round-4 consolidator; stated from round 1, each
+// round's consolidator judges new findings against it instead of re-deriving
+// ship/revise philosophy from scratch.
+//
+// ONE constant, substituted in ONE place (RoundMeta.EffectiveRule below) and
+// consumed by review_scope's reply, review_close's revise hint and task_read's
+// anchor. Restated in a jsonschema tag or a tool description it would drift from
+// the text actually returned — tools.greenCloseProtocol is the same constant for
+// the same reason.
+// The wording avoids naming a round NUMBER and avoids the phrase "this/that
+// round". That is not stylistic: the text is appended to review_close's revise
+// hint, and tests/findings_test.go's TestReviseCloseDescribesTheQueryItActually
+// Names scans that whole string for a round-scoping claim, because the
+// finding_list pointer beside it is NOT round-scoped and must never read as if
+// it were. Prose added to a shared `next` inherits its guards.
+const DefaultTerminationRule = "No termination rule was recorded for this task; this default floor applies until " +
+	"review_close(termination_rule=...) records one. Once a first review round has closed, a NEW finding is " +
+	"recorded as a latent note (finding_record) rather than fixed when it is pessimistic-direction (it fails " +
+	"safe — more review, a wider roster, a refusal where a pass was possible), cosmetic (naming, comment " +
+	"wording, a style the sibling code does not follow either), or requires a NARROWER interleaving than the " +
+	"last confirmed defect on this task. Everything else keeps the standing triage line: reachable by input " +
+	"that honours the contract -> revise; reachable only by input that contradicts it -> latent note, ship."
+
+// RoundMeta is the per-round context a close may carry: free (rule) and opaque
+// (commit) text the server records verbatim, never parses, and never gates on.
+//
+// A STRUCT rather than two more positional strings on CloseReview, which already
+// takes two adjacent free-text ones: four in a row is a silent-swap hazard, and a
+// swapped pair here would store a paragraph of prose as the commit hash and then
+// interpolate it into a git command suggested to a human. Named at every call
+// site, the swap is unrepresentable.
+//
+// This is the WRITE shape — one close's declarations. The READ of the same two
+// fields resolves differently: see activeRoundMeta, which returns the newest
+// NON-EMPTY value of each column rather than any single row's pair.
+type RoundMeta struct {
+	// TerminationRule is the severity floor for the rest of the chain; "" means
+	// this close declared none, which KEEPS whatever is already on record.
+	TerminationRule string
+	// RoundCommit is the lane commit capturing this round's code state, recorded
+	// by the LEAD — mago never runs git and never verifies it.
+	RoundCommit string
+}
+
+// EffectiveRule is the ONE place the default substitutes for an undeclared rule.
+// review_scope and task_read both resolve through it, so the two surfaces can
+// never disagree about which floor is in force — which is the whole value of
+// recording one.
+func (m RoundMeta) EffectiveRule() string {
+	if m.TerminationRule != "" {
+		return m.TerminationRule
+	}
+	return DefaultTerminationRule
 }
 
 // reviewOpenTask loads the status/stage guards shared by the review writers:
@@ -185,33 +252,41 @@ func (s *Store) RecordReview(ctx context.Context, id int64, checker, verdict, re
 // proposal so the close reply carries it. A 'ship' decision is what the
 // completion gate in the DB looks for; 'revise' leaves the task open and the
 // next report starts a fresh round.
-func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes string) (round int, missing []string, proposal string, err error) {
+//
+// meta is the round's CONTEXT, written verbatim to this round's decision row and
+// consulted by NO gate (task 148) — every refusal above is reached, or not,
+// exactly as it was before the fields existed. activeRule comes back so the
+// revise reply can state the floor now in force, which is not necessarily what
+// this close passed: a close that omits the rule keeps the one already on record
+// (activeRoundMeta), and the revise reply is the one message the next round's
+// reader is guaranteed to see.
+func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes string, meta RoundMeta) (round int, missing []string, proposal, activeRule string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, nil, "", err
+		return 0, nil, "", "", err
 	}
 	defer tx.Rollback() // no-op once Commit has succeeded
 
 	if err := reviewOpenTask(ctx, tx, id); err != nil {
-		return 0, nil, "", err
+		return 0, nil, "", "", err
 	}
 	round, err = currentRound(ctx, tx, id)
 	if err != nil {
-		return 0, nil, "", err
+		return 0, nil, "", "", err
 	}
 	head, err := stageHead(ctx, tx, id)
 	if err != nil {
-		return 0, nil, "", err
+		return 0, nil, "", "", err
 	}
 
 	// Only reports at the current head count — a report on since-changed code
 	// reads as missing here, so the close is refused until the checker
 	// re-reviews the code as it is now.
 	if missing, err = missingCheckers(ctx, tx, id, round, head); err != nil {
-		return 0, nil, "", err
+		return 0, nil, "", "", err
 	}
 	if len(missing) > 0 {
-		return round, missing, "", ErrReviewIncomplete
+		return round, missing, "", "", ErrReviewIncomplete
 	}
 
 	// The drift gate extends to the decision (task 18): a drift FAIL
@@ -220,10 +295,10 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 	// The review_decisions_need_drift_pass trigger backstops this.
 	passed, err := driftPassAt(ctx, tx, id, head)
 	if err != nil {
-		return round, nil, "", err
+		return round, nil, "", "", err
 	}
 	if !passed {
-		return round, nil, "", ErrNoDriftPass
+		return round, nil, "", "", ErrNoDriftPass
 	}
 
 	// The consolidator seat: the newest proposal for this round at this head.
@@ -231,7 +306,7 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 	// as a stale report — the seat re-runs on the code as it is now.
 	proposal, err = consolidationAt(ctx, tx, id, round, head)
 	if err != nil {
-		return round, nil, "", err
+		return round, nil, "", "", err
 	}
 
 	// Shipping over a fail verdict requires the acknowledgment on the record.
@@ -241,10 +316,10 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 		if err := tx.QueryRowContext(ctx,
 			`SELECT EXISTS(SELECT 1 FROM review_reports WHERE task_id = ? AND round = ? AND verdict = 'fail' AND stage_log_id = ?)`,
 			id, round, head).Scan(&anyFail); err != nil {
-			return 0, nil, "", err
+			return 0, nil, "", "", err
 		}
 		if anyFail {
-			return round, nil, "", ErrUnacknowledgedFail
+			return round, nil, "", "", ErrUnacknowledgedFail
 		}
 	}
 
@@ -255,10 +330,10 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 	if decision == "ship" {
 		verified, err := verifyPassAt(ctx, tx, id, head)
 		if err != nil {
-			return round, nil, "", err
+			return round, nil, "", "", err
 		}
 		if !verified {
-			return round, nil, "", ErrNoVerifyPass
+			return round, nil, "", "", ErrNoVerifyPass
 		}
 	}
 
@@ -276,10 +351,10 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 		var priorRevise int
 		if err := tx.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM review_decisions WHERE task_id = ? AND decision = 'revise'`, id).Scan(&priorRevise); err != nil {
-			return round, nil, "", err
+			return round, nil, "", "", err
 		}
 		if priorRevise >= reroundCap {
-			return round, nil, "", &ReroundCapError{PriorRevise: priorRevise, Cap: reroundCap}
+			return round, nil, "", "", &ReroundCapError{PriorRevise: priorRevise, Cap: reroundCap}
 		}
 	}
 
@@ -288,11 +363,68 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 	// review_decisions_fresh_reports / review_decisions_need_consolidation
 	// triggers backstop the checks above at the insert itself.
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO review_decisions (task_id, round, decision, notes, stage_log_id) VALUES (?, ?, ?, ?, ?)`,
-		id, round, decision, notes, head); err != nil {
-		return 0, nil, "", err
+		`INSERT INTO review_decisions (task_id, round, decision, notes, stage_log_id, termination_rule, round_commit)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id, round, decision, notes, head, meta.TerminationRule, meta.RoundCommit); err != nil {
+		return 0, nil, "", "", err
 	}
-	return round, nil, proposal, tx.Commit()
+
+	// Read AFTER the insert, so a close that declared a rule reports its own and
+	// one that omitted it reports the rule it inherited — the reply states what
+	// is in force from here, not what this call happened to pass.
+	active, err := activeRoundMeta(ctx, tx, id)
+	if err != nil {
+		return 0, nil, "", "", err
+	}
+	return round, nil, proposal, active.EffectiveRule(), tx.Commit()
+}
+
+// activeRoundMeta is the task's ACTIVE round metadata: the newest NON-EMPTY
+// value of each column, resolved independently per column. "" for a column no
+// close has ever declared.
+//
+// STICKY, not last-row-wins, and that is the load-bearing choice. The obvious
+// implementation reads the newest decision row and returns its pair — under which
+// a close that merely OMITS the rule deletes it, invisibly, and the next
+// consolidator cannot tell "no rule was ever set" from "a rule was set and
+// dropped". That forgetting is precisely what the field exists to survive: task
+// 139's floor was lost to exactly this, re-invented ad hoc in round 4 after four
+// rounds had already been judged without it.
+//
+// The cost — a rule is REPLACED, never cleared — falls the safe way. Nothing
+// gates on either field, so a stale floor is one the consolidator reads and can
+// disagree with, where a vanished one is nothing at all. Nothing is overwritten
+// either: each close's own value stays on its own row, so task_read's decision
+// history still answers "when did the floor change, and to what".
+//
+// For round_commit "newest non-empty" IS "the previous round's snapshot", and the
+// fallback when a close omitted one names an OLDER commit — which yields a LARGER
+// delta and therefore a WIDER roster, the direction DeriveScope already commits
+// to. review_scope names the hash it found, so a lead can see it is a round or
+// two behind.
+//
+// Two queries rather than one row: the columns are independent declarations, and
+// a close that recorded a commit but no rule must not shadow an earlier rule.
+func activeRoundMeta(ctx context.Context, tx *sql.Tx, id int64) (RoundMeta, error) {
+	var m RoundMeta
+	for _, col := range []struct {
+		query string
+		into  *string
+	}{
+		{`SELECT termination_rule FROM review_decisions
+		  WHERE task_id = ? AND termination_rule <> '' ORDER BY id DESC LIMIT 1`, &m.TerminationRule},
+		{`SELECT round_commit FROM review_decisions
+		  WHERE task_id = ? AND round_commit <> '' ORDER BY id DESC LIMIT 1`, &m.RoundCommit},
+	} {
+		err := tx.QueryRowContext(ctx, col.query, id).Scan(col.into)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // never declared: the zero value already says so
+		}
+		if err != nil {
+			return RoundMeta{}, err
+		}
+	}
+	return m, nil
 }
 
 // StageHead returns the id of the task's newest stage_log row (0 if none) —
@@ -418,7 +550,8 @@ func reviewLog(ctx context.Context, tx *sql.Tx, id int64) ([]ReviewReport, []Rev
 	}
 
 	drows, err := tx.QueryContext(ctx,
-		`SELECT round, decision, notes, stage_log_id, created_at FROM review_decisions WHERE task_id = ? ORDER BY id`, id)
+		`SELECT round, decision, notes, termination_rule, round_commit, stage_log_id, created_at
+		 FROM review_decisions WHERE task_id = ? ORDER BY id`, id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -427,7 +560,8 @@ func reviewLog(ctx context.Context, tx *sql.Tx, id int64) ([]ReviewReport, []Rev
 	decisions := []ReviewDecision{}
 	for drows.Next() {
 		var d ReviewDecision
-		if err := drows.Scan(&d.Round, &d.Decision, &d.Notes, &d.StageLogID, &d.CreatedAt); err != nil {
+		if err := drows.Scan(&d.Round, &d.Decision, &d.Notes, &d.TerminationRule, &d.RoundCommit,
+			&d.StageLogID, &d.CreatedAt); err != nil {
 			return nil, nil, err
 		}
 		decisions = append(decisions, d)

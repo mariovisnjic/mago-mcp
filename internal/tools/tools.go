@@ -358,7 +358,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_scope",
-		Description: "Declare the lane diff's shape (verbatim `git diff --numstat --no-renames` output; optionally the matching `git diff --name-status --no-renames` as name_status) and get back the derived checker roster for the round: docs-only → coverage; small code diff → security + validity + refuter; additions-only code diff proven by name_status → validity + coverage + refuter (leaf); else all four. The refuter — the adversarial red-team seat — joins every roster containing a code seat; a docs-only round has no code to refute. Recorded at the current stage head; no declaration means the full roster.",
+		Description: "Declare the lane diff's shape (verbatim `git diff --numstat --no-renames` output; optionally the matching `git diff --name-status --no-renames` as name_status) and get back the derived checker roster for the round: docs-only → coverage; small code diff → security + validity + refuter; additions-only code diff proven by name_status → validity + coverage + refuter (leaf); else all four. The refuter — the adversarial red-team seat — joins every roster containing a code seat; a docs-only round has no code to refute. Recorded at the current stage head; no declaration means the full roster. The reply also carries termination_rule — the severity floor the round's consolidator judges new findings against, as recorded by a previous review_close or a default until one is — and, on round >= 2 when a prior close recorded a round_commit and no delta_numstat was passed, an `issues` entry naming that hash and the git command that produces the round delta (guidance, not a refusal).",
 	}, h.reviewScope)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -378,7 +378,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "review_close",
-		Description: "Close the current review round with a decision once every required checker reported (the review_scope roster; all four when none was declared) and the consolidator's proposal is recorded (review_consolidate): 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after).",
+		Description: "Close the current review round with a decision once every required checker reported (the review_scope roster; all four when none was declared) and the consolidator's proposal is recorded (review_consolidate): 'ship' unlocks completion, 'revise' means another round of changes (and a fresh review round after). Two optional fields record the round's CONTEXT for the rounds after it, and neither gates anything: termination_rule sets the severity floor every later review_scope and task_read echoes (sticky — omitting it keeps the rule already on record), and round_commit records the lane commit you made for this round so the next round's review_scope can steer you to declare the delta instead of the cumulative diff. mago never runs git and never verifies the hash.",
 	}, h.reviewClose)
 
 	// The findings surface. finding_record's description and InputSchema are both

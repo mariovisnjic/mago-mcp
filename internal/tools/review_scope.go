@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/mariovisnjic/mago-mcp/internal/reply"
@@ -75,13 +76,45 @@ func (h *handlers) reviewScope(ctx context.Context, _ *mcp.CallToolRequest, in r
 	}
 
 	next := "spawn the required checkers (" + strings.Join(sc.Roster, ", ") + ") and record each with review_report — after a passing drift_check"
-	return reply.Emit(reply.OK(next, reply.Envelope{
-		"task_id":      in.TaskID,
-		"class":        sc.Class,
-		"roster":       sc.Roster,
-		"why":          sc.Why,
-		"roster_why":   sc.RosterWhy,
-		"round":        sc.Round,
-		"stage_log_id": sc.StageLogID,
-	}))
+	env := reply.OK(next, reply.Envelope{
+		"task_id": in.TaskID,
+		"class":   sc.Class,
+		"roster":  sc.Roster,
+		"why":     sc.Why,
+		// The severity floor this round's consolidator judges new findings
+		// against — whatever a review_close recorded, or the default until one
+		// does. Unconditional: a consolidator that has to go ASK for the floor
+		// re-derives it instead, which is the round count this exists to cut
+		// (task 139 ran five because its floor was invented in round 4).
+		"termination_rule": sc.TerminationRule,
+		"roster_why":       sc.RosterWhy,
+		"round":            sc.Round,
+		"stage_log_id":     sc.StageLogID,
+	})
+
+	// The round-delta guidance. All three conjuncts are load-bearing: the round is
+	// the SERVER's (0012's "derived, not declared"), so round 1 — which has no
+	// previous round — is structurally excluded; an already-declared delta leaves
+	// this path exactly as it was before the feature existed; and with no recorded
+	// commit there is no hash to name, so a task that never adopts the field never
+	// sees a warning it could not act on.
+	//
+	// A WARN, never a refusal. Neither new field may gate anything mechanically;
+	// omitting the delta yields the WIDER (cumulative) roster, which is the
+	// conservative outcome a refusal would be blocking in order to make cheaper;
+	// and mago never runs git, so it cannot check that the stored hash still
+	// resolves — refusing on a hash it cannot validate would strand a lead whose
+	// only way forward is a fabricated paste.
+	if sc.Round >= 2 && deltaNumstat == "" && sc.PriorRoundCommit != "" {
+		env["issues"] = []string{fmt.Sprintf(
+			"round %d declared no delta_numstat, so the roster was derived from the CUMULATIVE lane diff — "+
+				"which only grows, so a small revise pays a full panel (task 139: cumulative diffs of "+
+				"758-911 lines for round deltas of ~30-120). Round %d's close recorded round_commit %s. "+
+				"Re-run review_scope with delta_numstat=`git diff --numstat --no-renames %s` and "+
+				"delta_name_status=`git diff --name-status --no-renames %s` to scope the roster to what THIS "+
+				"round changed. Not a refusal: the cumulative roster is the conservative one, and mago never "+
+				"runs git, so it cannot check that hash for you.",
+			sc.Round, sc.Round-1, sc.PriorRoundCommit, sc.PriorRoundCommit, sc.PriorRoundCommit)}
+	}
+	return reply.Emit(env)
 }

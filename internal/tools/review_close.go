@@ -11,11 +11,34 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// maxTerminationRuleBytes caps the termination rule, far below the 64 KB
+// free-text ceiling every other body gets. The reason is specific to this field:
+// it is echoed into review_scope's AND task_read's replies on EVERY later call,
+// against a 32 KiB reply ceiling — so its size is paid over and over, by callers
+// that never passed it. A severity floor is a sentence or two (task 139's real
+// one is ~180 bytes); maxLabelBytes sets the precedent for "this is a caption,
+// not a report".
+const maxTerminationRuleBytes = 2048
+
+// maxRoundCommitBytes caps the round commit, on the dispatch handle's precedent
+// (dispatch_open.go): an opaque token the server records verbatim and NEVER
+// parses, bounded only so one cannot bloat the store or the replies that echo
+// it. 200 bytes covers any hash form plus a long ref name.
+const maxRoundCommitBytes = 200
+
 // reviewCloseInput is the argument schema for review_close.
+//
+// TerminationRule and RoundCommit are the round's CONTEXT (task 148). Plain
+// strings rather than dispatch_close's *int64 pair: there, absent-vs-zero is a
+// real distinction because a seat that cost 0 tokens is a measurement. Here ""
+// and absent are one statement — there is no meaningful empty rule — which is
+// the same reason both columns are NOT NULL with an empty default (0029).
 type reviewCloseInput struct {
-	TaskID   int64  `json:"task_id" jsonschema:"id of the task whose review round to close"`
-	Decision string `json:"decision" jsonschema:"the closing decision: 'ship' (unlocks completion) or 'revise' (another round of changes is needed)"`
-	Notes    string `json:"notes,omitempty" jsonschema:"why — especially for revise: what must change before the next round"`
+	TaskID          int64  `json:"task_id" jsonschema:"id of the task whose review round to close"`
+	Decision        string `json:"decision" jsonschema:"the closing decision: 'ship' (unlocks completion) or 'revise' (another round of changes is needed)"`
+	Notes           string `json:"notes,omitempty" jsonschema:"why — especially for revise: what must change before the next round"`
+	TerminationRule string `json:"termination_rule,omitempty" jsonschema:"OPTIONAL severity floor for the rest of this task's review chain — free text, deliberately not an enum. Once recorded, every later review_scope and task_read echoes it, so each round's consolidator judges new findings against it instead of re-deriving ship/revise philosophy from scratch. STICKY: omitting it on a later close KEEPS the rule already on record; passing a new one replaces it. Gates nothing."`
+	RoundCommit     string `json:"round_commit,omitempty" jsonschema:"OPTIONAL lane commit hash capturing this round's code state — run 'git add -A' and commit the round's work BEFORE closing, then pass the resulting hash. mago never runs git and never verifies it; it is recorded verbatim so the NEXT round's review_scope can name it back and you can declare the round delta instead of the ever-growing cumulative diff. Must be ref-safe: it is echoed inside a git command you will paste. Gates nothing."`
 }
 
 // reviewClose records the closing step's decision on the current review round.
@@ -32,7 +55,45 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		return reply.Emit(reply.Fail("invalid-argument", "keep notes under 64KB — summarize", "notes exceeds the 64KB limit"))
 	}
 
-	round, missing, proposal, err := h.store.CloseReview(ctx, in.TaskID, decision, notes)
+	// The round-metadata screens run BEFORE the write, and that ordering is the
+	// point: a refusal that had already recorded the decision would leave a round
+	// closed with metadata it can never carry, since the close is once-per-round.
+	terminationRule := strings.TrimSpace(in.TerminationRule)
+	if len(terminationRule) > maxTerminationRuleBytes {
+		// Deliberately no echo, not even a truncEcho: the caller already holds
+		// its own copy, the refusal's job is to name the bound, and repeating an
+		// oversized value back is how a 70 KB argument became a 71,841-byte reply.
+		return reply.Emit(reply.Fail("invalid-argument",
+			fmt.Sprintf("keep termination_rule under %d bytes — it is a severity FLOOR (a sentence or two), "+
+				"and every later review_scope and task_read echoes it, so its size is paid on every "+
+				"subsequent read. Put the reasoning in notes, which takes 64KB.", maxTerminationRuleBytes),
+			fmt.Sprintf("termination_rule is %d bytes, over the %d-byte limit", len(terminationRule), maxTerminationRuleBytes)))
+	}
+
+	roundCommit := strings.TrimSpace(in.RoundCommit)
+	if len(roundCommit) > maxRoundCommitBytes {
+		return reply.Emit(reply.Fail("invalid-argument",
+			fmt.Sprintf("keep round_commit under %d bytes — it is a commit hash or ref, not a message", maxRoundCommitBytes),
+			fmt.Sprintf("round_commit is %d bytes, over the %d-byte limit", len(roundCommit), maxRoundCommitBytes)))
+	}
+	// The ref-safe screen. mago never RUNS git — but it echoes this value back
+	// inside a `git diff --numstat --no-renames <commit>` line that a HUMAN pastes
+	// into a shell, so the value has to be safe at that command's ref position.
+	// A leading '-' reads as a git FLAG there (`--force`, `--output=`), which is
+	// argv-level and survives quoting, and a shell metacharacter is injection into
+	// the lead's terminal. safeRef is reused verbatim rather than restated:
+	// store.safeBranch guards worktree_add_command's unquoted branch for exactly
+	// this reason, and a second alphabet would be a second thing to keep in sync.
+	if roundCommit != "" && !safeRef.MatchString(roundCommit) {
+		return reply.Emit(reply.Fail("invalid-argument",
+			"round_commit must be a ref-safe hash or ref name (letters, digits, then any of . _ / -) — the "+
+				"server echoes it back inside a git command you paste into a shell, so a leading '-' would "+
+				"read as a git flag at the ref position and a shell metacharacter would run",
+			"unsafe round_commit: "+truncEcho(roundCommit)))
+	}
+
+	round, missing, proposal, activeRule, err := h.store.CloseReview(ctx, in.TaskID, decision, notes,
+		store.RoundMeta{TerminationRule: terminationRule, RoundCommit: roundCommit})
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.NotFound(in.TaskID))
@@ -100,6 +161,29 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 			"run a fresh review round — the items still open and marked required on this task are at "+
 			"finding_list(task_id=%d, required=true), which spans every round they were raised in: that query "+
 			"has no round filter", in.TaskID, in.TaskID)
+
+		// Two more things the next round's reader needs, and this is the reply it
+		// is guaranteed to see (same reason as the pointer above).
+		//
+		// The COMMIT instruction goes here rather than at the next review_scope
+		// because it is only actionable NOW: once the fix is written the round's
+		// boundary is gone, and review_scope can then do nothing but say so.
+		//
+		// The FLOOR is the one CloseReview resolved after the write, not the value
+		// this call passed: a close that omitted the rule inherits the one already
+		// on record, and stating what this call sent would report an empty floor on
+		// exactly the close that is relying on the sticky one.
+		//
+		// The wording names no round NUMBER and avoids "this/that round":
+		// tests/findings_test.go's TestReviseCloseDescribesTheQueryItActuallyNames
+		// scans this whole string for a round-scoping claim, because the
+		// finding_list pointer above is NOT round-scoped and must never read as if
+		// it were. Prose appended to a shared `next` inherits its guards — which is
+		// what caught the first draft of this sentence.
+		next += ". Then COMMIT the lane (git add -A && git commit) and pass that hash as " +
+			"review_close(round_commit=...) when you close the next review round — review_scope needs it to " +
+			"derive the roster from what changed since that commit, instead of the cumulative lane diff, " +
+			"which only grows. The severity floor now in force: " + activeRule
 	}
 	env := reply.OK(next, reply.Envelope{
 		"task_id":  in.TaskID,
@@ -107,6 +191,16 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		"decision": decision,
 		"proposal": proposal,
 	})
+	// Echo only what was actually RECORDED, so a present key is a declaration and
+	// an absent key an omission — dispatch_close's rule, and the reason it matters
+	// here is the sticky read: a close that omitted the rule did not clear it, and
+	// echoing "" would say it had.
+	if terminationRule != "" {
+		env["termination_rule"] = terminationRule
+	}
+	if roundCommit != "" {
+		env["round_commit"] = roundCommit
+	}
 	// The closing step owns the decision, but overruling the consolidator
 	// goes on the record — surfaced, not gated.
 	if decision != proposal {

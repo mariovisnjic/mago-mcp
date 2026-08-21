@@ -27,9 +27,22 @@ type ReviewScope struct {
 	// correct roster from a coincidentally-correct one (criterion 12). It rides
 	// the RecordScope reply only; ScopeLog leaves it nil (omitempty drops the
 	// key) because it is derived at the write, not a stored column.
-	RosterWhy  map[string]string `json:"roster_why,omitempty"`
-	Declared   string            `json:"declared"`
-	NameStatus string            `json:"name_status"`
+	RosterWhy map[string]string `json:"roster_why,omitempty"`
+	// TerminationRule and PriorRoundCommit are the round's inherited CONTEXT
+	// (task 148), and they ride the RecordScope reply ONLY — exactly like
+	// RosterWhy above and for the same reason: both are resolved at the write
+	// from the task's CLOSES, not stored on this row, so ScopeLog and
+	// ScopeLogManifest leave them empty and omitempty drops the keys (which is
+	// what keeps the verbatim/manifest key parity untouched).
+	//
+	// TerminationRule is already RESOLVED — the recorded rule, or the default —
+	// because every reader wants the floor in force, not the raw column.
+	// PriorRoundCommit is "" when no close ever recorded one, which is what keeps
+	// the round >= 2 guidance silent on a task that never adopted the field.
+	TerminationRule  string `json:"termination_rule,omitempty"`
+	PriorRoundCommit string `json:"prior_round_commit,omitempty"`
+	Declared         string `json:"declared"`
+	NameStatus       string `json:"name_status"`
 	// Delta / DeltaNameStatus are the verbatim round-delta declarations (the
 	// diff since the previous round), "" when none; Round is the round this
 	// scope was declared for (currentRound at the write). Round 1 has no
@@ -459,6 +472,11 @@ func carriedSeats(ctx context.Context, tx *sql.Tx, id int64, prevRound int) ([]s
 // or a declaration doesn't parse (ErrBadNumstat, ErrBadNameStatus,
 // ErrBadDeltaNumstat, ErrBadDeltaNameStatus). A re-declaration at the same head
 // supersedes — the newest one is what gates, like the drift check.
+//
+// The returned ReviewScope also carries the round's inherited context — the
+// active termination rule and the newest recorded round_commit (task 148) — read
+// in the same transaction. Neither affects the derivation: they are context the
+// tool layer turns into guidance.
 func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, deltaNumstat, deltaNameStatus string) (ReviewScope, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -510,8 +528,16 @@ func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, 
 		}
 	}
 
+	// The round's inherited context, read in THIS transaction so the rule the
+	// reply states and the round it states it for are one observation.
+	meta, err := activeRoundMeta(ctx, tx, id)
+	if err != nil {
+		return ReviewScope{}, err
+	}
+
 	sc := ReviewScope{
 		Class: class, Roster: roster, Why: why, RosterWhy: rosterWhy,
+		TerminationRule: meta.EffectiveRule(), PriorRoundCommit: meta.RoundCommit,
 		Declared: numstat, NameStatus: nameStatus,
 		Delta: deltaNumstat, DeltaNameStatus: deltaNameStatus,
 		Round: round, StageLogID: head,

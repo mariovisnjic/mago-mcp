@@ -59,7 +59,7 @@ func TestTwoRevisesAllowed(t *testing.T) {
 	ctx := context.Background()
 
 	closeableReviseRound(t, st, ctx)
-	round, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it")
+	round, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{})
 	if err != nil {
 		t.Fatalf("first revise close: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestTwoRevisesAllowed(t *testing.T) {
 	}
 
 	closeableReviseRound(t, st, ctx)
-	round, _, _, err = st.CloseReview(ctx, 1, "revise", "fix it again")
+	round, _, _, _, err = st.CloseReview(ctx, 1, "revise", "fix it again", RoundMeta{})
 	if err != nil {
 		t.Fatalf("second revise close: %v", err)
 	}
@@ -94,13 +94,13 @@ func TestThirdReviseRefusedWithoutNotes(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		closeableReviseRound(t, st, ctx)
-		if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+		if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{}); err != nil {
 			t.Fatalf("revise close %d: %v", i+1, err)
 		}
 	}
 
 	closeableReviseRound(t, st, ctx)
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", ""); !errors.Is(err, ErrReroundCap) {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); !errors.Is(err, ErrReroundCap) {
 		t.Fatalf("third revise with empty notes: err = %v, want ErrReroundCap", err)
 	}
 	// The refused close wrote no decision — still exactly two revises on record.
@@ -117,13 +117,13 @@ func TestThirdReviseAllowedWithNotes(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		closeableReviseRound(t, st, ctx)
-		if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+		if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{}); err != nil {
 			t.Fatalf("revise close %d: %v", i+1, err)
 		}
 	}
 
 	closeableReviseRound(t, st, ctx)
-	round, _, _, err := st.CloseReview(ctx, 1, "revise", "human approved round 4")
+	round, _, _, _, err := st.CloseReview(ctx, 1, "revise", "human approved round 4", RoundMeta{})
 	if err != nil {
 		t.Fatalf("third revise with acknowledging notes: err = %v, want success", err)
 	}
@@ -154,7 +154,7 @@ func TestShipDoesNotCountTowardCap(t *testing.T) {
 
 		for i := 0; i < 2; i++ {
 			closeableReviseRound(t, st, ctx)
-			if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+			if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{}); err != nil {
 				t.Fatalf("revise close %d: %v", i+1, err)
 			}
 		}
@@ -170,7 +170,7 @@ func TestShipDoesNotCountTowardCap(t *testing.T) {
 		if _, err := st.RecordVerify(ctx, 1, "static", "go test ./... green", "none", "pass"); err != nil {
 			t.Fatalf("record verify pass: %v", err)
 		}
-		if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
+		if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "", RoundMeta{}); err != nil {
 			t.Fatalf("ship at the cap with empty notes: err = %v, want success (ship is excluded)", err)
 		}
 	})
@@ -185,7 +185,7 @@ func TestShipDoesNotCountTowardCap(t *testing.T) {
 
 		// Revise #1 (round 1).
 		closeableReviseRound(t, st, ctx)
-		if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+		if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{}); err != nil {
 			t.Fatalf("revise #1: %v", err)
 		}
 
@@ -201,7 +201,7 @@ func TestShipDoesNotCountTowardCap(t *testing.T) {
 		if _, err := st.RecordVerify(ctx, 1, "static", "go test ./... green", "none", "pass"); err != nil {
 			t.Fatalf("record verify pass: %v", err)
 		}
-		if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
+		if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "", RoundMeta{}); err != nil {
 			t.Fatalf("interleaved ship: %v", err)
 		}
 
@@ -219,7 +219,7 @@ func TestShipDoesNotCountTowardCap(t *testing.T) {
 
 		// Revise #2 (round 3).
 		closeableReviseRound(t, st, ctx)
-		if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+		if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{}); err != nil {
 			t.Fatalf("revise #2: %v", err)
 		}
 
@@ -240,7 +240,7 @@ func TestShipDoesNotCountTowardCap(t *testing.T) {
 		// The third revise is gated at priorRevise == 2 — the voided ship
 		// neither pushed the cap early nor spares this close.
 		closeableReviseRound(t, st, ctx)
-		if _, _, _, err := st.CloseReview(ctx, 1, "revise", ""); !errors.Is(err, ErrReroundCap) {
+		if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); !errors.Is(err, ErrReroundCap) {
 			t.Fatalf("third revise after a voided ship: err = %v, want ErrReroundCap", err)
 		}
 	})
@@ -260,7 +260,7 @@ func TestShipDoesNotCountTowardCap(t *testing.T) {
 
 		// Revise #1 (round 1).
 		closeableReviseRound(t, st, ctx)
-		if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+		if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{}); err != nil {
 			t.Fatalf("revise #1: %v", err)
 		}
 
@@ -277,7 +277,7 @@ func TestShipDoesNotCountTowardCap(t *testing.T) {
 		if _, err := st.RecordVerify(ctx, 1, "static", "go test ./... green", "none", "pass"); err != nil {
 			t.Fatalf("record verify pass: %v", err)
 		}
-		if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
+		if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "", RoundMeta{}); err != nil {
 			t.Fatalf("interleaved ship: %v", err)
 		}
 		if _, err := st.AdvanceStage(ctx, 1, "red", "reopen"); err != nil {
@@ -307,7 +307,7 @@ func TestShipDoesNotCountTowardCap(t *testing.T) {
 		// even though total decisions == 2 == reroundCap. A COUNT(*) regression
 		// gates here; the correct decision='revise' filter does not.
 		closeableReviseRound(t, st, ctx)
-		if _, _, _, err := st.CloseReview(ctx, 1, "revise", ""); err != nil {
+		if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); err != nil {
 			t.Fatalf("empty-notes revise at priorRevise==1 (one ship interleaved): err = %v, want success — the ship must not count", err)
 		}
 	})
@@ -323,7 +323,7 @@ func TestReRunSeatDoesNotIncrementCap(t *testing.T) {
 
 	// Revise #1 (round 1).
 	closeableReviseRound(t, st, ctx)
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{}); err != nil {
 		t.Fatalf("revise #1: %v", err)
 	}
 	if n := reviseCount(t, st, ctx); n != 1 {
@@ -391,7 +391,7 @@ func TestReRunSeatDoesNotIncrementCap(t *testing.T) {
 	}
 
 	// Revise #2 (round 2 close) — the only write that bumps the count.
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{}); err != nil {
 		t.Fatalf("revise #2: %v", err)
 	}
 	if n := reviseCount(t, st, ctx); n != 2 {
@@ -400,7 +400,7 @@ func TestReRunSeatDoesNotIncrementCap(t *testing.T) {
 
 	// The cap fires exactly on the third revise, not earlier.
 	closeableReviseRound(t, st, ctx)
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", ""); !errors.Is(err, ErrReroundCap) {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); !errors.Is(err, ErrReroundCap) {
 		t.Fatalf("third revise: err = %v, want ErrReroundCap", err)
 	}
 }

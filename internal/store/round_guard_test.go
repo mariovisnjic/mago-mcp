@@ -27,7 +27,7 @@ func revisedRound(t *testing.T) *Store {
 	if _, _, err := st.RecordConsolidation(ctx, 1, "revise", "one finding survives"); err != nil {
 		t.Fatalf("record consolidation: %v", err)
 	}
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{}); err != nil {
 		t.Fatalf("close revise: %v", err)
 	}
 	return st

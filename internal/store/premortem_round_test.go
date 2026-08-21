@@ -54,7 +54,7 @@ func twiceRevisedAtOneHead(t *testing.T) (*Store, context.Context, int64) {
 	// Round 2 runs and closes revise at the SAME head — no advance, because the
 	// fix it asked for needed no code change.
 	closeableReviseRound(t, st, ctx)
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", ""); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); err != nil {
 		t.Fatalf("close round 2 as revise: %v", err)
 	}
 
@@ -177,7 +177,7 @@ func TestPremortemRoundIsTheRoundItPrepares(t *testing.T) {
 	}
 
 	closeableReviseRound(t, st, ctx)
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", ""); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); err != nil {
 		t.Fatalf("close round 2 as revise: %v", err)
 	}
 

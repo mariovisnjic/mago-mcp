@@ -161,7 +161,9 @@ func taskReadDescription() string {
 		"Non-operative means rows the gates no longer consult at the current stage head: a superseded drift or verify re-run, a scope declaration or checker report pinned to an older head or an older round, a consolidation a later report outran. " +
 		"findings are the exception, and carry no `operative` flag at any level: no gate consults a finding, so nothing there is ever superseded — the section is keyed on `status` instead, so at the operative level it returns the OUTSTANDING (still open) ones rather than the gate-consulted ones, and a finding survives every head move and outlives its task. " +
 		"`sections` narrows the payload to any of " + strings.Join(readSections, ", ") + "; omitted it returns the composed brief (the original plus every addendum, verbatim) and every history EXCEPT brief_addenda, whose text the composed brief already carries, and findings and mutation_runs, both far more numerous than the rest and so asked for BY NAME. mutation_runs is the raw per-round sweep, capped and keyed on round (operative = the current round's sweep); for the diff — which mutants changed verdict between rounds — use mutation_regression. An empty array is refused, and asking for brief AND brief_addenda together degrades the addenda to seq/text_bytes/created_at (declared in `issues`) so the text still ships once. " +
-		"Every reply carries stage_head, round (in progress), operative_round, required_roster, shipped_at_head and findings_open, so a reader can check the freshness verdict rather than trust it — and tell whether the findings section is worth asking for. Across tasks (\"what is outstanding on this repo?\") use finding_list instead."
+		"Every reply carries stage_head, round (in progress), operative_round, required_roster, shipped_at_head, findings_open, termination_rule and round_commit, so a reader can check the freshness verdict rather than trust it — and tell whether the findings section is worth asking for. " +
+		"termination_rule is the severity floor the review chain judges new findings against — the newest one any review_close recorded, or a default guidance text until one does — and round_commit is the newest lane commit a close recorded (\"\" if none); both are CONTEXT that gates nothing, and each round's own values are on its review_decisions row. " +
+		"Across tasks (\"what is outstanding on this repo?\") use finding_list instead."
 }
 
 // taskRead returns one task by id, or a not-found envelope. What comes back is
@@ -297,6 +299,16 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 	// default selection, so this count is what tells a reader whether asking for it
 	// is worth the payload.
 	out["findings_open"] = anchors.OpenFindings
+	// The seventh and eighth: the round context in force (task 148). The rule is
+	// RESOLVED — the recorded one, or the default — because a reader wants the
+	// floor it must judge by, not the raw column; the commit is the raw newest
+	// value, "" when no close ever recorded one, so "nothing recorded" stays
+	// distinguishable from "not reported". Both ride the ENVELOPE rather than a
+	// section, for required_roster's reason: they are consulted whatever
+	// `sections` asked for. The per-round columns on the review_decisions rows are
+	// the audit trail behind them — which close set what, and when.
+	out["termination_rule"] = anchors.Meta.EffectiveRule()
+	out["round_commit"] = anchors.Meta.RoundCommit
 
 	// The composed brief: the original plus every appended addendum, in order
 	// (task_amend_brief). The raw addenda are a section of their own, so the

@@ -120,7 +120,7 @@ func TestReviseBannerNamesDenierAndWhy(t *testing.T) {
 	report(t, st, "coverage", "pass", "all cases covered")
 	report(t, st, "refuter", "pass", "tried and could not")
 	consolidateStore(t, st, "revise")
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix the injection before re-review"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix the injection before re-review", store.RoundMeta{}); err != nil {
 		t.Fatalf("close revise: %v", err)
 	}
 	premortem(t, st, "pass") // task 142's gate: the loop-back needs one first
@@ -177,7 +177,7 @@ func TestShippedShowsDone(t *testing.T) {
 	if _, err := st.RecordVerify(ctx, 1, "static", "ran the artifact", "none", "pass"); err != nil {
 		t.Fatalf("record verify pass: %v", err)
 	}
-	if _, _, _, err := st.CloseReview(ctx, 1, "ship", ""); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "ship", "", store.RoundMeta{}); err != nil {
 		t.Fatalf("close ship: %v", err)
 	}
 	s := New(st)

@@ -148,7 +148,7 @@ func TestRecordScopeCarriesForwardRefuterFail(t *testing.T) {
 	if _, _, err := st.RecordConsolidation(ctx, 1, "revise", "the refuter's finding is a valid-input defect"); err != nil {
 		t.Fatalf("consolidation: %v", err)
 	}
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix the refuter's finding"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix the refuter's finding", RoundMeta{}); err != nil {
 		t.Fatalf("close revise: %v", err)
 	}
 

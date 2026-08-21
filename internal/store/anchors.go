@@ -32,6 +32,12 @@ type TaskAnchors struct {
 	Decisions      []ReviewDecisionManifest
 	Pile           int64
 	OpenFindings   int
+	// Meta is the task's ACTIVE round metadata (task 148): the newest non-empty
+	// termination_rule and round_commit across its closes. Read HERE, in the same
+	// transaction as Round and the decision rows it is derived from, for the reason
+	// this struct exists — a separate read could hand back a rule from a close the
+	// same reply's decision section does not contain.
+	Meta RoundMeta
 	// The verbatim halves, filled only when the caller asks for bodies. They are
 	// the SAME two queries as Reports/Decisions above with the bodies included, so
 	// reading them separately — which is what task_read did — is one more
@@ -96,6 +102,9 @@ func (s *Store) ReadAnchors(ctx context.Context, id int64, bodies bool,
 		return TaskAnchors{}, err
 	}
 	if a.OpenFindings, err = openFindingCount(ctx, tx, id); err != nil {
+		return TaskAnchors{}, err
+	}
+	if a.Meta, err = activeRoundMeta(ctx, tx, id); err != nil {
 		return TaskAnchors{}, err
 	}
 	// Last, and only when asked: the bodies are the expensive half, and a caller

@@ -168,8 +168,17 @@ always-visible home for the lane link; chat replies stay the fallback.
      `<prev-round-commit>` names a real snapshot; that commit also gives the
      drift seat a diffable per-round baseline instead of forcing it to
      reconstruct scope from mtimes. mago is git-blind: it never runs git, so
-     the delta is a paste, like the cumulative. The `why` in the reply names why
-     each seat is in the roster (its size clause or `<seat>: failed round N`).
+     the delta is a paste, like the cumulative. So that `<prev-round-commit>`
+     survives the lead, **record it at the close**: `review_close` takes an
+     optional `round_commit` — the hash you just made, stored verbatim and never
+     verified — and the next round's `review_scope` names it back to you. Passed
+     nothing to diff against, a round declares only the cumulative and pays the
+     wider roster, which is why a round ≥ 2 declaration with a stored commit and
+     no `delta_numstat` comes back with an `issues` entry naming that hash and the
+     exact command: guidance, never a refusal — the cumulative roster is the
+     conservative one, and mago cannot check that the hash still resolves. The
+     `why` in the reply names why each seat is in the roster (its size clause or
+     `<seat>: failed round N`).
   2. Run the drift check — a cheap read of the lane's diff against the
      task's `brief` (criteria coverage, scope, test fidelity) — and record it
      with `drift_check`. A pass unlocks `review_report` — and stays required
@@ -204,7 +213,22 @@ always-visible home for the lane link; chat replies stay the fallback.
      `review_consolidate` + `review_close` gates stay mandatory. The server
      refuses `review_close` until the consolidation is the round's last word: a
      stage move or any report recorded after it voids it (re-run the seat).
-  6. Decide with `review_close`: `ship` unlocks completion (the drift pass
+  6. Decide with `review_close`, and set the chain's **severity floor** while you
+     are there: the optional `termination_rule` is free text (deliberately not an
+     enum) that every later `review_scope` and `task_read` echoes, so each round's
+     consolidator judges new findings against a stated floor instead of
+     re-deriving ship-vs-revise philosophy from scratch — task 139 ran five rounds
+     because its floor ("a NEW finding that is pessimistic-direction, cosmetic, or
+     requires a narrower interleaving than the last confirmed defect is recorded
+     latent, not fixed") was only invented ad hoc by the round-4 consolidator, and
+     stated from round 1 the chain plausibly terminates at round 3. It is
+     **sticky**: a later close that omits it KEEPS the rule already on record —
+     one forgetful close must not silently delete the floor, which is the very
+     forgetting the field exists to survive — and passing a new one replaces it,
+     with each close's own value staying on its own decision row for the audit
+     trail. Unset, the responses carry a default floor. Like a finding, it gates
+     nothing.
+     `ship` unlocks completion (the drift pass
      stays required through completion too — a drift fail re-run after the
      ship blocks `task_update status=completed` until a re-run passes);
      `revise` means

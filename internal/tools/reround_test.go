@@ -63,7 +63,7 @@ func twoPriorRevises(t *testing.T) (*handlers, context.Context) {
 			t.Fatalf("round %d consolidation: %v", i+1, err)
 		}
 		if i < 2 {
-			if _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it"); err != nil {
+			if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", store.RoundMeta{}); err != nil {
 				t.Fatalf("revise close %d: %v", i+1, err)
 			}
 		}

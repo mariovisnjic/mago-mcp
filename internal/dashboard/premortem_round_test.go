@@ -27,7 +27,7 @@ func secondReviseAtSameHead(t *testing.T, st *store.Store) {
 		report(t, st, c, "pass", "round 2 re-read")
 	}
 	consolidateStore(t, st, "revise")
-	if _, _, _, err := st.CloseReview(ctx, 1, "revise", "second revise, same head"); err != nil {
+	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "second revise, same head", store.RoundMeta{}); err != nil {
 		t.Fatalf("close the second revise: %v", err)
 	}
 }
