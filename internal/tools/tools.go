@@ -340,7 +340,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "task_advance",
 		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round. The green → red loop-back that follows a review_close(revise) is additionally gated on a pre-mortem for THAT round (premortem_record) — the fix the review asked for gets attacked as a sketch before it is implemented. One pre-mortem per revise: a second revise opens a new round and owes its own, even though no stage move separates them. " +
-			"A task classed concurrent or destructive (risk_class, set at task_create/task_update) additionally owes, in its DESIGN evidence, " + matrixRecognizerSpec + " Only the design advance is gated: red/green evidence is test output and owes no matrix (see docs/rationale.md for the incident this requirement is based on).",
+			"A task classed concurrent or destructive (risk_class, set at task_create/task_update) additionally owes " + matrixRecognizerSpec + " Only the design advance is gated: red/green evidence is test output and owes no matrix (see docs/rationale.md for the incident this requirement is based on).",
 	}, h.taskAdvance)
 
 	mcp.AddTool(server, &mcp.Tool{

@@ -148,3 +148,34 @@ func TestNoMatrixRefusalUsesTheSharedMatrixSpec(t *testing.T) {
 			"it must be substituted, not restated\ngot: %s", next)
 	}
 }
+
+// TestMatrixRecognizerSpecStatesTheSpaceAfterHashRequirement is round 2's red
+// test for round 1's refuter finding (endorsed by the consolidator,
+// review_close'd as revise): matrixRecognizerSpec dropped the CommonMark
+// "space after the #s is required" clause that the pre-155 hand-written text
+// carried at all 3 call sites — CLAUDE.md's risk-class bullet states it in
+// full: "the space after the #s is required — CommonMark, so `#State matrix`
+// is a paragraph". This is not a style nicety: the gate regex itself
+// (internal/store/riskclass.go:231's ATX-heading branch,
+// `#{1,6}[ \t]+[^\n]*\bmatrix\b`) requires one-or-more real whitespace after
+// the `#`s, so a caller who writes `#State matrix` with no space gets
+// refused — but the constant's own prose never says so today, leaving a
+// caller who reads the description or the no-matrix refusal with no way to
+// know shape (a) needs that space.
+//
+// This checks matrixRecognizerSpec's OWN content, not cross-site agreement:
+// the 3 tests above only prove every call site draws the same string
+// verbatim (TestTaskCreateDescriptionUsesTheSharedMatrixSpec et al.) — a
+// no-drift-between-sites check that stays true regardless of whether the
+// constant's content is itself accurate. This test is the one that can
+// fail on the constant's content alone.
+//
+// RED: matrixRecognizerSpec's current text (internal/tools/matrixspec.go)
+// has no mention of the space requirement, so this fails now.
+func TestMatrixRecognizerSpecStatesTheSpaceAfterHashRequirement(t *testing.T) {
+	if !strings.Contains(matrixRecognizerSpec, "space after the #s is required") {
+		t.Errorf("matrixRecognizerSpec does not state the CommonMark space-after-# "+
+			"requirement for heading shape (a) — a caller has no way to know "+
+			"\"#State matrix\" (no space) is refused\ngot: %s", matrixRecognizerSpec)
+	}
+}

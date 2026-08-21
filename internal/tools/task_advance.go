@@ -47,7 +47,7 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 		return reply.Emit(reply.Fail("illegal-transition", "the order is plan → design (investigation) → red (failing tests) → green (passing tests) → red (next cycle)", err.Error()))
 	case errors.Is(err, store.ErrNoMatrix):
 		return reply.Emit(reply.Fail("no-matrix",
-			"this task is classed concurrent or destructive, so its design evidence owes "+matrixRecognizerSpec+
+			"this task is classed concurrent or destructive, so it owes "+matrixRecognizerSpec+
 				" Then task_advance again (see docs/rationale.md for the incident this requirement is based on). "+
 				"If the classification was wrong: task_update(task_id=N, risk_class=\"pure\") records that the "+
 				"question was asked and answered, and risk_class=\"\" clears it altogether.",
