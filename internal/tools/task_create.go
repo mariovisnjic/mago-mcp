@@ -16,7 +16,7 @@ type taskCreateInput struct {
 	Brief     string `json:"brief,omitempty" jsonschema:"the initial ask or ticket text (e.g. the Jira description) — the coverage checker reviews the implementation against this at close"`
 	Name      string `json:"name,omitempty" jsonschema:"optional short obvious name (slug) for the task — derived from the subject when omitted; normalized to lowercase-hyphen either way"`
 	Repo      string `json:"repo,omitempty" jsonschema:"optional absolute path to the target git repository — stored so /tasks shows the task's project even while it is still pending (before a lane exists); omit for none"`
-	RiskClass string `json:"risk_class,omitempty" jsonschema:"optional risk class: concurrent | destructive | pure. concurrent or destructive makes task_advance(to_stage='design') REQUIRE a state/interleaving-matrix section in the evidence, opened by a heading LINE in one of three shapes: a markdown heading whose text contains 'matrix' ('## State matrix'); a 'LABEL: content' line with 'matrix' before the first colon ('STATE MATRIX: winner x loser x latch'); or a bare ALL-CAPS label ending the line ('INTERLEAVING MATRIX (3 x 2 x 2)'). Ordinary prose does not count. pure records that the question was asked and answered; omit for unset. pure and unset gate nothing"`
+	RiskClass string `json:"risk_class,omitempty" jsonschema:"optional risk class: concurrent | destructive | pure (omit for unset). concurrent or destructive makes task_advance(to_stage='design') require a matrix section in the evidence — see this tool's description for the exact shapes it accepts. pure records that the question was asked and answered; pure and unset gate nothing"`
 }
 
 // cleanRiskClassArg validates a caller-supplied risk class. Shared by task_create

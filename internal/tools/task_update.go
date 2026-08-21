@@ -24,7 +24,7 @@ type taskUpdateInput struct {
 	// sets it, and an explicit "" CLEARS it. Repo's blank-means-unchanged shape
 	// cannot express a clear at all — and here the clear is load-bearing, because
 	// it is the escape hatch the matrix gate's refusal points at.
-	RiskClass *string `json:"risk_class,omitempty" jsonschema:"new risk class: concurrent | destructive | pure — concurrent and destructive require a state/interleaving-matrix section in the design evidence, opened by a heading LINE in one of three shapes (a markdown heading containing 'matrix'; a 'LABEL: content' line with 'matrix' before the first colon; or a bare ALL-CAPS label ending the line) — see task_create for the full spelling. pure and unset gate nothing. Pass \"\" to CLEAR a wrong classification; omit to leave unchanged"`
+	RiskClass *string `json:"risk_class,omitempty" jsonschema:"new risk class: concurrent | destructive | pure — concurrent and destructive require a matrix section in the design evidence; see task_create's description for the exact shapes it accepts. pure and unset gate nothing. Pass \"\" to CLEAR a wrong classification; omit to leave unchanged"`
 }
 
 // taskUpdate changes a task's subject, status, target repo and/or risk class.

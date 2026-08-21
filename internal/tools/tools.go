@@ -288,7 +288,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "task_create",
 		Description: "Create a new task (status 'pending'). Pass the initial ask or ticket text as 'brief' — the coverage checker reviews the implementation against it at close. " +
-			"Optional risk_class: concurrent | destructive | pure (omit for unset). concurrent or destructive makes task_advance(to_stage='design') REQUIRE a state/interleaving-matrix section in the evidence, opened by a heading LINE in one of three dumb, documented shapes: (a) a markdown heading whose text contains \"matrix\" — \"## State matrix\", \"### winner × loser × shutdown-latch matrix\" (the space after the #s is required); (b) a \"LABEL: content\" line with \"matrix\" before the first colon — \"STATE MATRIX: winner × loser × latch\", \"Matrix of states:\", \"MATRIX (all cells):\"; (c) a bare ALL-CAPS label ending the line — \"INTERLEAVING MATRIX\", \"INTERLEAVING MATRIX (3 x 2 x 2)\". A leading -/*/1. list marker is fine (a unicode bullet is not); (a) and (b) are case-insensitive, (c) is not. Ordinary prose does not count: the line has to be SHAPED like a heading or a label — sentence punctuation rules it out, a label must OPEN with a letter or a digit (so \"// matrix:\" or \"-- matrix:\" is quoted source, not a label) and a \":=\" is not a label colon. Only (b) bounds the words around the word, at three before and four after; (a) and (c) carry no length limit at all, so a long honest heading is fine. The server checks such a line is THERE, never what is under it — enumerating the cells is yours. pure and unset gate nothing; pure is worth setting anyway, because it records that the question was asked and answered.",
+			"Optional risk_class: concurrent | destructive | pure (omit for unset). concurrent or destructive makes task_advance(to_stage='design') REQUIRE " + matrixRecognizerSpec + " pure and unset gate nothing; pure is worth setting anyway, because it records that the question was asked and answered.",
 	}, h.taskCreate)
 
 	// The one tool whose description and InputSchema are both composed in its own
@@ -312,7 +312,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "task_update",
 		Description: "Update a task's subject, status, target repo and/or risk_class by id. Omitted fields are left unchanged. Completing a task requires stage 'green' plus a shipped review round — see task_advance and review_close. " +
-			"risk_class is concurrent | destructive | pure, and it is also the BACKFILL path for tasks created before they were classified: concurrent or destructive makes task_advance(to_stage='design') require a matrix section, opened by a heading LINE in one of three shapes — a markdown heading whose text contains \"matrix\"; a \"LABEL: content\" line with \"matrix\" before the first colon (\"STATE MATRIX: winner × loser × latch\"); or a bare ALL-CAPS label ending the line (\"INTERLEAVING MATRIX\"). See task_create for the full spelling. Pass risk_class=\"\" to CLEAR a wrong classification — omitting the field leaves it unchanged, so \"\" is the only way to unset it; a class-only update is a real update, not \"nothing to update\".",
+			"risk_class is concurrent | destructive | pure, and it is also the BACKFILL path for tasks created before they were classified: concurrent or destructive makes task_advance(to_stage='design') require a matrix section — see task_create's description for the exact shapes it accepts. Pass risk_class=\"\" to CLEAR a wrong classification — omitting the field leaves it unchanged, so \"\" is the only way to unset it; a class-only update is a real update, not \"nothing to update\".",
 	}, h.taskUpdate)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -340,7 +340,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "task_advance",
 		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round. The green → red loop-back that follows a review_close(revise) is additionally gated on a pre-mortem for THAT round (premortem_record) — the fix the review asked for gets attacked as a sketch before it is implemented. One pre-mortem per revise: a second revise opens a new round and owes its own, even though no stage move separates them. " +
-			"A task classed concurrent or destructive (risk_class, set at task_create/task_update) additionally owes a state/interleaving-MATRIX section in its DESIGN evidence, opened by a heading LINE in one of three shapes: a markdown heading whose text contains \"matrix\" (\"## State matrix\" — the space after the #s is required); a \"LABEL: content\" line with \"matrix\" before the first colon (\"STATE MATRIX: winner × loser × latch\", \"MATRIX (all cells):\"); or a bare ALL-CAPS label ending the line (\"INTERLEAVING MATRIX (3 x 2 x 2)\"). Ordinary prose does not count — the line has to be SHAPED like a heading or a label. Only the design advance is gated: red/green evidence is test output and owes no matrix. The server checks such a line exists, never the cells. Task 139 shipped a design with no matrix and paid four review rounds for cells nobody had listed.",
+			"A task classed concurrent or destructive (risk_class, set at task_create/task_update) additionally owes, in its DESIGN evidence, " + matrixRecognizerSpec + " Only the design advance is gated: red/green evidence is test output and owes no matrix (see docs/rationale.md for the incident this requirement is based on).",
 	}, h.taskAdvance)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -357,7 +357,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "drift_check",
 		Description: "Record the cheap post-green drift check (criteria coverage vs the brief, scope, test fidelity) at the current stage head. A pass unlocks review_report; a re-run at the same head supersedes. " +
-			"On a task classed concurrent or destructive the checklist gains one question, and the reply's `next` repeats it: does any TEST PIN a behaviour that CONTRADICTS the brief's safety clauses? A test asserting today's wrong answer reads as coverage and sails through a check that only counts criteria — task 139's round-1 drift pass did exactly that, and the next round paid a full four-seat panel to find it.",
+			"On a task classed concurrent or destructive the checklist gains one question, and the reply's `next` repeats it: does any TEST PIN a behaviour that CONTRADICTS the brief's safety clauses? A test asserting today's wrong answer reads as coverage and sails through a check that only counts criteria (see docs/rationale.md for the incident behind this question).",
 	}, h.driftCheck)
 
 	mcp.AddTool(server, &mcp.Tool{

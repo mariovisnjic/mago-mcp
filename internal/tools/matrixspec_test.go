@@ -1,0 +1,150 @@
+package tools
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mariovisnjic/mago-mcp/internal/store"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Task 155 (context diet), AC2: the matrix-recognizer shape spec collapses
+// from ~6 hand-copied sites (tools.go:291/315/343, task_create.go:19,
+// task_update.go:27, task_advance.go:49-69) into ONE constant,
+// matrixRecognizerSpec (internal/tools/matrixspec.go), mirroring
+// store.DefaultTerminationRule's "one constant, substituted in ONE place"
+// pattern (internal/store/review.go:48-58: "Restated in a jsonschema tag or a
+// tool description it would drift from the text actually returned —
+// tools.greenCloseProtocol is the same constant for the same reason") and
+// tools.greenCloseProtocol's own placement (internal/tools/green_next.go:7,
+// same package as its call sites). Each full-substitution site below must
+// draw from the SAME string instead of restating it, so the description a
+// caller reads UP FRONT and the refusal it gets on failure can never
+// independently drift (findings 254/255/265/266 in riskclass_test.go are the
+// history of exactly that kind of drift happening to the recognizer's own
+// regex vs. its hand-copied prose).
+//
+// RED: matrixRecognizerSpec does not exist yet — internal/tools/matrixspec.go
+// is not written — so this file does not compile and `go test
+// ./internal/tools/...` build-fails naming the missing symbol. That is the
+// expected RED signal for introducing a new symbol via TDD in this codebase:
+// internal/store/riskclass_test.go's own history introduced
+// HasMatrixSection/RequiresMatrix/ErrNoMatrix the same way, test-first
+// against symbols that did not exist yet.
+
+// advertisedToolDescriptions connects an in-memory MCP client/server pair —
+// the same wiring tests/bounded_reads_test.go's advertised() helper uses from
+// outside the package — and returns each tool's Description by name. Built
+// locally (not shared with tests/) because tests/ cannot see the unexported
+// matrixRecognizerSpec this file asserts against; only a test IN package
+// tools can name it.
+func advertisedToolDescriptions(t *testing.T) map[string]string {
+	t.Helper()
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	ctx := context.Background()
+	ss, err := NewServer(st, nil).Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	t.Cleanup(func() { ss.Close() })
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "matrixspec-test", Version: "0"}, nil)
+	cs, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	t.Cleanup(func() { cs.Close() })
+
+	res, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	out := map[string]string{}
+	for _, tool := range res.Tools {
+		out[tool.Name] = tool.Description
+	}
+	return out
+}
+
+// TestTaskCreateDescriptionUsesTheSharedMatrixSpec is AC2's first
+// full-substitution site: task_create's description (tools.go:291 today,
+// which hand-writes the (a)/(b)/(c) shape enumeration inline) must draw it
+// from matrixRecognizerSpec instead.
+func TestTaskCreateDescriptionUsesTheSharedMatrixSpec(t *testing.T) {
+	desc, ok := advertisedToolDescriptions(t)["task_create"]
+	if !ok {
+		t.Fatalf("task_create is not advertised")
+	}
+	if !strings.Contains(desc, matrixRecognizerSpec) {
+		t.Errorf("task_create's description does not contain matrixRecognizerSpec verbatim — "+
+			"it must be substituted, not restated\ngot: %s", desc)
+	}
+}
+
+// TestTaskAdvanceDescriptionUsesTheSharedMatrixSpec is AC2's second
+// full-substitution site: task_advance's description (tools.go:343 today).
+func TestTaskAdvanceDescriptionUsesTheSharedMatrixSpec(t *testing.T) {
+	desc, ok := advertisedToolDescriptions(t)["task_advance"]
+	if !ok {
+		t.Fatalf("task_advance is not advertised")
+	}
+	if !strings.Contains(desc, matrixRecognizerSpec) {
+		t.Errorf("task_advance's description does not contain matrixRecognizerSpec verbatim — "+
+			"it must be substituted, not restated\ngot: %s", desc)
+	}
+}
+
+// classedTaskWithLane builds a task classed concurrent, with an open lane, so
+// task_advance(to_stage=design) is reachable and the no-matrix refusal fires
+// against evidence carrying no matrix section — the same setup shape
+// reround_test.go's twoPriorRevises uses (store's exported writers directly;
+// no shared tools-package harness exists, so each test file builds its own).
+func classedTaskWithLane(t *testing.T) (*handlers, context.Context) {
+	t.Helper()
+	st, err := store.OpenForTest(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+
+	if _, err := st.CreateTask(ctx, "matrix spec probe", "", "", "", "concurrent"); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	if _, err := st.StartLane(ctx, 1, "mago/1-lane", "/tmp/lane-1", ""); err != nil {
+		t.Fatalf("start lane: %v", err)
+	}
+	return &handlers{store: st}, ctx
+}
+
+// TestNoMatrixRefusalUsesTheSharedMatrixSpec is AC2's third full-substitution
+// site: the no-matrix refusal (task_advance.go:49-69 today, currently its own
+// 1,620-byte hand-written restatement) must draw from the same constant as
+// the descriptions above, so the text a caller sees on REFUSAL can never
+// independently drift from what the descriptions advertised up front (AC4).
+func TestNoMatrixRefusalUsesTheSharedMatrixSpec(t *testing.T) {
+	h, ctx := classedTaskWithLane(t)
+	res, _, err := h.taskAdvance(ctx, nil, taskAdvanceInput{
+		TaskID: 1, ToStage: "design", Evidence: "ROOT CAUSE: no matrix section anywhere in this evidence.",
+	})
+	env := decodeEnv(t, res, err)
+	if ok, _ := env["ok"].(bool); ok {
+		t.Fatalf("advance with no matrix section was accepted: %v", env)
+	}
+	if env["reason"] != "no-matrix" {
+		t.Fatalf("reason = %v, want no-matrix: %v", env["reason"], env)
+	}
+	next, _ := env["next"].(string)
+	if !strings.Contains(next, matrixRecognizerSpec) {
+		t.Errorf("the no-matrix refusal's `next` does not contain matrixRecognizerSpec verbatim — "+
+			"it must be substituted, not restated\ngot: %s", next)
+	}
+}

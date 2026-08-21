@@ -90,12 +90,8 @@ always-visible home for the lane link; chat replies stay the fallback.
   enumerating the cells is the lead's job, the same way every other gate here
   records shape and never judges content, and a deliberately label-shaped
   sentence would satisfy it. Only the DESIGN advance is gated; red/green
-  evidence is test output and owes no matrix. Task 139 is why: it was both
-  classes, its design evidence never says "matrix", and rounds 2-5 were each
-  ONE MISSED CELL of the same winner-intent × loser-intent × shutdown-latch
-  matrix (findings 221, 222, 223, 224) — when round 5's validity seat finally
-  walked every cell, each one checked out immediately, so the enumeration was
-  cheap and only its ABSENCE was expensive. `pure` and unset gate nothing,
+  evidence is test output and owes no matrix (see docs/rationale.md for the
+  incident behind this requirement). `pure` and unset gate nothing,
   which makes classifying opt-in; `pure` is still worth setting, because it
   records that the question was asked and answered rather than never raised. A
   mis-classification is never a dead end — `task_update(risk_class="pure")`,
@@ -104,12 +100,9 @@ always-visible home for the lane link; chat replies stay the fallback.
   the gate keys on the advance, not on a stored debt. One more thing rides the
   class: a risk-classed task's `drift_check` asks an extra question, and its
   reply repeats it — does any TEST PIN a behavior that CONTRADICTS the brief's
-  safety clauses? Task 139's round-1 drift check passed with "assertions are
-  behavioral … No drift" while a test pinned exactly such a behavior
-  (empty-root → nil though a marked folder existed), and the next round paid a
-  full four-seat panel to find it as finding 215. A test asserting today's
-  wrong answer reads as coverage and sails through a check that only counts
-  criteria.
+  safety clauses? A test asserting today's wrong answer reads as coverage and
+  sails through a check that only counts criteria (see docs/rationale.md for
+  the incident behind this question).
 - Dispatch model — the lead orchestrates, it does not do the work: each build
   stage runs as a subagent so the main (lead) session stays free to talk while
   the work runs. mago is a stdio MCP server and CANNOT spawn OR resume agents —
@@ -194,9 +187,9 @@ always-visible home for the lane link; chat replies stay the fallback.
      FIRST, then paste the verbatim `git diff --numstat --no-renames main` of the
      lane — untracked (new) files are invisible to `git diff`, so skipping the
      stage omits them and always makes the diff look smaller and less-new, which
-     NARROWS the roster (the same fail-safe direction the derivation protects; on
-     task 83, 79% of the added lines — 1,639 of 2,078 across 3 new files — were
-     invisible until `git add -A`). The server derives and records
+     NARROWS the roster (the same fail-safe direction the derivation protects —
+     see docs/rationale.md for the incident this step guards against). The
+     server derives and records
      the round's roster: docs-only → coverage; small code diff → security +
      validity + refuter; additions-only code diff (declare
      `git diff --name-status --no-renames main` too; ≤ 3 new files, ≤ 200
@@ -277,11 +270,8 @@ always-visible home for the lane link; chat replies stay the fallback.
      are there: the optional `termination_rule` is free text (deliberately not an
      enum) that every later `review_scope` and `task_read` echoes, so each round's
      consolidator judges new findings against a stated floor instead of
-     re-deriving ship-vs-revise philosophy from scratch — task 139 ran five rounds
-     because its floor ("a NEW finding that is pessimistic-direction, cosmetic, or
-     requires a narrower interleaving than the last confirmed defect is recorded
-     latent, not fixed") was only invented ad hoc by the round-4 consolidator, and
-     stated from round 1 the chain plausibly terminates at round 3. It is
+     re-deriving ship-vs-revise philosophy from scratch (see docs/rationale.md
+     for the incident behind why stating it from round 1 matters). It is
      **sticky**: a later close that omits it KEEPS the rule already on record —
      one forgetful close must not silently delete the floor, which is the very
      forgetting the field exists to survive — and passing a new one replaces it,
@@ -299,20 +289,17 @@ always-visible home for the lane link; chat replies stay the fallback.
      current head. It is one cheap seat — a refuter-style attack on the PROPOSED
      fix, sketched as ~10 lines of pseudocode before any code exists — with no
      roster and no consolidation, and a `fail` verdict blocks nothing: finding
-     the hole is what changes the fix, and the record is the point. Task 139 is
-     why: its round-3 defect (finding 223, "Round-3 regression") and its round-4
-     defect (finding 224) were each a control-flow consequence of the PRECEDING
-     round's blessed fix — all three fixes were orderings of the same three
-     operations in one critical section — and each cost a full four-seat round
-     to find after implementation. One pre-mortem per REVISE, not per head: a
-     `revise` close writes no `stage_log` row, so two consecutive revises share
-     a head and the earlier round's pre-mortem does NOT carry over — the gate is
-     keyed on `(stage_log_id, round)`, and keying it on the head alone is a
-     defect this task shipped in round 1 and paid a full four-seat round to
-     find. A revise whose fix needs no code change never advances to `red` and
-     so is never asked for one: a docs-only fix has no ordering to pre-mort. The
-     close reply carries the consolidator's proposal; overruling it is allowed
-     but lands in `issues` on the record.
+     the hole is what changes the fix, and the record is the point (see
+     docs/rationale.md for the incident this seat guards against). One
+     pre-mortem per REVISE, not per head: a `revise` close writes no
+     `stage_log` row, so two consecutive revises share a head and the earlier
+     round's pre-mortem does NOT carry over — the gate is keyed on
+     `(stage_log_id, round)`, never the head alone (see docs/rationale.md for
+     why that distinction is load-bearing). A revise whose fix needs no code
+     change never advances to `red` and so is never asked for one: a docs-only
+     fix has no ordering to pre-mort. The close reply carries the
+     consolidator's proposal; overruling it is allowed but lands in `issues`
+     on the record.
      Any `task_advance` after a ship voids it — the server only honors a ship
      made at the current stage head. Shipping over a `fail` verdict requires
      the acknowledgment in `notes`. Re-rounds are capped, of the same shape: a
@@ -374,13 +361,12 @@ always-visible home for the lane link; chat replies stay the fallback.
   seats run in parallel, each takes its OWN scratch subdirectory (a distinct
   `cp -r` copy per seat) — never a shared one: two seats building or writing
   probe files in one scratch dir race each other exactly as they would in the
-  lane (task 83: one seat wrote a probe test file into a scratch path a
-  concurrent seat was already using).
+  lane (see docs/rationale.md for the incident this convention is based on).
 - Clock-frame discipline — normalize before you order: any seat making an
   ordering or timing claim across two clock sources must convert BOTH to one
   frame first and state which. The store's `created_at` is UTC; a filesystem
-  `stat` mtime is LOCAL — comparing them raw manufactures a phantom skew (task 83
-  round 3 invented a +2h gap that three seats then spent effort rebutting).
+  `stat` mtime is LOCAL — comparing them raw manufactures a phantom skew (see
+  docs/rationale.md for the incident this discipline is based on).
   Likewise the declared numstat is a line COUNT, not the content: a same-length
   content change is NOT hidden — it shows as +1/-1 churn — but the counts alone
   cannot tell WHICH content moved, and a line edited in one round then reverted
