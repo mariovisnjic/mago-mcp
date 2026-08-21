@@ -110,9 +110,9 @@ const notLower = `(?:[^\na-z]|x)`
 // stated it wrongly. The bare `we never built a matrix` is NOT what {0,3}
 // refuses: that line dies on the missing colon (branch 2) and the missing
 // capitals (branch 3), and measured, a {0,8} pre-word bound refuses it too. What
-// {0,3} actually refuses is the COLON-TERMINATED variant, `we never built a
-// matrix:` — four words before the word, a branch-2 candidate whose only
-// remaining defence IS the count — and what {0,4} refuses is a label-shaped line
+// {0,3} actually refuses is the COLON-TERMINATED variant,
+// `we never built a matrix:` — four words before the word, a branch-2 candidate
+// whose only remaining defence IS the count — and what {0,4} refuses is a label-shaped line
 // trailing too much after it (`Matrix of states that we considered and then
 // rejected for good reasons:`, which a {0,12} bound admits, next to the accepted
 // `Matrix of states:`). Both bounds bite only once the label alphabet has already
