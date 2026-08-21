@@ -179,6 +179,26 @@ func (h *handlers) taskList(ctx context.Context, _ *mcp.CallToolRequest, in task
 
 	var next string
 	switch {
+	case total == 0 && in.AfterID != 0:
+		// A cursor was supplied: ListTasksFiltered's total is scoped to `id >
+		// after_id` (store.go's TaskFilter.where ANDs the cursor into the same
+		// COUNT(*) as the status filter), so total==0 here cannot distinguish
+		// "the filter matched nothing at all" from "the cursor walked past a
+		// non-empty matching set" without another query (task 157, AC2 round
+		// 2 — round-1's validity and refuter seats both confirmed this
+		// verbatim: task_list(status=pending, after_id=3) answered "no
+		// pending tasks (3 tasks total)" while every task in the store WAS
+		// pending). So this branch claims no grand total at all — only what
+		// is verifiably true right now: zero rows match past this cursor.
+		// Applies symmetrically to the filtered and unfiltered case alike,
+		// since the same flaw affects both (task_list.go's old `total == 0 &&
+		// status == ""` branch hit the identical false-claim shape for a
+		// cursor exhausted on an unfiltered, non-empty store).
+		if status == "" {
+			next = fmt.Sprintf("no more tasks after id %d", in.AfterID)
+		} else {
+			next = fmt.Sprintf("no more %s tasks after id %d", status, in.AfterID)
+		}
 	case total == 0 && status == "":
 		next = "no tasks yet — create one with task_create"
 	case total == 0:

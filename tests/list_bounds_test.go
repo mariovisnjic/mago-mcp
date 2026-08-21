@@ -342,6 +342,117 @@ func TestTaskListFilteredEmptyDistinguishesFromNoTasksYet(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// AC2 round 2 — the "no <status> tasks (N total)" / "no tasks yet" claims
+// must not fire just because a keyset cursor was walked past the end of a
+// non-empty matching set. Round 1's validity AND refuter seats both
+// independently found and reproduced this (consolidator-endorsed,
+// review_close'd as revise): task_list.go:184-197's `total == 0` branch
+// always calls the unfiltered CountTasks(ctx) and emits the false-claim text
+// whenever ListTasksFiltered's CURSOR-SCOPED total is zero — but store.go's
+// TaskFilter.where() ANDs `id > ?` into the SAME COUNT(*) query as the
+// status filter (store.go:826-841), so "the filter genuinely matches
+// nothing" and "the cursor walked past a non-empty matching set" are
+// indistinguishable from that one number alone. Reproduced verbatim: 3
+// pending tasks, task_list(status=pending, after_id=3) (the highest existing
+// id — a fully legal argument, nothing restricts after_id to a
+// server-returned value) answers "no pending tasks (3 tasks total)" while
+// every task in the store IS pending.
+// ---------------------------------------------------------------------------
+
+// TestTaskListCursorExhaustedDoesNotClaimNoMatchingTasks reproduces the
+// confirmed defect exactly as both round-1 seats did: FAILS today because
+// task_list.go's total==0 branch emits precisely the false
+// "no pending tasks (3 tasks total)" claim this asserts against.
+func TestTaskListCursorExhaustedDoesNotClaimNoMatchingTasks(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t)
+	const created = 3
+	manyPendingTasks(t, cs, created)
+
+	env := callEnvelope(t, cs, "task_list", map[string]any{"status": "pending", "after_id": created})
+	if env["ok"] != true {
+		t.Fatalf("task_list(status=pending, after_id=%d) not ok: %v", created, env)
+	}
+	if c := num(t, env, "count"); c != 0 {
+		t.Fatalf("count = %v, want 0 — after_id=%d is the highest existing id, so no row is left past it", c, created)
+	}
+	next, _ := env["next"].(string)
+	falseClaim := fmt.Sprintf("no pending tasks (%d tasks total)", created)
+	if next == falseClaim {
+		t.Errorf("next = %q — every one of the %d tasks in the store IS pending; after_id=%d only exhausted the "+
+			"cursor, it does not mean the pending filter matched nothing. This is task 157's round-1 confirmed "+
+			"defect (task_list.go:184-197), reproduced verbatim.", next, created, created)
+	}
+}
+
+// TestTaskListCursorExhaustedGenuineNoMatchStillNamesTotal exercises the
+// adjacent sub-case named in the task's round-2 brief: after_id is non-zero
+// AND the status filter genuinely never matched anything, from the start —
+// not a cursor walked past a non-empty matching set, but a filter with zero
+// matches at ANY id. The eventual fix must produce the same message shape
+// here as the already-passing after_id==0 case in
+// TestTaskListFilteredEmptyDistinguishesFromNoTasksYet's "populated store,
+// filtered empty, names the total" subtest, without needing to distinguish
+// the two sub-cases. This one is not red today: with zero abandoned tasks at
+// any id, the cursor-scoped total and the unfiltered CountTasks answer agree
+// by coincidence, so today's code already produces the right shape here —
+// this pins that the true-bug fix above must not regress it.
+func TestTaskListCursorExhaustedGenuineNoMatchStillNamesTotal(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t)
+	const created = 5
+	manyPendingTasks(t, cs, created) // none abandoned, at any id
+
+	env := callEnvelope(t, cs, "task_list", map[string]any{"status": "abandoned", "after_id": created})
+	if env["ok"] != true {
+		t.Fatalf("task_list(status=abandoned, after_id=%d) not ok: %v", created, env)
+	}
+	if c := num(t, env, "count"); c != 0 {
+		t.Fatalf("count = %v, want 0 — no task in the store is ever abandoned", c)
+	}
+	next, _ := env["next"].(string)
+	if next == "no tasks yet — create one with task_create" {
+		t.Errorf("next = %q — %d tasks exist (all pending), so \"no tasks yet\" is false", next, created)
+	}
+	if !strings.Contains(next, "abandoned") {
+		t.Errorf("next = %q, want it to name the status that was filtered on (abandoned)", next)
+	}
+	if !strings.Contains(next, fmt.Sprintf("%d", created)) {
+		t.Errorf("next = %q, want it to name the total task count (%d)", next, created)
+	}
+}
+
+// TestTaskListNoFilterCursorExhaustedDoesNotClaimNoTasksYet is the adjacent
+// flaw the round-1 checkers didn't explicitly name, but the design evidence
+// says should be fixed symmetrically: task_list.go's
+// `total == 0 && status == ""` branch emits the hardcoded "no tasks yet —
+// create one with task_create" whenever the unfiltered cursor-scoped total
+// is zero — true only for a genuinely empty store, but a cursor walked past
+// the end of a non-empty, unfiltered store hits the exact same branch and
+// says the exact same false thing. FAILS today for the same reason as the
+// filtered case above.
+func TestTaskListNoFilterCursorExhaustedDoesNotClaimNoTasksYet(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t)
+	const created = 3
+	manyPendingTasks(t, cs, created)
+
+	env := callEnvelope(t, cs, "task_list", map[string]any{"after_id": created})
+	if env["ok"] != true {
+		t.Fatalf("task_list(after_id=%d) not ok: %v", created, env)
+	}
+	if c := num(t, env, "count"); c != 0 {
+		t.Fatalf("count = %v, want 0 — after_id=%d is the highest existing id, so no row is left past it", c, created)
+	}
+	next, _ := env["next"].(string)
+	if next == "no tasks yet — create one with task_create" {
+		t.Errorf("next = %q — the store holds %d tasks; after_id=%d only exhausted the cursor, it does not mean "+
+			"the store is empty. Symmetric to the filtered false claim above (task_list.go:182-183).",
+			next, created, created)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // AC3 — the generic truncation note names ONLY remedies the emitting tool
 // actually has
 // ---------------------------------------------------------------------------
