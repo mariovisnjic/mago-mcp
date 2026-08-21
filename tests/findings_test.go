@@ -258,6 +258,7 @@ func closedRoundsAtOneHead(t *testing.T, cs *mcp.ClientSession, id float64, n in
 // consulted, and a finding that disappeared when the code moved would vanish
 // exactly when the next round needs to check it off.
 func TestFindingSurvivesAHeadMove(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	toGreen(t, cs, 1)
@@ -303,6 +304,7 @@ func TestFindingSurvivesAHeadMove(t *testing.T) {
 // 21 out of a default read of the very task that produced them. `round` is
 // recorded (criterion 1 asks for it) and nothing filters on it.
 func TestFindingsFromEveryRoundSurviveTheOperativeRead(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	closedRoundsAtOneHead(t, cs, 1, 3)
@@ -349,6 +351,7 @@ func TestFindingsFromEveryRoundSurviveTheOperativeRead(t *testing.T) {
 // criterion 5. Absent at ALL THREE levels, where every gate-bearing history
 // carries it at two of the three.
 func TestFindingsCarryNoOperativeFlagAtAnyLevel(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	closedRoundsAtOneHead(t, cs, 1, 1)
@@ -400,6 +403,7 @@ func TestFindingsCarryNoOperativeFlagAtAnyLevel(t *testing.T) {
 // dispatch_close's description in tools.go). A finding is neither review evidence nor gated work, so it
 // follows CloseDispatch, not reviewOpenTask.
 func TestFindingSurvivesItsTaskCompletingAndCanBeRecordedAfter(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "ships with a note", "brief": "the ask."})
 
@@ -479,6 +483,7 @@ func TestFindingSurvivesItsTaskCompletingAndCanBeRecordedAfter(t *testing.T) {
 // increase in the section payload, and the manifest read is task 83's entire
 // deliverable. So `findings` goes in readSections AND in askedForByName.
 func TestFindingsAreNotInTheDefaultTaskRead(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	closedRoundsAtOneHead(t, cs, 1, 1)
@@ -540,6 +545,7 @@ func TestFindingsAreNotInTheDefaultTaskRead(t *testing.T) {
 // ~20 bytes that say whether asking for it is worth the payload. Present
 // whatever `sections` asked for, like the other five.
 func TestTaskReadCarriesTheFindingsOpenAnchor(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	closedRoundsAtOneHead(t, cs, 1, 1)
@@ -597,6 +603,7 @@ func TestTaskReadCarriesTheFindingsOpenAnchor(t *testing.T) {
 // status defaults to open, a lean projection exists, the count is always
 // returned, and no row cap is applied silently.
 func TestFindingListIsBoundedAtBirth(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "one", "brief": "the ask."})
@@ -672,6 +679,7 @@ func TestFindingListIsBoundedAtBirth(t *testing.T) {
 // (store.go:352-372). Deriving the repo back out of worktree_path on read would
 // be a second, inverted copy of lane.go:28-30, so the design stores the key.
 func TestFindingListScopesByRepoPath(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	mago := repoDir(t, "mago-mcp")
 	torrent := repoDir(t, "go-torrent")
@@ -724,6 +732,7 @@ func TestFindingListScopesByRepoPath(t *testing.T) {
 // (M5, M21, M7, S8, S9) that were raised and then PROMOTED. The next round's
 // query is WHERE task_id=? AND required=1 AND status='open'.
 func TestRequiredItemsAreCheckableOffByTheNextRound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "revises once", "brief": "the ask."})
 	closedRoundsAtOneHead(t, cs, 1, 1)
@@ -821,6 +830,7 @@ func TestRequiredItemsAreCheckableOffByTheNextRound(t *testing.T) {
 // reading of "resolved" alone would miss. mago stays git-blind: the commit
 // subject is text the caller passes, never something the server looks up.
 func TestFindingResolveRefusesABareStatusFlip(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "the follow-up task", "brief": "the ask."})
@@ -898,6 +908,7 @@ func TestFindingResolveRefusesABareStatusFlip(t *testing.T) {
 // prohibition) and not the five ON review_decisions (or a required item becomes
 // a precondition of a close).
 func TestAnOpenFindingBlocksNothing(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "ships anyway", "brief": "the ask."})
 	toGreen(t, cs, 1)
@@ -959,6 +970,7 @@ func TestAnOpenFindingBlocksNothing(t *testing.T) {
 // a documented latent NOTE. The assertions use alternatives where the fact can
 // be worded several ways, so they pin the FACT and not one phrasing.
 func TestFindingToolsDocumentTheTriageRule(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	byName := advertised(t, cs)
 
@@ -1125,6 +1137,7 @@ func twoTasksInterleaved(t *testing.T, cs *mcp.ClientSession, repo string) {
 // ListFindingsManifest are separate functions with separate queries and separate
 // countFindings calls, so the lean half is not covered by the full one.
 func TestFindingListDeclaresItsCapAndItsOrder(t *testing.T) {
+	t.Parallel()
 	for _, detail := range []string{"lean", "full"} {
 		t.Run("detail="+detail, func(t *testing.T) {
 			cs := newTestClient(t)
@@ -1248,6 +1261,7 @@ func TestFindingListDeclaresItsCapAndItsOrder(t *testing.T) {
 // the ceiling is no longer a dead end: the cursor is the universal fallback, present
 // whenever a tail exists.
 func TestFindingListOffersACursorPastItsCeiling(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "past every ceiling", "brief": "the ask."})
@@ -1357,6 +1371,7 @@ func TestFindingListOffersACursorPastItsCeiling(t *testing.T) {
 // this walks it end to end, proving the union of the pages is every id with no
 // gaps, no repeats, and no mutating call in between.
 func TestFindingListPagesTheWholeTailWithoutAWrite(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "one task, a long tail", "brief": "the ask."})
@@ -1430,6 +1445,7 @@ func TestFindingListPagesTheWholeTailWithoutAWrite(t *testing.T) {
 // count==limit is exactly the pre-budget arithmetic this test may not encode —
 // the property under test is indifferent to where page 1 happened to end.
 func TestPagingIsStableUnderConcurrentResolve(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "mutated mid-walk", "brief": "the ask."})
@@ -1522,6 +1538,7 @@ func TestPagingIsStableUnderConcurrentResolve(t *testing.T) {
 // by a substring match, but by re-issuing it and asserting it returns the next
 // CONTIGUOUS ids, which a template with a hole in it cannot.
 func TestFindingListNextPageIsPasteable(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "pasteable next page", "brief": "the ask."})
@@ -1623,6 +1640,7 @@ func TestFindingListNextPageIsPasteable(t *testing.T) {
 // row count a function of its row bytes: how many pages a fixture takes is the
 // reply's business, and a test that hard-codes two would re-encode count==limit.
 func TestNextCursorPresentIffMoreRemains(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "a long tail", "brief": "the ask."})
@@ -1707,6 +1725,7 @@ func TestNextCursorPresentIffMoreRemains(t *testing.T) {
 // internal/tools/finding_list.go:72/:82 stay; this is the behaviour they cannot
 // see.)
 func TestCursorTriggersOnPositionNotTheDefaultCeilingCoincidence(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "full at its ceiling", "brief": "the ask."})
@@ -1801,6 +1820,7 @@ var promisesRowsBeyondReach = regexp.MustCompile(`(?i)\b(?:` +
 // (deleting it fails 24 of 192 cells), so it is asserted here too: the two rules
 // cannot be satisfied by opposite edits.
 func TestFindingListPromisesNoRowsItHasNotCounted(t *testing.T) {
+	t.Parallel()
 	for _, fx := range []struct {
 		name       string
 		perTask    int
@@ -1960,6 +1980,7 @@ func firstFew(hits []string) []string {
 // internal/tools/finding_list.go:22-51 — the RATIO is frame-dependent too, 1.00x at
 // a 60 KB title, so it is not restated here as a number).
 func TestFindingListLimitDefaultsAndBounds(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "one", "brief": "the ask."})
 	openFinding(t, cs, 1, "the one finding", nil)
@@ -2030,6 +2051,7 @@ func TestFindingListLimitDefaultsAndBounds(t *testing.T) {
 // an unconditional Clean turns "no repo scope" into a filter on "." — a relative
 // path the column never holds, matching zero tasks.
 func TestRepoPathIsCanonicalOnBothSides(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "one", "brief": "the ask."})
@@ -2073,6 +2095,7 @@ func TestRepoPathIsCanonicalOnBothSides(t *testing.T) {
 // findings in this scope" it tells the caller the repo is clean when what
 // happened is that the scope was unusable.
 func TestFindingListRefusesANonAbsoluteRepoPath(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "one", "brief": "the ask."})
 	startLaneIn(t, cs, 1, repoDir(t, "mago-mcp"))
@@ -2096,6 +2119,7 @@ func TestFindingListRefusesANonAbsoluteRepoPath(t *testing.T) {
 // absolute path, or a repo whose tasks all sit at the empty string.
 // Canonicalisation narrows the second cause; it does not remove it.
 func TestFindingListDistinguishesAnUnknownRepoFromACleanOne(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	known := repoDir(t, "mago-mcp")
 	unknown := repoDir(t, "never-opened-a-lane")
@@ -2132,6 +2156,7 @@ func TestFindingListDistinguishesAnUnknownRepoFromACleanOne(t *testing.T) {
 // finding_list's repo scope is only usable if something tells a caller what the
 // repo IS, and the value is now a lane fact like branch and worktree_path.
 func TestRepoPathIsOnTheReadSurface(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "one", "brief": "the ask."})
@@ -2187,6 +2212,7 @@ func TestRepoPathIsOnTheReadSurface(t *testing.T) {
 // code for a mistyped argument, with advice that cannot work, since retrying
 // sends the same id. RecordFinding already asks first (findings.go:204-214).
 func TestFindingResolveRefusesAnUnknownResolvingTask(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	id := openFinding(t, cs, 1, "closed by a task that does not exist", nil)
@@ -2244,6 +2270,7 @@ func TestFindingResolveRefusesAnUnknownResolvingTask(t *testing.T) {
 // returned slice, so a read asking for brief + brief_addenda + findings over the
 // cap pins both messages — and an assignment loses whichever came first.
 func TestTaskReadBoundsItsFindingsSectionAndDeclaresIt(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "many notes", "brief": "the ask."})
 	toGreen(t, cs, 1)
@@ -2336,6 +2363,7 @@ func TestTaskReadBoundsItsFindingsSectionAndDeclaresIt(t *testing.T) {
 // answers "no open findings in this scope" — and it is the only place the next
 // round's reader is told the list exists at all.
 func TestReviseCloseNamesTheRoundsRequiredItems(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "revises once", "brief": "the ask."})
 	toGreen(t, cs, 1)
@@ -2390,6 +2418,7 @@ func TestReviseCloseNamesTheRoundsRequiredItems(t *testing.T) {
 // 56,771 B payload a real client refused, reintroduced through an error path.
 // The caller already has its own copy of what it sent.
 func TestRefusalsDoNotEchoAWholeArgumentBack(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	id := openFinding(t, cs, 1, "x", nil)
@@ -2468,6 +2497,7 @@ func TestRefusalsDoNotEchoAWholeArgumentBack(t *testing.T) {
 // absolute 70 KB path is a legal argument that matches zero tasks, so it answers
 // ok=true in 72,141 bytes: an unbounded reply with no rejected value anywhere in it.
 func TestAnAcceptedRepoPathIsNotEchoedWholeEither(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 
@@ -2831,6 +2861,7 @@ func pageVia(t *testing.T, cs *mcp.ClientSession, env map[string]any) (string, m
 // Reported per RULE rather than per cell: 192 cells failing the same way is 192
 // copies of one defect, and a red that scrolls is a red nobody reads.
 func TestFindingListSaysOnlyWhatTheCallersArgumentsMakeTrue(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := repoDir(t, "mago-mcp")
 	pastEveryCeilingInEveryStatus(t, cs, repo)
@@ -3128,6 +3159,7 @@ func TestFindingListSaysOnlyWhatTheCallersArgumentsMakeTrue(t *testing.T) {
 // of those stays green while the default read starts answering a question nobody
 // asked: what was ONCE wrong with this task.
 func TestTaskReadOperativeDropsAResolvedFinding(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	openFinding(t, cs, 1, "still outstanding", nil)
@@ -3174,6 +3206,7 @@ func TestTaskReadOperativeDropsAResolvedFinding(t *testing.T) {
 // that exists: the call is executed, and the claim is checked against what came
 // back.
 func TestReviseCloseDescribesTheQueryItActuallyNames(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "revises twice", "brief": "the ask."})
 	toGreen(t, cs, 1)
@@ -3254,6 +3287,7 @@ func TestReviseCloseDescribesTheQueryItActuallyNames(t *testing.T) {
 // capping the field is what fixes every echo site, including the ones not written
 // yet", which these two falsify by existing.
 func TestTaskStartRefusalsDoNotEchoAWholeArgumentBack(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	repo := repoDir(t, "mago-mcp")
@@ -3297,6 +3331,7 @@ func TestTaskStartRefusalsDoNotEchoAWholeArgumentBack(t *testing.T) {
 // whether a resolution should be an append trail rather than a mutable column is a
 // different question and is NOT designed here.
 func TestFindingResolveRefusesToOverwriteAResolution(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "the closing task", "brief": "the ask."})

@@ -75,6 +75,7 @@ func reviewAndShip(t *testing.T, cs *mcp.ClientSession, id float64) {
 }
 
 func TestTaskCreateWithBrief(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	created := callEnvelope(t, cs, "task_create", map[string]any{
 		"subject": "with brief", "brief": "JIRA-123: as a user I want X so that Y"})
@@ -88,6 +89,7 @@ func TestTaskCreateWithBrief(t *testing.T) {
 }
 
 func TestReviewReportRequiresGreen(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	env := callEnvelope(t, cs, "review_report", map[string]any{
@@ -98,6 +100,7 @@ func TestReviewReportRequiresGreen(t *testing.T) {
 }
 
 func TestReviewReportValidation(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -115,6 +118,7 @@ func TestReviewReportValidation(t *testing.T) {
 }
 
 func TestReviewReportDuplicateChecker(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -129,6 +133,7 @@ func TestReviewReportDuplicateChecker(t *testing.T) {
 }
 
 func TestReviewCloseIncomplete(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -147,6 +152,7 @@ func TestReviewCloseIncomplete(t *testing.T) {
 }
 
 func TestCompletionBlockedWithoutReview(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -157,6 +163,7 @@ func TestCompletionBlockedWithoutReview(t *testing.T) {
 }
 
 func TestReviewShipUnlocksCompletion(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -168,6 +175,7 @@ func TestReviewShipUnlocksCompletion(t *testing.T) {
 }
 
 func TestReviseBlocksThenFreshRoundShips(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -213,6 +221,7 @@ func TestReviseBlocksThenFreshRoundShips(t *testing.T) {
 // changes. Any stage move after the ship voids it — completion then needs a
 // fresh round on the new code.
 func TestShipVoidedByLaterStageChange(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -240,6 +249,7 @@ func TestShipVoidedByLaterStageChange(t *testing.T) {
 // closer discretion, but never a silent one — the acknowledgment goes on the
 // record in notes.
 func TestShipOverFailNeedsNotes(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -269,6 +279,7 @@ func TestShipOverFailNeedsNotes(t *testing.T) {
 // TestOversizeTextRefused: one oversized blob must not be able to bloat the
 // store (and every later task_read) — the tool layer caps free-text inputs.
 func TestOversizeTextRefused(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	big := strings.Repeat("a", 65*1024)
 
@@ -304,6 +315,7 @@ func TestOversizeTextRefused(t *testing.T) {
 // checkers never saw v2. A close must count only reports made at the current
 // stage head; stale ones read as missing, forcing re-review on new code.
 func TestStaleReportsBlockClose(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -346,6 +358,7 @@ func TestStaleReportsBlockClose(t *testing.T) {
 }
 
 func TestTaskReadShowsReviewLog(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -370,6 +383,7 @@ func TestTaskReadShowsReviewLog(t *testing.T) {
 }
 
 func TestTaskReadShowsVerifyRuns(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 

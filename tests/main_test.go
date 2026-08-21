@@ -90,6 +90,7 @@ func callEnvelope(t *testing.T, cs *mcp.ClientSession, name string, args map[str
 }
 
 func TestPing(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "ping"})
 	if err != nil {

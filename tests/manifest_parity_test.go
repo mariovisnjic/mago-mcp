@@ -310,6 +310,7 @@ func assertEveryBodyIsMultibyte(t *testing.T, full, fullAddenda map[string]any) 
 // The assertion shape is bounded_reads_test.go:1038-1041's, unchanged — the new
 // thing is only the fixture, which is multibyte in every body instead of one.
 func TestManifestBytesAreBytesNotCharacters(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{
 		"subject": "multibyte twin", "brief": "the ask " + emDash + " in full."})
@@ -377,6 +378,7 @@ func TestManifestBytesAreBytesNotCharacters(t *testing.T) {
 // placement per detail level is A4's business (pinned by
 // TestTaskReadFlagPlacementPerDetailLevel), not a column.
 func TestManifestRowKeysMatchVerbatimMinusBodies(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{
 		"subject": "multibyte twin", "brief": "the ask " + emDash + " in full."})

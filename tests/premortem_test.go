@@ -76,6 +76,7 @@ func newGreenTask(t *testing.T, cs *mcp.ClientSession, subject string) *mcp.Clie
 // ordinary open round — no revise pending on the current code — it is refused,
 // so the record can never be mistaken for a roster seat's report.
 func TestPremortemRecordRejectedWithNoPendingRevise(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "no revise pending")
 	driftPass(t, cs, 1)
@@ -93,6 +94,7 @@ func TestPremortemRecordRejectedWithNoPendingRevise(t *testing.T) {
 // Addendum 1 §2 resolved AC2's "refuse or warn" to refuse, so ok must be false
 // and the stage must not move — an issues-only warning fails this test.
 func TestReviseThenRedWithoutPremortemRefused(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "revise then red")
 	reviseRound(t, cs, 1, "fix the ordering before the next round")
@@ -118,6 +120,7 @@ func TestReviseThenRedWithoutPremortemRefused(t *testing.T) {
 // E3 (AC3, positive half): the full round trip — revise -> premortem -> red ->
 // green -> a fresh review round that ships and completes.
 func TestReviseToPremortemToRedToGreenRoundTrip(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "round trip")
 	reviseRound(t, cs, 1, "fix the ordering")
@@ -156,6 +159,7 @@ func TestReviseToPremortemToRedToGreenRoundTrip(t *testing.T) {
 // the gate opens on either verdict. Paired with E2 this discriminates a gate
 // that wrongly demands a passing pre-mortem.
 func TestPremortemFailUnlocksRed(t *testing.T) {
+	t.Parallel()
 	for _, verdict := range []string{"pass", "fail"} {
 		t.Run(verdict, func(t *testing.T) {
 			cs := newTestClient(t)
@@ -176,6 +180,7 @@ func TestPremortemFailUnlocksRed(t *testing.T) {
 // E5: the argument contract. The sketch is the load-bearing half — an empty one
 // is what makes a pre-mortem theatre — so it is refused like an empty report.
 func TestPremortemRecordValidation(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args map[string]any
@@ -207,6 +212,7 @@ func TestPremortemRecordValidation(t *testing.T) {
 // four names. If this ever goes red, the roster isolation the whole class sweep
 // rests on has been traded away.
 func TestReviewReportStillRejectsPremortemChecker(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "separation")
 	reviseRound(t, cs, 1, "fix it")
@@ -236,6 +242,7 @@ func TestReviewReportStillRejectsPremortemChecker(t *testing.T) {
 // round-N report — emptying the default read at exactly the moment the fixer
 // needs the round that just failed.
 func TestPremortemKeepsThePriorRoundOperative(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "operative round")
 	reviseRound(t, cs, 1, "fix it")
@@ -262,6 +269,7 @@ func TestPremortemKeepsThePriorRoundOperative(t *testing.T) {
 // toward the NEXT round's roster completeness. Three roster seats plus a
 // pre-mortem is still an incomplete round.
 func TestPremortemDoesNotCountTowardTheNextRoster(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "roster isolation")
 	reviseRound(t, cs, 1, "fix it")
@@ -292,6 +300,7 @@ func TestPremortemDoesNotCountTowardTheNextRoster(t *testing.T) {
 // gate whose recovery path is undocumented there is a gate the lead will hit
 // blind. The existing finding_list pointer must survive alongside it.
 func TestReviewCloseReviseNextNamesPremortem(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "revise hint")
 	env := reviseRound(t, cs, 1, "fix the ordering")
@@ -308,6 +317,7 @@ func TestReviewCloseReviseNextNamesPremortem(t *testing.T) {
 // E10: the tool surface documents itself — the description and the input schema
 // are the only documentation an agent ever sees.
 func TestPremortemToolTextsNameTheStep(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	tools := advertised(t, cs)
 
@@ -342,6 +352,7 @@ func TestPremortemToolTextsNameTheStep(t *testing.T) {
 // to a ship and a completion, plus the green->red that opens a second TDD
 // cycle. GREEN PIN.
 func TestExistingFlowsUnaffectedByThePremortemGate(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "untouched")
 

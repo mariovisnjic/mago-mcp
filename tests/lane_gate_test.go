@@ -26,6 +26,7 @@ func startLane(t *testing.T, cs *mcp.ClientSession, id float64) {
 // caller.
 
 func TestAdvanceRefusedWithoutLane(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "no lane yet"})
 	env := callEnvelope(t, cs, "task_advance", map[string]any{
@@ -40,6 +41,7 @@ func TestAdvanceRefusedWithoutLane(t *testing.T) {
 }
 
 func TestTaskCreateHandsOutDashboardLink(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_create", map[string]any{"subject": "link me"})
 	if env["dashboard_url"] != testDashURL {
@@ -51,6 +53,7 @@ func TestTaskCreateHandsOutDashboardLink(t *testing.T) {
 }
 
 func TestTaskCreateOmitsDeadDashboardLink(t *testing.T) {
+	t.Parallel()
 	cs := newTestClientDash(t, "")
 	env := callEnvelope(t, cs, "task_create", map[string]any{"subject": "no dash"})
 	if _, present := env["dashboard_url"]; present {
@@ -59,6 +62,7 @@ func TestTaskCreateOmitsDeadDashboardLink(t *testing.T) {
 }
 
 func TestTaskAdvanceOmitsDeadDashboardLink(t *testing.T) {
+	t.Parallel()
 	cs := newTestClientDash(t, "")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "no dash"})
 	startLane(t, cs, 1)
@@ -73,6 +77,7 @@ func TestTaskAdvanceOmitsDeadDashboardLink(t *testing.T) {
 }
 
 func TestTaskAdvanceCarriesLaneLink(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "keep the link close"})
 	startLane(t, cs, 1)

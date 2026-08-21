@@ -87,6 +87,7 @@ func scopedReviseRound1(t *testing.T, cs *mcp.ClientSession, id float64, numstat
 // seat's late report, and have that late report void the stale consolidation
 // exactly as today.
 func TestReviewScopeTagsOptionalSeats(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -169,6 +170,7 @@ func TestReviewScopeTagsOptionalSeats(t *testing.T) {
 // proven about cleared surfaces, so the roster is today's cumulative derivation
 // with every seat required and no optional tags.
 func TestReviewScopeNoDeltaKeepsEverythingRequired(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -196,6 +198,7 @@ func TestReviewScopeNoDeltaKeepsEverythingRequired(t *testing.T) {
 // pass-today guard: the docs-only and additions-only (leaf) classes keep their
 // exact rosters, and a round-1 declaration never grows optional tags.
 func TestReviewScopeRound1ClassesUnchanged(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "docs"})
@@ -234,6 +237,7 @@ func TestReviewScopeRound1ClassesUnchanged(t *testing.T) {
 // schema the input does not exist, so the call itself is the red signal; green
 // adds the field and suppresses the tier, not the size narrowing.
 func TestReviewScopeForceFullRosterFlag(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -266,6 +270,7 @@ func TestReviewScopeForceFullRosterFlag(t *testing.T) {
 // exactly its grounding case — task 139 WAS concurrent + destructive and is
 // where the waste happened.
 func TestReviewScopeRiskClassAdvisoryNamesTheEscapeHatch(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "risky", "risk_class": "destructive"})
 	// A destructive task's design advance is matrix-gated, so toGreen's plain

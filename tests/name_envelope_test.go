@@ -10,6 +10,7 @@ import (
 // get pinned. Written before the implementation, per the workflow.
 
 func TestTaskUpdateCarriesName(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "name": "envelope"})
 	env := callEnvelope(t, cs, "task_update", map[string]any{
@@ -23,6 +24,7 @@ func TestTaskUpdateCarriesName(t *testing.T) {
 }
 
 func TestRepeatStartAndLaneWatchCarryName(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "name": "watched"})
 	repo := t.TempDir()

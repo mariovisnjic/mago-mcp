@@ -14,6 +14,7 @@ import (
 // clean.
 
 func TestFirstStepHintsDontMentionLinkInChat(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 
 	created := callEnvelope(t, cs, "task_create", map[string]any{"subject": "link me"})
@@ -45,6 +46,7 @@ func TestFirstStepHintsDontMentionLinkInChat(t *testing.T) {
 }
 
 func TestFirstStepsSayWhyWhenDashboardDown(t *testing.T) {
+	t.Parallel()
 	cs := newTestClientDash(t, "")
 
 	created := callEnvelope(t, cs, "task_create", map[string]any{"subject": "no dash"})

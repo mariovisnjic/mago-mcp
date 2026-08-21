@@ -16,6 +16,7 @@ import (
 // a handle, close it, and read it back through dispatch_list. The handle plus
 // identity (task, label, started_at) come back — what a cold lead resumes from.
 func TestDispatchListToolRoundTrip(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "resume me"})
 
@@ -56,6 +57,7 @@ func TestDispatchListToolRoundTrip(t *testing.T) {
 // maxHandleBytes (512) is refused with a friendly invalid-argument — mirroring
 // the label cap, never parsing the token.
 func TestDispatchOpenRejectsLongHandle(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	long := strings.Repeat("a", 513)
@@ -70,6 +72,7 @@ func TestDispatchOpenRejectsLongHandle(t *testing.T) {
 // cannot resume must still be able to open a dispatch — and dispatch_list reads
 // it back with an empty/absent handle, not an error.
 func TestDispatchOpenAcceptsAbsentHandle(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 

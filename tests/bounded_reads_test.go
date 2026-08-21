@@ -440,6 +440,7 @@ func consolidationOutrunByLaterReport(t *testing.T, cs *mcp.ClientSession, id fl
 // formula A1 overturned survived the design. See
 // TestTaskReadOperativeRoundIsTheFreshRoundMidReview for the case it fails.
 func TestTaskReadOperativeKeepsLastClosedRoundsReports(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	twoRoundsOneHead(t, cs, 1)
@@ -484,6 +485,7 @@ func TestTaskReadOperativeKeepsLastClosedRoundsReports(t *testing.T) {
 // state a consolidator is dispatched in. The highest round with a report at the
 // head answers N+1.
 func TestTaskReadOperativeRoundIsTheFreshRoundMidReview(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	twoRoundsOneHead(t, cs, 1)
@@ -541,6 +543,7 @@ func TestTaskReadOperativeRoundIsTheFreshRoundMidReview(t *testing.T) {
 // flagged, and the never-filtered sections (stage_log, review_decisions) still
 // come back whole.
 func TestTaskReadOperativeRoundFallsBackWhenTheHeadJustMoved(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	twoRoundsOneHead(t, cs, 1)
@@ -593,6 +596,7 @@ func TestTaskReadOperativeRoundFallsBackWhenTheHeadJustMoved(t *testing.T) {
 // alone returns both rounds' reports — eight rows where every seat of the
 // round's roster reports twice.
 func TestTaskReadReportsNeedRoundAndHead(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	twoRoundsOneHead(t, cs, 1)
@@ -626,6 +630,7 @@ func TestTaskReadReportsNeedRoundAndHead(t *testing.T) {
 // same flag vector. The second half — one round on two heads — is where the head
 // is the only key that can.
 func TestTaskReadReportsNeedHeadNotJustRound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)
@@ -701,6 +706,7 @@ func TestTaskReadReportsNeedHeadNotJustRound(t *testing.T) {
 // stage_head" predicate calls the superseded fail operative — and a reader
 // would see a drift fail on code the gates consider passing.
 func TestTaskReadDriftAndVerifySupersededAtTheSameHead(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)
@@ -748,6 +754,7 @@ func TestTaskReadDriftAndVerifySupersededAtTheSameHead(t *testing.T) {
 // is what makes the actual effect visible, and it must survive the row being
 // filtered out.
 func TestTaskReadStaleScopeWidensRequiredRoster(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)
@@ -788,6 +795,7 @@ func TestTaskReadStaleScopeWidensRequiredRoster(t *testing.T) {
 // the round's watermark. Its freshness is triple-keyed — round, head, and
 // reports_head against the live pile.
 func TestTaskReadConsolidationOutrunAtCurrentHeadAndRound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	consolidationOutrunByLaterReport(t, cs, 1)
@@ -828,6 +836,7 @@ func TestTaskReadConsolidationOutrunAtCurrentHeadAndRound(t *testing.T) {
 // the fixture above is a re-run over the grown pile, and the row it supersedes
 // has to stay non-operative even though its round and head both match.
 func TestTaskReadConsolidationNewestAtTheRoundAndHeadWins(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	consolidationOutrunByLaterReport(t, cs, 1)
@@ -877,6 +886,7 @@ func TestTaskReadConsolidationNewestAtTheRoundAndHeadWins(t *testing.T) {
 // row, so there is no per-row operative flag to give. The envelope carries
 // shipped_at_head instead, and no decision is ever filtered out.
 func TestTaskReadDecisionsCarryShippedAtHeadNotAPerRowFlag(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	twoRoundsOneHead(t, cs, 1)
@@ -915,6 +925,7 @@ func TestTaskReadDecisionsCarryShippedAtHeadNotAPerRowFlag(t *testing.T) {
 // carries no operative flag at any detail level and keeps every row under
 // detail=operative. Cutting it is "not asked for" (sections), never "stale".
 func TestTaskReadStageLogIsNeverFiltered(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)
@@ -955,6 +966,7 @@ func TestTaskReadStageLogIsNeverFiltered(t *testing.T) {
 // struct has no Freshness field at all (stage_log, review_decisions), so they
 // cannot regress and were never guarding this.
 func TestTaskReadFlagPlacementPerDetailLevel(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)
@@ -1002,6 +1014,7 @@ func TestTaskReadFlagPlacementPerDetailLevel(t *testing.T) {
 // themselves are all still there (manifest omits bodies, not rows — it is the
 // shape of the task).
 func TestTaskReadManifestOmitsBodiesAndCountsBytes(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	// An em-dash in the brief, so brief_bytes below is a BYTE count and not a
 	// character count — len(brief) and len([]rune(brief)) differ here.
@@ -1062,6 +1075,7 @@ func TestTaskReadManifestOmitsBodiesAndCountsBytes(t *testing.T) {
 // mode. The two must stay distinguishable — manifest never emits the key, and
 // its zero byte count is what says "empty".
 func TestTaskReadManifestRowIsNotAnEmptyBody(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)
@@ -1092,6 +1106,7 @@ func TestTaskReadManifestRowIsNotAnEmptyBody(t *testing.T) {
 // (criterion 2): counts, ids, verdicts, checker names and rounds, so an agent
 // can see the shape and then fetch only what it needs.
 func TestTaskReadManifestKeepsTheShapeFields(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)
@@ -1129,6 +1144,7 @@ func TestTaskReadManifestKeepsTheShapeFields(t *testing.T) {
 // silently defaulted: a guessed level names the legal values back rather than
 // returning a payload the caller did not ask for.
 func TestTaskReadDetailRefusesUnknownLevel(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 
@@ -1148,6 +1164,7 @@ func TestTaskReadDetailRefusesUnknownLevel(t *testing.T) {
 // wrong name ("reports" for "review_reports") must be refused, not silently
 // return nothing.
 func TestTaskReadSectionsRefusesUnknownName(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 
@@ -1171,6 +1188,7 @@ func TestTaskReadSectionsRefusesUnknownName(t *testing.T) {
 // it a refusal the SDK raises before the handler, which is the same philosophy
 // the enums are declared for.
 func TestTaskReadSectionsRefusesAnEmptyList(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)
@@ -1212,6 +1230,7 @@ func mustJSON(t *testing.T, v any) []byte {
 // passes nothing gets exactly the operative read — the whole win of criterion 1
 // lands without the caller knowing the parameter exists.
 func TestTaskReadOmittedDetailIsOperative(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)
@@ -1235,6 +1254,7 @@ func TestTaskReadOmittedDetailIsOperative(t *testing.T) {
 // asked-for sections come back, and the identity fields stay so the reply is
 // still a readable task.
 func TestTaskReadSectionsNarrowsThePayload(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)
@@ -1269,6 +1289,7 @@ func TestTaskReadSectionsNarrowsThePayload(t *testing.T) {
 // wrong section name into a naming-the-legal-values error instead of a silently
 // empty payload.
 func TestToolsAdvertiseTheNewParameters(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	byName := advertised(t, cs)
 
@@ -1317,6 +1338,7 @@ func TestToolsAdvertiseTheNewParameters(t *testing.T) {
 // read this task exists to prevent, reached by reading the documentation
 // correctly.
 func TestToolsSayManifestCarriesTheOperativeFlag(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	read, ok := advertised(t, cs)["task_read"]
 	if !ok {
@@ -1344,6 +1366,7 @@ func TestToolsSayManifestCarriesTheOperativeFlag(t *testing.T) {
 // prose has no other way to learn which shapes of claim the data already
 // refuted.
 func TestToolsSizeClaimsSurviveTheMeasuredCorpus(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	byName := advertised(t, cs)
 
@@ -1425,6 +1448,7 @@ func firstOf(s string, alternatives ...string) string {
 // TestTaskReadSendsTheBriefOnce pins that the default read carries the COMPOSED
 // brief and not the addenda as well — today every addendum ships twice per read.
 func TestTaskReadSendsTheBriefOnce(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "Part 1: solve X."})
 	callEnvelope(t, cs, "task_amend_brief", map[string]any{"task_id": 1, "text": "Part 2: now solve Y."})
@@ -1460,6 +1484,7 @@ func TestTaskReadSendsTheBriefOnce(t *testing.T) {
 // manifest projection, which the reply declares in `issues` so the caller is not
 // left guessing why `text` is gone.
 func TestTaskReadBriefWithAddendaDegradesTheAddendaToTheirManifest(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "Part 1: solve X."})
 	// An em-dash, so text_bytes is a BYTE count and not a character count.
@@ -1520,6 +1545,7 @@ func strsIn(t *testing.T, arr []any) []string {
 // the amend confirms what it appended instead of returning the whole composed
 // brief back to the caller that just wrote it.
 func TestAmendBriefConfirmsWithoutEchoingTheBrief(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	// An em-dash again: brief_bytes is what the caller budgets the next read
 	// against, so it counts bytes, not characters.
@@ -1553,6 +1579,7 @@ func TestAmendBriefConfirmsWithoutEchoingTheBrief(t *testing.T) {
 // worktree_path — come back only when asked for. And nothing is hidden: the
 // fix is a shape change, not a row cap.
 func TestTaskListLeanByDefault(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	for _, s := range []string{"one", "two", "three"} {
 		callEnvelope(t, cs, "task_create", map[string]any{"subject": s})
@@ -1626,6 +1653,7 @@ func laneRowByID(t *testing.T, env map[string]any, id float64) map[string]any {
 // them on worktree_path alone today, so an abandoned ex-lane still leaks all
 // four; RED until store.Task.LaneOpen() lands and task_list applies it.
 func TestTaskListLaneFieldsOnlyForOpenLanes(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := t.TempDir()
 	// Two laned tasks in the same repo (the branch/worktree stem carries the id,
@@ -1678,6 +1706,7 @@ func TestTaskListLaneFieldsOnlyForOpenLanes(t *testing.T) {
 // clause: the default reply may omit superseded ROWS, but every field it still
 // returns keeps its name and its type. New fields are additive.
 func TestTaskReadDefaultKeepsFieldNamesAndTypes(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "still compatible", "brief": "the ask."})
 	headMovedRounds(t, cs, 1)

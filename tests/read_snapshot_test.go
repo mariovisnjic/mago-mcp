@@ -39,6 +39,7 @@ import (
 // store function §5 recommends is what makes it true by construction rather than
 // by luck of the interleaving.
 func TestTaskReadRoundAgreesWithTheDecisionsItReturns(t *testing.T) {
+	t.Parallel()
 	for _, closed := range []int{0, 1, 3} {
 		t.Run(fmt.Sprintf("%d closed rounds", closed), func(t *testing.T) {
 			cs := newTestClient(t)

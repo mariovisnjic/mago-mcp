@@ -15,6 +15,7 @@ import (
 // TestDispatchOpenClose is the happy path: open a dispatch on a fresh task,
 // get its id back, then close it.
 func TestDispatchOpenClose(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "dispatch me"})
 
@@ -38,6 +39,7 @@ func TestDispatchOpenClose(t *testing.T) {
 // TestDispatchOpenRefusedOnClosedTask: a completed task is closed, so it
 // refuses a new dispatch.
 func TestDispatchOpenRefusedOnClosedTask(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "done"})
 	toGreen(t, cs, 1)
@@ -56,6 +58,7 @@ func TestDispatchOpenRefusedOnClosedTask(t *testing.T) {
 // TestDispatchOpenNotFound: opening a dispatch on a task that does not exist
 // is a not-found.
 func TestDispatchOpenNotFound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 999, "label": "x"})
 	if env["ok"] != false || env["reason"] != "not-found" {
@@ -66,6 +69,7 @@ func TestDispatchOpenNotFound(t *testing.T) {
 // TestDispatchCloseNotFound: closing a dispatch that does not exist is a
 // not-found.
 func TestDispatchCloseNotFound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "dispatch_close", map[string]any{"dispatch_id": 999})
 	if env["ok"] != false || env["reason"] != "not-found" {
@@ -76,6 +80,7 @@ func TestDispatchCloseNotFound(t *testing.T) {
 // TestDispatchOpenRejectsLongLabel: the label is a chip caption, not a report,
 // so it is capped far tighter than the shared 64KB free-text limit.
 func TestDispatchOpenRejectsLongLabel(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	long := strings.Repeat("a", 201)

@@ -142,6 +142,7 @@ func oneTask(t *testing.T) *mcp.ClientSession {
 // echoes what it recorded (so the lead can confirm the round-trip at the call it
 // already makes), and the values come back on the dispatch_list row.
 func TestDispatchCloseAcceptsAndEchoesCost(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 
 	open := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "review:refuter"})
@@ -178,6 +179,7 @@ func TestDispatchCloseAcceptsAndEchoesCost(t *testing.T) {
 // nothing but the id — keeps working, the row reports an explicit null rather
 // than a fabricated zero, and the totals count it as a row that lacked a value.
 func TestDispatchCloseWithoutCostStillWorks(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	seat(t, cs, 1, "investigate", nil, nil)
 
@@ -207,6 +209,7 @@ func TestDispatchCloseWithoutCostStillWorks(t *testing.T) {
 // and the lead can simply re-issue — a refusal that also closed the row would
 // leave the cost unrecordable forever, since the close is once-only.
 func TestDispatchCloseRefusesNegativeCostAndLeavesTheDispatchOpen(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	open := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "review:security"})
 	id := int64(open["dispatch_id"].(float64))
@@ -242,6 +245,7 @@ func TestDispatchCloseRefusesNegativeCostAndLeavesTheDispatchOpen(t *testing.T) 
 // *int64 choice: switching the field to a float type (or to a bare string) would
 // silently accept 1.5 and store a fractional token count.
 func TestDispatchCloseRejectsNonIntegerCostBeforeTheHandler(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	open := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "seat"})
 	id := int64(open["dispatch_id"].(float64))
@@ -280,6 +284,7 @@ func TestDispatchCloseRejectsNonIntegerCostBeforeTheHandler(t *testing.T) {
 // TestDispatchCloseNextDoesNotWarnOnACompleteClose, which exercises the case that
 // actually carries it under this contract: a close passing BOTH fields.
 func TestDispatchCloseNextWarnsWhenNoTokensRecorded(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 
 	openA := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "investigate"})
@@ -317,6 +322,7 @@ func TestDispatchCloseNextWarnsWhenNoTokensRecorded(t *testing.T) {
 // `tokens` and shows up ONLY in `tokens_missing`. So the assertion that carries
 // this test is tokens_missing staying at 1 while a fourth row joined the scope.
 func TestDispatchListScopedTotalsSumOnlyReportedRows(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	seat(t, cs, 1, "review:security", tokensPtr(100), tokensPtr(1000))
 	seat(t, cs, 1, "review:validity", tokensPtr(250), tokensPtr(2000))
@@ -369,6 +375,7 @@ func TestDispatchListScopedTotalsSumOnlyReportedRows(t *testing.T) {
 // caller asked for — an undercount with no declaration, which is the thing
 // criterion 2 exists to prevent.
 func TestDispatchListTotalsCoverTheWholeScopeNotThePage(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	for i := 0; i < 5; i++ {
 		seat(t, cs, 1, fmt.Sprintf("seat%02d", i), tokensPtr(100), nil)
@@ -402,6 +409,7 @@ func TestDispatchListTotalsCoverTheWholeScopeNotThePage(t *testing.T) {
 // the composed brief calls out by name. So this forces both at once and asserts
 // both survive.
 func TestDispatchListMissingTokensDeclareThemselvesInIssues(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	seat(t, cs, 1, "review:security", tokensPtr(100), nil)
 	seat(t, cs, 1, "review:validity", tokensPtr(200), nil)
@@ -456,6 +464,7 @@ func TestDispatchListMissingTokensDeclareThemselvesInIssues(t *testing.T) {
 // lacks a cost BY CONSTRUCTION — only the close records one — so the reply must
 // explain that rather than report it as missing data the lead should go fix.
 func TestDispatchListRunningScopeNamesTheStateNotAGap(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "review:security"})
 	callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "review:validity"})
@@ -491,6 +500,7 @@ func TestDispatchListRunningScopeNamesTheStateNotAGap(t *testing.T) {
 // columns themselves keep, one level up. Nothing is declared in `issues`, because
 // a scope with no rows has no partial sum to warn about.
 func TestDispatchListTotalsOnAnEmptyScopeAreZeroNotAbsent(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t) // a task, and deliberately not one dispatch
 
 	env := callEnvelope(t, cs, "dispatch_list", map[string]any{"task_id": 1})
@@ -524,6 +534,7 @@ func TestDispatchListTotalsOnAnEmptyScopeAreZeroNotAbsent(t *testing.T) {
 // task, and totals mixing tasks answer no question anybody asks. The block is a
 // per-task summary or it is nothing.
 func TestDispatchListUnscopedHasNoTotals(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "one"})
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "two"})
@@ -545,6 +556,7 @@ func TestDispatchListUnscopedHasNoTotals(t *testing.T) {
 // review seats stay four distinct buckets, `tdd-red` is NOT eaten by the `-r`
 // clause, and a marker that is not in trailing position is left alone.
 func TestDispatchListTotalsGroupBySeatNotByRound(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	// One seat across three rounds, in both dialects.
 	seat(t, cs, 1, "review:security", tokensPtr(10), nil)
@@ -595,6 +607,7 @@ func TestDispatchListTotalsGroupBySeatNotByRound(t *testing.T) {
 // then label ascending, which leaves no pair of buckets whose order depends on
 // map iteration.
 func TestDispatchListTotalsByLabelOrderIsDeterministic(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	seat(t, cs, 1, "ccc", tokensPtr(500), nil) // most tokens
 	seat(t, cs, 1, "ddd", tokensPtr(200), nil) // 300 across TWO dispatches
@@ -621,6 +634,7 @@ func TestDispatchListTotalsByLabelOrderIsDeterministic(t *testing.T) {
 // labels marshals past the 32 KiB reply ceiling and reply.Emit replaces the
 // whole block with totals_bytes — the reader then gets nothing at all.
 func TestDispatchListTotalsBucketsAreCapped(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	const labels = 25
 	// Descending tokens so the order is unambiguous; the last label reports
@@ -701,6 +715,7 @@ func TestDispatchListTotalsBucketsAreCapped(t *testing.T) {
 // are how the lead learns the fields exist at all. A stored value nobody is told
 // to pass is never passed, and the retro data never accumulates.
 func TestDispatchCostToolDescriptionsNameTheNewFields(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	tools := advertised(t, cs)
 
@@ -779,6 +794,7 @@ func claimNamesAxis(s, claim, axis string, window int) bool {
 // names only the absent column tells a reader the scope is empty of cost when it
 // is not.
 func TestDispatchListNextDoesNotDenyADurationOnlyScope(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	seat(t, cs, 1, "review:security", nil, tokensPtr(1000))
 	seat(t, cs, 1, "review:validity", nil, tokensPtr(2000))
@@ -807,6 +823,7 @@ func TestDispatchListNextDoesNotDenyADurationOnlyScope(t *testing.T) {
 // widening `next` to cover duration must not cost it the token summary it
 // already gives correctly.
 func TestDispatchListNextStillNamesTokensWhenTokensWereReported(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	seat(t, cs, 1, "review:security", tokensPtr(100), tokensPtr(1000))
 
@@ -830,6 +847,7 @@ func TestDispatchListNextStillNamesTokensWhenTokensWereReported(t *testing.T) {
 // second close a not-found), so this is the last thing the lead reads about that
 // dispatch, and it is wrong about what was just stored.
 func TestDispatchCloseNextDoesNotDenyADurationOnlyClose(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	open := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "review:refuter"})
 	id := int64(open["dispatch_id"].(float64))
@@ -859,6 +877,7 @@ func TestDispatchCloseNextDoesNotDenyADurationOnlyClose(t *testing.T) {
 // round-1 tokens warning, and the other half of "branch on both fields": a close
 // that reported tokens but no duration has lost the duration just as permanently.
 func TestDispatchCloseNextWarnsAboutTheDurationItDidNotGet(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	open := callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "green"})
 	id := int64(open["dispatch_id"].(float64))
@@ -887,6 +906,7 @@ func TestDispatchCloseNextWarnsAboutTheDurationItDidNotGet(t *testing.T) {
 // superlative. (Tokens and milliseconds are incommensurable; nothing may sum
 // them into one score.)
 func TestDispatchListRankingClaimNamesItsTokenAxis(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	desc := advertised(t, cs)["dispatch_list"].Description
 	if !claimNamesAxis(desc, "costliest", "token", 60) {
@@ -901,6 +921,7 @@ func TestDispatchListRankingClaimNamesItsTokenAxis(t *testing.T) {
 // fold declaration tells the reader the 20 kept buckets are "the costliest", and
 // that sentence is what a retro acts on when 5 seats were folded away.
 func TestDispatchListFoldNoteNamesItsRankingAxis(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	for i := 1; i <= 25; i++ {
 		seat(t, cs, 1, fmt.Sprintf("seat%02d", i), tokensPtr(int64((26-i)*100)), nil)
@@ -933,6 +954,7 @@ func TestDispatchListFoldNoteNamesItsRankingAxis(t *testing.T) {
 // them as closed-without-the-field sends the lead looking for a lost value that
 // was never due.
 func TestDispatchListMissingNoteDoesNotCallRunningRowsClosed(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	seat(t, cs, 1, "green", tokensPtr(500), tokensPtr(1000)) // closed, reported
 	callEnvelope(t, cs, "dispatch_open", map[string]any{"task_id": 1, "label": "review:security"})
@@ -959,6 +981,7 @@ func TestDispatchListMissingNoteDoesNotCallRunningRowsClosed(t *testing.T) {
 // row closed, claiming a running row is the same false diagnosis pointed the
 // other way.
 func TestDispatchListMissingNoteDoesNotInventRunningRows(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	seat(t, cs, 1, "green", tokensPtr(500), tokensPtr(1000))
 	seat(t, cs, 1, "review:security", nil, nil) // closed, reported nothing
@@ -984,6 +1007,7 @@ func TestDispatchListMissingNoteDoesNotInventRunningRows(t *testing.T) {
 // precisely what a retro reads to compare a seat that is cheap in tokens and slow
 // in wall-clock against one that is the reverse.
 func TestDispatchListBucketsCarryDurationTotals(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	seat(t, cs, 1, "review:refuter", tokensPtr(10), tokensPtr(900000))
 	seat(t, cs, 1, "review:refuter#2", tokensPtr(20), nil) // same seat, no duration
@@ -1020,6 +1044,7 @@ func TestDispatchListBucketsCarryDurationTotals(t *testing.T) {
 // one reports neither — and the folded tail carries a large, non-zero duration, so
 // dropping it from the rollup is visible.
 func TestDispatchListTotalsReconcileOnEveryFieldIncludingDuration(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	const labels = 25
 
@@ -1103,6 +1128,7 @@ func TestDispatchListTotalsReconcileOnEveryFieldIncludingDuration(t *testing.T) 
 // This is the scope Addendum 2 item 2 names by hand and that no test constructed:
 // EVERY row reports tokens, NONE reports a duration.
 func TestDispatchListDeclaresADurationOnlyGap(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	seat(t, cs, 1, "review:security", tokensPtr(100), nil)
 	seat(t, cs, 1, "review:validity", tokensPtr(200), nil)
@@ -1207,6 +1233,7 @@ func countNamedNear(s, axis string, count, window int) bool {
 // both is the same class of false statement round 2 removed from the duration-only
 // reply.
 func TestDispatchCloseNextDoesNotWarnOnACompleteClose(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 
 	// A partial close first, to have this run's own warning in hand rather than a
@@ -1273,6 +1300,7 @@ func TestDispatchCloseNextDoesNotWarnOnACompleteClose(t *testing.T) {
 // duration_ms_missing=2, duration_summed=7 — and 2 is unique among them, so a
 // match can only come from the duration clause's own count.
 func TestDispatchListDeclaresADurationOnlyGapWithADistinctCount(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 	const seats, noDuration = 9, 2
 	for i := 1; i <= seats; i++ {
@@ -1337,6 +1365,7 @@ func TestDispatchListDeclaresADurationOnlyGapWithADistinctCount(t *testing.T) {
 // mutually distinct. A bare close reading identically to a duration-only close is
 // the fallthrough, stated as a property rather than as a quoted sentence.
 func TestDispatchCloseNextOnABareCloseIsItsOwnCase(t *testing.T) {
+	t.Parallel()
 	cs := oneTask(t)
 
 	closeWith := func(label string, args map[string]any) string {

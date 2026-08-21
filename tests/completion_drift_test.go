@@ -12,6 +12,7 @@ import (
 // Written before the implementation, per the workflow.
 
 func TestCompletionRefusedAfterPostShipDriftFail(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)

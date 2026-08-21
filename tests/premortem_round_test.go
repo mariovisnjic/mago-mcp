@@ -63,6 +63,7 @@ func premortemRows(t *testing.T, cs *mcp.ClientSession, id float64, detail strin
 // at one head must be refused, and the refusal must be clearable by recording
 // the pre-mortem that round actually owes (recovery symmetry, no deadlock).
 func TestSecondReviseAtOneHeadRefusesRedThenRecovers(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "two revises, one head")
 	twiceRevisedAtOneHead(t, cs, 1)
@@ -98,6 +99,7 @@ func TestSecondReviseAtOneHeadRefusesRedThenRecovers(t *testing.T) {
 // the default read shows it. The mask fix must not overshoot into hiding the row
 // the gate is currently consulting.
 func TestPremortemOperativeInTheWindow(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "operative in window")
 	reviseRound(t, cs, 1, "fix it")
@@ -116,6 +118,7 @@ func TestPremortemOperativeInTheWindow(t *testing.T) {
 // task_read tells the next reader the round's pre-mortem is done when the gate
 // (once fixed) refuses on the very same rows.
 func TestStalePremortemNotOperativeAfterASecondRevise(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "stale not operative")
 	twiceRevisedAtOneHead(t, cs, 1)
@@ -137,6 +140,7 @@ func TestStalePremortemNotOperativeAfterASecondRevise(t *testing.T) {
 // newestAtHead — the obvious neighbour, and wrong — passes every other test here
 // and fails this one.
 func TestTwoPremortemsAtOneHeadAndRoundAreBothOperative(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "two premortems one window")
 	reviseRound(t, cs, 1, "fix it")
@@ -157,6 +161,7 @@ func TestTwoPremortemsAtOneHeadAndRoundAreBothOperative(t *testing.T) {
 // means round 3 opens at that head, and its roster is still the full four: the
 // round key the gate gains must not leak into what the REVIEW demands.
 func TestSecondReviseAtOneHeadLeavesTheRosterIntact(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "roster intact")
 	twiceRevisedAtOneHead(t, cs, 1)
@@ -177,6 +182,7 @@ func TestSecondReviseAtOneHeadLeavesTheRosterIntact(t *testing.T) {
 // has already recorded one pre-mortem at this head needs to be told why it does
 // not count.
 func TestSecondReviseRefusalExplainsWhyTheEarlierPremortemDoesNotCount(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	newGreenTask(t, cs, "refusal explains")
 	twiceRevisedAtOneHead(t, cs, 1)

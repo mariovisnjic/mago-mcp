@@ -148,6 +148,7 @@ func canonJSON(t *testing.T, v any) string {
 // is the same staleness class one file over, green until the ninth seat lands
 // and then lying about it.
 func TestFindingCorrectAuthorSchemaNamesEverySeat(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	byName := advertised(t, cs)
 	tool, ok := byName["finding_correct"]
@@ -184,6 +185,7 @@ func TestFindingCorrectAuthorSchemaNamesEverySeat(t *testing.T) {
 // ("one close, one later correction, both attributable, neither destroying the
 // other") is this test on finding 12's exact shape.
 func TestFindingCorrectAppendsWithoutTouchingTheClose(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "raises the finding", "brief": "the ask."})
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "the closing task", "brief": "the ask."})
@@ -265,6 +267,7 @@ func TestFindingCorrectAppendsWithoutTouchingTheClose(t *testing.T) {
 // account for, so a correction on it is refused — and refused CLEANLY, leaving
 // no row behind.
 func TestFindingCorrectRefusesAnOpenFinding(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	id := openFinding(t, cs, 1, "still open — nothing to account for yet", nil)
@@ -304,6 +307,7 @@ func TestFindingCorrectRefusesAnOpenFinding(t *testing.T) {
 // not-found convention), and an author outside store.ValidFindingSeats (the
 // single vocabulary source — task 114's refuter seat must widen ONE list).
 func TestFindingCorrectRefusalsNameTheArgument(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	id := closedFinding(t, cs, 1, "closed, then miscorrected four ways", "closed by task 93")
@@ -362,6 +366,7 @@ func TestFindingCorrectRefusalsNameTheArgument(t *testing.T) {
 // identical treatment: same rows, same bytes, at all four read surfaces. The
 // narrative stays the section's ONLY manifested body.
 func TestFindingCorrectionsAreVerbatimAtEveryProjection(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	corrected := closedFinding(t, cs, 1, "corrected twice, with multibyte text",
@@ -475,6 +480,7 @@ func TestFindingCorrectionsAreVerbatimAtEveryProjection(t *testing.T) {
 // finding_record. And finding_correct's own success `next` must claim an
 // APPEND that left the close untouched — never a corrected/replaced close.
 func TestResolveRefusalRoutesToCorrectionNotANewFinding(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	id := closedFinding(t, cs, 1, "closed; its account later needs correcting", "the original account")
@@ -529,6 +535,7 @@ func TestResolveRefusalRoutesToCorrectionNotANewFinding(t *testing.T) {
 // note outlives its task, findings_test.go:402's ruling), and the 13 triggers
 // stay findings-blind.
 func TestTerminalityAndCompletionSurviveCorrections(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "ships with a corrected note", "brief": "the ask."})
 	toGreen(t, cs, 1)

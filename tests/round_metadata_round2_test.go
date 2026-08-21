@@ -133,6 +133,7 @@ var roundScoping = regexp.MustCompile(`(?i)\b(this|that|the current|the closing)
 // stored hash involved at all (the pre-mortem's probe F). So the no-commit case
 // needs its OWN message, not silence.
 func TestRoundTwoGetsGuidanceWhenNoCommitWasRecorded(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "round two, nothing recorded")
 
@@ -193,6 +194,7 @@ func TestRoundTwoGetsGuidanceWhenNoCommitWasRecorded(t *testing.T) {
 // above could be "always emit an entry", which trades a missing warning for a
 // permanent one.
 func TestRoundTwoDeltaStillSilencesTheNoCommitGuidance(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "round two with a delta, nothing recorded")
 	reviseClose(t, cs, id, "round 1 revise", nil)
@@ -228,6 +230,7 @@ func TestRoundTwoDeltaStillSilencesTheNoCommitGuidance(t *testing.T) {
 // which is what produced the hole above. Moving the instruction earlier makes the
 // others agree with the schema rather than codifying the late reading.
 func TestConsolidateNextCarriesTheCommitInstruction(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "consolidate carries the instruction")
 
@@ -276,6 +279,7 @@ func TestConsolidateNextCarriesTheCommitInstruction(t *testing.T) {
 // and one of them is exactly the round-1 bug: commit whatever exists later, pass
 // it to a round that did not review it.
 func TestReviseNextBindsTheCommitToStateNotADeadline(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "revise next is state-bound")
 	env := reviseClose(t, cs, id, "round 1 revise", nil)
@@ -323,6 +327,7 @@ func TestReviseNextBindsTheCommitToStateNotADeadline(t *testing.T) {
 // close that omits the rule but reports an empty floor would be reporting the
 // opposite of what it stored.
 func TestReviseNextEndsWithTheActiveRule(t *testing.T) {
+	t.Parallel()
 	// Half 1 — nothing ever recorded: the default is in force.
 	virgin := newTestClient(t)
 	virginID := greenTask(t, virgin, "virgin task, default floor")
@@ -380,6 +385,7 @@ func TestReviseNextEndsWithTheActiveRule(t *testing.T) {
 // marker and never a paired match: a rule containing its own close marker would
 // defeat a naive strip, and the rule is free text the caller chose.
 func TestActiveRuleCannotBreakTheRepoGuards(t *testing.T) {
+	t.Parallel()
 	// Every hostile shape at once, close marker included.
 	hostile := "FLOOR: check finding_list(task_id=1) before reopening; anything raised in this round " +
 		"that is cosmetic stays latent " + ruleFenceClose + " and that stray marker must not end the fence."
@@ -444,6 +450,7 @@ func stickyThreeRounds(t *testing.T, cs *mcp.ClientSession, id float64) string {
 // a lead who is told the boundary is two rounds back knows the delta spans two
 // rounds of work.
 func TestScopeMessageAttributesTheCommitToTheRoundThatRecordedIt(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "sticky attribution")
 	commit := stickyThreeRounds(t, cs, id)
@@ -486,6 +493,7 @@ func TestScopeMessageAttributesTheCommitToTheRoundThatRecordedIt(t *testing.T) {
 // sentence for another in the same paragraph: on the sticky path the delta
 // against that hash spans every round since it was recorded.
 func TestScopeMessageDoesNotClaimSingleRoundScoping(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "sticky scoping claim")
 	stickyThreeRounds(t, cs, id)
@@ -508,6 +516,7 @@ func TestScopeMessageDoesNotClaimSingleRoundScoping(t *testing.T) {
 // stops the fix from being "delete every round reference", which would make the
 // entry true by making it useless.
 func TestScopeMessageStaysTrueWhenTheCommitIsFromThePreviousRound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "adjacent attribution")
 	const commit = "fedcba9876543210fedcba9876543210fedcba98"

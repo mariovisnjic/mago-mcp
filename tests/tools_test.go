@@ -6,6 +6,7 @@ import (
 )
 
 func TestTaskCreateAndRead(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 
 	created := callEnvelope(t, cs, "task_create", map[string]any{"subject": "first task"})
@@ -31,6 +32,7 @@ func TestTaskCreateAndRead(t *testing.T) {
 }
 
 func TestTaskCreateRejectsEmptySubject(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_create", map[string]any{"subject": "   "})
 	if env["ok"] != false {
@@ -42,6 +44,7 @@ func TestTaskCreateRejectsEmptySubject(t *testing.T) {
 }
 
 func TestTaskReadNotFound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_read", map[string]any{"task_id": 999})
 	if env["ok"] != false {
@@ -53,6 +56,7 @@ func TestTaskReadNotFound(t *testing.T) {
 }
 
 func TestTaskListEmptyThenPopulated(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 
 	empty := callEnvelope(t, cs, "task_list", map[string]any{})
@@ -74,6 +78,7 @@ func TestTaskListEmptyThenPopulated(t *testing.T) {
 }
 
 func TestTaskListStatusFilter(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "stays pending"})
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "gets started"})
@@ -86,6 +91,7 @@ func TestTaskListStatusFilter(t *testing.T) {
 }
 
 func TestTaskListRejectsUnknownStatus(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_list", map[string]any{"status": "bogus"})
 	if env["ok"] != false || env["reason"] != "invalid-argument" {
@@ -94,6 +100,7 @@ func TestTaskListRejectsUnknownStatus(t *testing.T) {
 }
 
 func TestTaskUpdateStatus(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "finish me"})
 
@@ -120,6 +127,7 @@ func TestTaskUpdateStatus(t *testing.T) {
 }
 
 func TestTaskUpdateNotFound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 999, "status": "completed"})
 	if env["ok"] != false || env["reason"] != "not-found" {
@@ -128,6 +136,7 @@ func TestTaskUpdateNotFound(t *testing.T) {
 }
 
 func TestTaskUpdateRejectsUnknownStatus(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	env := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "bogus"})
@@ -137,6 +146,7 @@ func TestTaskUpdateRejectsUnknownStatus(t *testing.T) {
 }
 
 func TestTaskUpdateRejectsNoFields(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	env := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1})
@@ -146,6 +156,7 @@ func TestTaskUpdateRejectsNoFields(t *testing.T) {
 }
 
 func TestTaskStartOpensLane(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := t.TempDir()
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "Fix the thing"})
@@ -180,6 +191,7 @@ func TestTaskStartOpensLane(t *testing.T) {
 // TestTaskStartWithoutDashboard covers the degraded wiring: with no dashboard
 // URL the envelope must omit the field rather than hand out a dead link.
 func TestTaskStartWithoutDashboard(t *testing.T) {
+	t.Parallel()
 	cs := newTestClientDash(t, "")
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "no dash"})
 	env := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": t.TempDir()})
@@ -192,6 +204,7 @@ func TestTaskStartWithoutDashboard(t *testing.T) {
 }
 
 func TestTaskStartIdempotent(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := t.TempDir()
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "twice"})
@@ -206,6 +219,7 @@ func TestTaskStartIdempotent(t *testing.T) {
 }
 
 func TestTaskStartNotFound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 999, "repo_path": t.TempDir()})
 	if env["ok"] != false || env["reason"] != "not-found" {
@@ -214,6 +228,7 @@ func TestTaskStartNotFound(t *testing.T) {
 }
 
 func TestTaskStartRejectsRelativeRepoPath(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	env := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": "relative/path"})
@@ -227,6 +242,7 @@ func TestTaskStartRejectsRelativeRepoPath(t *testing.T) {
 // prerequisite work has to be committed to that ref first, or it won't be in
 // the lane. It must use the actual base value, not a hardcoded "main".
 func TestTaskStartNextWarnsAboutBase(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 
 	// Default base (main).
@@ -250,6 +266,7 @@ func TestTaskStartNextWarnsAboutBase(t *testing.T) {
 }
 
 func TestLaneWatchBeforeStart(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	env := callEnvelope(t, cs, "lane_watch", map[string]any{"task_id": 1})
@@ -259,6 +276,7 @@ func TestLaneWatchBeforeStart(t *testing.T) {
 }
 
 func TestLaneWatchAfterStart(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := t.TempDir()
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
@@ -281,6 +299,7 @@ func TestLaneWatchAfterStart(t *testing.T) {
 // list was refused by the client for exceeding its token ceiling); the lean
 // default itself is pinned by TestTaskListLeanByDefault.
 func TestTaskListSurfacesLane(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	repo := t.TempDir()
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})

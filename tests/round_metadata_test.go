@@ -137,6 +137,7 @@ func commitOf(t *testing.T, env map[string]any, what string) string {
 // the phrases the design committed to. A per-surface literal, a per-task
 // derivation, or a placeholder each fail one of them.
 func TestTerminationRuleDefaultsWhenUnset(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "default rule")
 
@@ -182,6 +183,7 @@ func TestTerminationRuleDefaultsWhenUnset(t *testing.T) {
 // the fixture's rule carries an em-dash, a newline and a quote, none of which
 // may be normalised, re-wrapped or escaped away.
 func TestTerminationRuleEchoedVerbatimAfterClose(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "verbatim rule")
 
@@ -228,6 +230,7 @@ func TestTerminationRuleEchoedVerbatimAfterClose(t *testing.T) {
 // Round 3 then records DIFFERENT values, pinning the other half: sticky is
 // newest-NON-EMPTY, not first-wins.
 func TestRoundMetadataIsStickyAcrossOmittingCloses(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "sticky round metadata")
 
@@ -328,6 +331,7 @@ func TestRoundMetadataIsStickyAcrossOmittingCloses(t *testing.T) {
 // not have. These fields are short shape-class values, not bodies, so they ride
 // manifest VERBATIM — there is no termination_rule_bytes.
 func TestRoundMetadataReadableAtEveryDetailLevel(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "per-round metadata")
 
@@ -412,6 +416,7 @@ func deltaHintSetup(t *testing.T, cs *mcp.ClientSession, subject, commit string)
 // still resolves — refusing on a hash it cannot validate would strand a lead
 // whose only way out is a fabricated paste.
 func TestReviewScopeWarnsWhenDeltaOmittedAndCommitStored(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	const commit = "beefcafe0123456789abcdef0123456789abcdef"
 	id, cumulative := deltaHintSetup(t, cs, "delta hint", commit)
@@ -459,6 +464,7 @@ func TestReviewScopeWarnsWhenDeltaOmittedAndCommitStored(t *testing.T) {
 // to the same declaration made on a task with no stored commit at all — the
 // control that IS today's behaviour.
 func TestReviewScopeSilentWhenDeltaDeclared(t *testing.T) {
+	t.Parallel()
 	delta := map[string]any{
 		"delta_numstat":     "3\t1\tinternal/store/review.go",
 		"delta_name_status": "M\tinternal/store/review.go",
@@ -513,6 +519,7 @@ func TestReviewScopeSilentWhenDeltaDeclared(t *testing.T) {
 // expectation and lives in TestRoundTwoGetsGuidanceWhenNoCommitWasRecorded; what
 // remains here is the case that is still genuinely untouched.
 func TestRoundOneIsUntouched(t *testing.T) {
+	t.Parallel()
 	// Round 1: no closes at all, so nothing could have been stored.
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "round one untouched")
@@ -545,6 +552,7 @@ func TestRoundOneIsUntouched(t *testing.T) {
 // carries neither must succeed identically, and no refusal path may mention or
 // depend on them.
 func TestRoundMetadataGatesNothing(t *testing.T) {
+	t.Parallel()
 	with := newTestClient(t)
 	withID := greenTask(t, with, "close with metadata")
 	withEnv := closeRound(t, with, withID, "ship", "unanimous", map[string]any{
@@ -613,6 +621,7 @@ func TestRoundMetadataGatesNothing(t *testing.T) {
 // It also pins that the screen runs BEFORE the write: after a refusal the round
 // is still open and closeable, which is only true if nothing was stamped.
 func TestRoundCommitRefusesUnsafeRef(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{
 		"--force",                // reads as a git flag at the ref position
 		"-b",                     // same, short form
@@ -690,6 +699,7 @@ func TestRoundCommitRefusesUnsafeRef(t *testing.T) {
 // legal bound, the caller already holds its own copy, and echoing an oversized
 // value back is how a 70 KB argument became a 71,841-byte reply.
 func TestRoundMetadataSizeCaps(t *testing.T) {
+	t.Parallel()
 	// 2048 = maxTerminationRuleBytes. 8 bytes per token, so the counts are exact.
 	const atCap = 2048
 	token := "RULEBODY"
@@ -761,6 +771,7 @@ func TestRoundMetadataSizeCaps(t *testing.T) {
 // is refused as an unknown property (the inferred schemas disallow those), and
 // one that is declared but undocumented is never passed.
 func TestReviewCloseAdvertisesRoundMetadata(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	byName := advertised(t, cs)
 
@@ -806,6 +817,7 @@ func TestReviewCloseAdvertisesRoundMetadata(t *testing.T) {
 // — so a reader sees them whatever `sections` asked for, and the description
 // enumerates them the way it enumerates the other six.
 func TestTaskReadAnchorsRoundMetadata(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	id := greenTask(t, cs, "task_read anchors")
 

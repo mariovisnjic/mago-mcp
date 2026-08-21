@@ -68,6 +68,7 @@ func createClassed(t *testing.T, cs *mcp.ClientSession, subject, class string) m
 // is what keeps task_list's payload budget (task_list.go:36-42) unchanged for the
 // hundred-plus tasks already in the store.
 func TestRiskClassRoundTripsCreateReadList(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	created := createClassed(t, cs, "concurrent work", "concurrent")
 	if created["risk_class"] != "concurrent" {
@@ -103,6 +104,7 @@ func TestRiskClassRoundTripsCreateReadList(t *testing.T) {
 // no human channel, so a mis-classified task must never be a dead end (the
 // ErrReroundCap precedent).
 func TestRiskClassRoundTripsThroughUpdate(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "classify me later"})
 
@@ -140,6 +142,7 @@ func TestRiskClassRoundTripsThroughUpdate(t *testing.T) {
 // this makes classifying an existing task impossible while every other test
 // stays green.
 func TestRiskClassOnlyUpdateIsNotNothingToUpdate(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "class me"})
 
@@ -160,6 +163,7 @@ func TestRiskClassOnlyUpdateIsNotNothingToUpdate(t *testing.T) {
 // refusal the Go mirror exists for (store.go:36-43): the caller is told the legal
 // values instead of being handed a raw CHECK-constraint error from the driver.
 func TestTaskCreateRefusesUnknownRiskClass(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_create", map[string]any{"subject": "bad class", "risk_class": "spicy"})
 	if env["ok"] != false || env["reason"] != "invalid-argument" {
@@ -169,6 +173,7 @@ func TestTaskCreateRefusesUnknownRiskClass(t *testing.T) {
 }
 
 func TestTaskUpdateRefusesUnknownRiskClass(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "ok"})
 	env := callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "risk_class": "spicy"})
@@ -196,6 +201,7 @@ func TestTaskUpdateRefusesUnknownRiskClass(t *testing.T) {
 // escape hatch the matrix gate's own refusal points at, so getting it wrong here
 // makes a mis-classified task a dead end, and mago has no human channel.
 func TestRiskClassRefusalIsEntryPointAware(t *testing.T) {
+	t.Parallel()
 	t.Run("task_create says OMIT for unclassified", func(t *testing.T) {
 		cs := newTestClient(t)
 		env := callEnvelope(t, cs, "task_create", map[string]any{"subject": "bad class", "risk_class": "spicy"})
@@ -279,6 +285,7 @@ func envText(env map[string]any) string {
 // surface: refused, with a `no-matrix` reason, and a message that NAMES what is
 // missing. Both gating classes, because task 139 was both.
 func TestDesignAdvanceRefusedWithoutMatrixSection(t *testing.T) {
+	t.Parallel()
 	for _, class := range []string{"concurrent", "destructive"} {
 		t.Run(class, func(t *testing.T) {
 			cs := newTestClient(t)
@@ -318,6 +325,7 @@ func TestDesignAdvanceRefusedWithoutMatrixSection(t *testing.T) {
 // TestDesignAdvanceAcceptedWithMatrixSection is the other half: the same
 // evidence plus the heading passes. Same fixture, one added section.
 func TestDesignAdvanceAcceptedWithMatrixSection(t *testing.T) {
+	t.Parallel()
 	for _, class := range []string{"concurrent", "destructive"} {
 		t.Run(class, func(t *testing.T) {
 			cs := newTestClient(t)
@@ -341,6 +349,7 @@ func TestDesignAdvanceAcceptedWithMatrixSection(t *testing.T) {
 // (stage_log 523), so requiring an ATX heading would refuse the convention this
 // repo actually writes in.
 func TestAllCapsMatrixLabelSatisfiesTheGate(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	createClassed(t, cs, "allcaps style", "concurrent")
 	startLane(t, cs, 1)
@@ -365,6 +374,7 @@ func TestAllCapsMatrixLabelSatisfiesTheGate(t *testing.T) {
 // swap, because switching trades one uncovered branch for the other and leaves
 // the suite exactly as blind as it was.
 func TestLabelContentMatrixSectionSatisfiesTheGate(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	createClassed(t, cs, "label style", "concurrent")
 	startLane(t, cs, 1)
@@ -393,6 +403,7 @@ func TestLabelContentMatrixSectionSatisfiesTheGate(t *testing.T) {
 // Worse than a silent pass: the green gate then reads as positive evidence that
 // the matrix walk happened, which is the one claim it exists to make.
 func TestQuotedConventionTextDoesNotSatisfyTheGate(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	createClassed(t, cs, "pastes the convention", "concurrent")
 	startLane(t, cs, 1)
@@ -416,6 +427,7 @@ func TestQuotedConventionTextDoesNotSatisfyTheGate(t *testing.T) {
 // below is task 139's round-4 stage evidence verbatim (stage_log 530) — it
 // contains the word "matrix" in a SENTENCE and no matrix section anywhere.
 func TestPassingMentionDoesNotSatisfyTheGate(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	createClassed(t, cs, "mentions a matrix", "concurrent")
 	startLane(t, cs, 1)
@@ -438,6 +450,7 @@ func TestPassingMentionDoesNotSatisfyTheGate(t *testing.T) {
 // on exactly today's terms. `investigated` — the one-word evidence half this
 // suite already uses — must keep working, or every existing test is a casualty.
 func TestUnsetAndPureDesignAdvanceUnaffected(t *testing.T) {
+	t.Parallel()
 	for _, class := range []string{"", "pure"} {
 		name := class
 		if name == "" {
@@ -468,6 +481,7 @@ func TestUnsetAndPureDesignAdvanceUnaffected(t *testing.T) {
 // second advance, and no other test here would notice, because every other task
 // in this package is unclassed.
 func TestMatrixGateDoesNotFireOnLaterStages(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	createClassed(t, cs, "risky work", "concurrent")
 	startLane(t, cs, 1)
@@ -503,6 +517,7 @@ func TestMatrixGateDoesNotFireOnLaterStages(t *testing.T) {
 // then had to say the test "now pins the honest side". A risk-classed task's
 // drift guidance has to ask the question that would have caught it.
 func TestDriftCheckNamesThePinnedBehaviourQuestionForClassedTasks(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	createClassed(t, cs, "risky work", "concurrent")
 	startLane(t, cs, 1)
@@ -546,6 +561,7 @@ func TestDriftCheckNamesThePinnedBehaviourQuestionForClassedTasks(t *testing.T) 
 // that is not in the description is a recognizer no lead can satisfy on purpose —
 // which turns the gate from a prompt into a trap.
 func TestToolDescriptionsDocumentTheRecognizer(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	// Not named `tools`: this package imports internal/tools in
 	// reply_budget_test.go, and shadowing a package name inside a test reads as a

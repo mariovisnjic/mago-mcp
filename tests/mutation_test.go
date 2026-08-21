@@ -126,6 +126,7 @@ func verdictAtRound(t *testing.T, row map[string]any, round int) string {
 // TestMutationRecordRoundTrips is criterion 1 through the tool and back out of
 // the task_read section: every recorded column is readable verbatim.
 func TestMutationRecordRoundTrips(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "mutation runs", "brief": "the ask."})
 
@@ -169,6 +170,7 @@ func TestMutationRecordRoundTrips(t *testing.T) {
 // refusal: an unknown verdict is refused and the refusal NAMES the five legal
 // values, the way verify's unknown-tier refusal names the tiers.
 func TestMutationRecordRefusesUnknownVerdict(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 
@@ -193,6 +195,7 @@ func TestMutationRecordRefusesUnknownVerdict(t *testing.T) {
 // one is refused, like verify's required evidence and finding_record's
 // whitespace-only fields.
 func TestMutationRecordRefusesEmptyEvidence(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 
@@ -209,6 +212,7 @@ func TestMutationRecordRefusesEmptyEvidence(t *testing.T) {
 // the regression groups on, so a blank one is refused — without it the diff has
 // nothing to match runs across rounds by.
 func TestMutationRecordRefusesEmptyMutant(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 
@@ -225,6 +229,7 @@ func TestMutationRecordRefusesEmptyMutant(t *testing.T) {
 // table CHECKs round > 0, so the tool refuses round < 1 with a message naming
 // round (finding_record's negative-round precedent).
 func TestMutationRecordRefusesRoundBelowOne(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 
@@ -253,6 +258,7 @@ func TestMutationRecordRefusesRoundBelowOne(t *testing.T) {
 // direction, the dangerous signal the design singles out. A design that stores
 // rows but leaves the diff to the reader has not delivered criterion 2.
 func TestMutationRegressionFlagsCaughtThenSurvived(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "regression", "brief": "the ask."})
 
@@ -279,6 +285,7 @@ func TestMutationRegressionFlagsCaughtThenSurvived(t *testing.T) {
 // not change, so it must NOT be flagged — a diff that flags a stable verdict is
 // noise that buries the one signal that matters.
 func TestMutationRegressionIgnoresStableVerdict(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "regression", "brief": "the ask."})
 
@@ -298,6 +305,7 @@ func TestMutationRegressionIgnoresStableVerdict(t *testing.T) {
 // sequence, and a different label is its own row. This is why mutation_record
 // mandates reusing the same label for the same edit across rounds.
 func TestMutationRegressionMatchesOnStableLabel(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "regression", "brief": "the ask."})
 
@@ -332,6 +340,7 @@ func TestMutationRegressionMatchesOnStableLabel(t *testing.T) {
 // dangerous caught→survived. Round 6 produced both; a home that cannot express
 // the difference loses the round's best work.
 func TestMutationRegressionSurvivedToEquivalent(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "regression", "brief": "the ask."})
 
@@ -356,6 +365,7 @@ func TestMutationRegressionSurvivedToEquivalent(t *testing.T) {
 // newest id — mirroring verify's re-run-supersedes. Reading the older row would
 // resurrect a verdict the re-run corrected.
 func TestMutationRegressionTakesNewestPerRoundMutant(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "regression", "brief": "the ask."})
 
@@ -384,6 +394,7 @@ func TestMutationRegressionTakesNewestPerRoundMutant(t *testing.T) {
 // nor task_update(completed), and is not even a caveat on the ship. The record
 // holds the evidence; a human or consolidator judges it.
 func TestMutationSurvivorDoesNotGateShipOrCompletion(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "ships with a survivor", "brief": "the ask."})
 	toGreen(t, cs, 1)
@@ -426,6 +437,7 @@ func TestMutationSurvivorDoesNotGateShipOrCompletion(t *testing.T) {
 // reconstructed after the fact, against a task that already shipped — and the
 // after-the-fact run is readable.
 func TestMutationRecordWorksOnClosedTask(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "already shipped", "brief": "the ask."})
 	toGreen(t, cs, 1)
@@ -462,6 +474,7 @@ func TestMutationRecordWorksOnClosedTask(t *testing.T) {
 // back only when `sections` names it — the same call that would otherwise reload
 // task 83's whole deliverable.
 func TestTaskReadMutationRunsAskedForByName(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	openMutation(t, cs, 1, "M1", 1, "survived", nil)
@@ -518,6 +531,7 @@ func TestTaskReadMutationRunsAskedForByName(t *testing.T) {
 // detail=full every round. A reader on the default level wants the round in
 // play, not the whole history.
 func TestTaskReadMutationRunsOperativeIsCurrentRound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 
@@ -549,6 +563,7 @@ func TestTaskReadMutationRunsOperativeIsCurrentRound(t *testing.T) {
 // mutation_regression — the heavy per-round analysis is that tool's job, the way
 // the findings cap points at finding_list.
 func TestTaskReadMutationRunsCapped(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 
@@ -580,6 +595,7 @@ func TestTaskReadMutationRunsCapped(t *testing.T) {
 // default (never an unbounded read), and a limit past the ceiling is REFUSED
 // with a message naming the bound — not a shape bound that caps nothing.
 func TestMutationRegressionLimitDefaultAndMax(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	openMutation(t, cs, 1, "M1", 1, "caught", nil)
@@ -619,6 +635,7 @@ func TestMutationRegressionLimitDefaultAndMax(t *testing.T) {
 // three claimed bounds all capped nothing. With two mutants and limit=1, count
 // and total differ and `issues` has to declare it.
 func TestMutationRegressionCountVsTotal(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 	openMutation(t, cs, 1, "M1", 1, "caught", nil)
@@ -646,6 +663,7 @@ func TestMutationRegressionCountVsTotal(t *testing.T) {
 // INTERLEAVED with the alphabetically-later one first, because task 84 learned a
 // single-mutant fixture leaves the first sort key constant and undiscriminable.
 func TestMutationRegressionDeterministicOrder(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
 

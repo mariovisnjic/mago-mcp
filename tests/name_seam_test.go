@@ -12,6 +12,7 @@ import (
 // Written before the implementation, per the workflow.
 
 func TestOversizeNameRefused(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	big := strings.Repeat("a", 65*1024)
 	env := callEnvelope(t, cs, "task_create", map[string]any{
@@ -26,6 +27,7 @@ func TestOversizeNameRefused(t *testing.T) {
 // (a git flag like --force) must be refused — the same anchor safeBranch
 // gets, on its documented mirror safeRef.
 func TestBaseRefRejectsLeadingDash(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "name": "seam"})
 	env := callEnvelope(t, cs, "task_start", map[string]any{
@@ -40,6 +42,7 @@ func TestBaseRefRejectsLeadingDash(t *testing.T) {
 // hardening must refuse unsafe branches at the write, not re-quote the
 // command every operator has been pasting.
 func TestWorktreeAddCommandByteIdentical(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "name": "seam"})
 	repo := t.TempDir()

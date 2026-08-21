@@ -39,6 +39,7 @@ func consolidate(t *testing.T, cs *mcp.ClientSession, id float64, proposal strin
 }
 
 func TestConsolidateRequiresGreen(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	env := callEnvelope(t, cs, "review_consolidate", map[string]any{
@@ -49,6 +50,7 @@ func TestConsolidateRequiresGreen(t *testing.T) {
 }
 
 func TestConsolidateValidation(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 
@@ -70,6 +72,7 @@ func TestConsolidateValidation(t *testing.T) {
 }
 
 func TestConsolidateRequiresAllReports(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -89,6 +92,7 @@ func TestConsolidateRequiresAllReports(t *testing.T) {
 }
 
 func TestCloseRefusedWithoutConsolidation(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -107,6 +111,7 @@ func TestCloseRefusedWithoutConsolidation(t *testing.T) {
 }
 
 func TestConsolidateThenCloseCarriesProposal(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -130,6 +135,7 @@ func TestConsolidateThenCloseCarriesProposal(t *testing.T) {
 }
 
 func TestCloseDivergenceSurfaced(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -159,6 +165,7 @@ func TestCloseDivergenceSurfaced(t *testing.T) {
 }
 
 func TestConsolidationVoidedByCodeMove(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -188,6 +195,7 @@ func TestConsolidationVoidedByCodeMove(t *testing.T) {
 }
 
 func TestConsolidateSupersedesAtSameHead(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -214,6 +222,7 @@ func TestConsolidateSupersedesAtSameHead(t *testing.T) {
 }
 
 func TestConsolidateWithReducedRoster(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -241,6 +250,7 @@ func TestConsolidateWithReducedRoster(t *testing.T) {
 // checker outside a reduced roster — voids it: the close is refused until
 // the consolidator re-runs over the grown pile.
 func TestLateReportSupersedesConsolidation(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -284,6 +294,7 @@ func TestLateReportSupersedesConsolidation(t *testing.T) {
 // reports recorded before the code moved don't feed a consolidation at the
 // new head — they read as missing, same as on the close path.
 func TestConsolidateRefusedOverStaleReports(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -303,6 +314,7 @@ func TestConsolidateRefusedOverStaleReports(t *testing.T) {
 }
 
 func TestTaskReadShowsConsolidations(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)

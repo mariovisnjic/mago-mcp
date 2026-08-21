@@ -19,6 +19,7 @@ import (
 // brief's size, and task_read shows the original before the addendum with a
 // delimiter between.
 func TestAmendBriefComposesIntoTaskRead(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "amend me", "brief": "Part 1: solve X."})
 
@@ -70,6 +71,7 @@ func TestAmendBriefComposesIntoTaskRead(t *testing.T) {
 // TestAmendBriefOnEmptyOriginal guards the today's `task.Brief != ""` gate:
 // a task created with no brief must still surface an appended addendum.
 func TestAmendBriefOnEmptyOriginal(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "no brief yet"})
 
@@ -87,6 +89,7 @@ func TestAmendBriefOnEmptyOriginal(t *testing.T) {
 // TestAmendBriefOrdersMultipleAddenda pins append order: two amends compose in
 // the order they were made, seq 1 then 2.
 func TestAmendBriefOrdersMultipleAddenda(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "order me", "brief": "the original."})
 	callEnvelope(t, cs, "task_amend_brief", map[string]any{"task_id": 1, "text": "first add"})
@@ -115,6 +118,7 @@ func TestAmendBriefOrdersMultipleAddenda(t *testing.T) {
 // TestAmendBriefRefusedOnCompletedTask: the brief is append-only while the
 // task is open; a completed task is closed, so amends are refused.
 func TestAmendBriefRefusedOnCompletedTask(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "done", "brief": "the ask."})
 	toGreen(t, cs, 1)
@@ -132,6 +136,7 @@ func TestAmendBriefRefusedOnCompletedTask(t *testing.T) {
 
 // TestAmendBriefNotFound: amending a task that does not exist is a not-found.
 func TestAmendBriefNotFound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_amend_brief", map[string]any{"task_id": 999, "text": "x"})
 	if env["ok"] != false || env["reason"] != "not-found" {
@@ -142,6 +147,7 @@ func TestAmendBriefNotFound(t *testing.T) {
 // TestAmendBriefRejectsEmptyText: an empty (whitespace-only) addendum is an
 // invalid argument — no empty rows in the append log.
 func TestAmendBriefRejectsEmptyText(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "b"})
 	env := callEnvelope(t, cs, "task_amend_brief", map[string]any{"task_id": 1, "text": "   "})
@@ -155,6 +161,7 @@ func TestAmendBriefRejectsEmptyText(t *testing.T) {
 // delimiter, no trailing whitespace), and the addenda section — when asked for
 // — is an empty array rather than a missing field.
 func TestTaskReadComposedBriefUnchangedWithoutAddenda(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "only original."})
 

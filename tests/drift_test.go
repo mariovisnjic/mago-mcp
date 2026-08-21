@@ -13,6 +13,7 @@ import (
 // latest verdict wins); code moving makes the pass stale, forcing a re-check.
 
 func TestDriftCheckRequiresGreen(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	env := callEnvelope(t, cs, "drift_check", map[string]any{
@@ -23,6 +24,7 @@ func TestDriftCheckRequiresGreen(t *testing.T) {
 }
 
 func TestReviewReportRequiresDriftPass(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -38,6 +40,7 @@ func TestReviewReportRequiresDriftPass(t *testing.T) {
 }
 
 func TestDriftPassUnlocksReview(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -60,6 +63,7 @@ func TestDriftPassUnlocksReview(t *testing.T) {
 }
 
 func TestDriftFailBlocksReview(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -82,6 +86,7 @@ func TestDriftFailBlocksReview(t *testing.T) {
 }
 
 func TestDriftFailThenPassSameHead(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -103,6 +108,7 @@ func TestDriftFailThenPassSameHead(t *testing.T) {
 }
 
 func TestDriftGoesStaleWhenCodeMoves(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -129,6 +135,7 @@ func TestDriftGoesStaleWhenCodeMoves(t *testing.T) {
 }
 
 func TestDriftCheckValidation(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -146,6 +153,7 @@ func TestDriftCheckValidation(t *testing.T) {
 }
 
 func TestDriftThenFullCloseCompletes(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -157,6 +165,7 @@ func TestDriftThenFullCloseCompletes(t *testing.T) {
 }
 
 func TestTaskReadShowsDriftChecks(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)

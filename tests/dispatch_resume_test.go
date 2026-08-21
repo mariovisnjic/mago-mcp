@@ -16,6 +16,7 @@ import "testing"
 // handle is not in review_reports at all, so mago cannot even tell a resumed
 // report from a cold one — which is exactly why resume cannot weaken the gate.
 func TestResumedReReviewDoesNotWeakenGates(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "resume-safe review"})
 	toGreen(t, cs, 1) // H1 = the green head

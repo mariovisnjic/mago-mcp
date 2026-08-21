@@ -19,6 +19,7 @@ import (
 // Every seat holds a prior pass, so only the class comparison can refuse — the
 // reply must demand the whole full roster and tag nothing optional.
 func TestReviewScopeClassEscalationSuppressesOptional(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -50,6 +51,7 @@ func TestReviewScopeClassEscalationSuppressesOptional(t *testing.T) {
 // indistinguishable in numstat counts, so the proof of "no new files" simply
 // does not exist. The size narrowing (which never needed that proof) stands.
 func TestReviewScopeNumstatOnlyDeltaEarnsNoTier(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)

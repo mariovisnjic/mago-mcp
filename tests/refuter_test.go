@@ -36,6 +36,7 @@ func rosterStrings(t *testing.T, env map[string]any, key string) []string {
 // tool enum; after the Go change alone, the DB CHECK — which is what stages
 // migration 0024's necessity).
 func TestReviewReportAcceptsRefuterChecker(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "refute me"})
 	toGreen(t, cs, 1)
@@ -55,6 +56,7 @@ func TestReviewReportAcceptsRefuterChecker(t *testing.T) {
 // TestReviewScopeRosterIncludesRefuterForCode — RED today: both code classes
 // below must derive a roster containing the refuter (rule (b)).
 func TestReviewScopeRosterIncludesRefuterForCode(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		args      map[string]any
@@ -95,6 +97,7 @@ func TestReviewScopeRosterIncludesRefuterForCode(t *testing.T) {
 // AND after green): a docs-only round has no code to refute, so its roster
 // stays exactly [coverage] — rule (b)'s negative half.
 func TestReviewScopeDocsOnlyRosterExcludesRefuter(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "docs only"})
 	toGreen(t, cs, 1)
@@ -115,6 +118,7 @@ func TestReviewScopeDocsOnlyRosterExcludesRefuter(t *testing.T) {
 // reported, the reply must still name the refuter as missing, and the close
 // must refuse naming it.
 func TestNoScopeFallbackRequiresRefuter(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "fail-safe"})
 	toGreen(t, cs, 1)
@@ -148,6 +152,7 @@ func TestNoScopeFallbackRequiresRefuter(t *testing.T) {
 // scope derives {security, validity, refuter}; with only the two lens
 // reports in, the close must refuse as incomplete and name the refuter.
 func TestReviewCloseSmallRosterRequiresRefuter(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "small"})
 	toGreen(t, cs, 1)
@@ -181,6 +186,7 @@ func TestReviewCloseSmallRosterRequiresRefuter(t *testing.T) {
 // consolidates, ships, and the task completes — the widened machinery closes
 // cleanly.
 func TestReviewRoundWithRefuterShips(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "four seats"})
 	toGreen(t, cs, 1)
@@ -213,6 +219,7 @@ func TestReviewRoundWithRefuterShips(t *testing.T) {
 // TestFindingRecordAcceptsRefuterSeat — RED today: a refuter finding must
 // carry its own provenance through finding_record.
 func TestFindingRecordAcceptsRefuterSeat(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "provenance"})
 
@@ -231,6 +238,7 @@ func TestFindingRecordAcceptsRefuterSeat(t *testing.T) {
 // review_scope's roster-derivation description. Fact pins (the word), not
 // phrasings.
 func TestRefuterToolTextsNameTheSeat(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	byName := advertised(t, cs)
 

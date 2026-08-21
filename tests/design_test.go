@@ -18,6 +18,7 @@ approach: extend ValidStages + stageAfter, rebuild tasks CHECK in 0005
 class sweep: task_advance hints, dashboard tracker (derives from ValidStages)`
 
 func TestTaskAdvanceToDesign(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "design me"})
 	startLane(t, cs, 1)
@@ -37,6 +38,7 @@ func TestTaskAdvanceToDesign(t *testing.T) {
 }
 
 func TestPlanToRedRequiresDesign(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	startLane(t, cs, 1)
@@ -52,6 +54,7 @@ func TestPlanToRedRequiresDesign(t *testing.T) {
 }
 
 func TestDesignToGreenIllegal(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	startLane(t, cs, 1)
@@ -65,6 +68,7 @@ func TestDesignToGreenIllegal(t *testing.T) {
 }
 
 func TestFullCycleWithDesign(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	startLane(t, cs, 1)
@@ -83,6 +87,7 @@ func TestFullCycleWithDesign(t *testing.T) {
 }
 
 func TestStageLogRecordsDesign(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	startLane(t, cs, 1)
@@ -101,6 +106,7 @@ func TestStageLogRecordsDesign(t *testing.T) {
 }
 
 func TestUnknownStageHintNamesDesign(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	env := callEnvelope(t, cs, "task_advance", map[string]any{

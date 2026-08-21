@@ -43,6 +43,7 @@ func assertNextWalksProtocol(t *testing.T, env map[string]any) {
 }
 
 func TestGreenNextWalksCloseProtocol(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	green := toGreenEnv(t, cs, 1)
@@ -53,6 +54,7 @@ func TestGreenNextWalksCloseProtocol(t *testing.T) {
 // next stage move, so the second green's hint must walk the protocol again —
 // not flip to completion-unlocked on the strength of a stale ship.
 func TestGreenNextIgnoresStaleShip(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -68,6 +70,7 @@ func TestGreenNextIgnoresStaleShip(t *testing.T) {
 // moves to the one reply where it is true — the ship decision. Inlines the
 // close protocol because reviewAndShip doesn't return the close envelope.
 func TestReviewCloseShipSaysCompletionUnlocked(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -102,6 +105,7 @@ func TestReviewCloseShipSaysCompletionUnlocked(t *testing.T) {
 // the caller through the whole close protocol — scope declaration, drift
 // check, consolidation — not just reports-then-close.
 func TestTaskUpdateReviewGateNamesFullProtocol(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)

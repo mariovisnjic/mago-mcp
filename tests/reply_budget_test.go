@@ -146,6 +146,7 @@ func composeWalkArgs(schema map[string]any, huge string, violate bool) (map[stri
 // exceeds the ceiling. A tool added next month joins this walk by being
 // registered; nothing here needs to remember it.
 func TestEveryReplyLeavingTheServerIsBounded(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "walk", "brief": "the ask."})
 	huge := strings.Repeat("s", 70*1024)
@@ -189,6 +190,7 @@ func TestEveryReplyLeavingTheServerIsBounded(t *testing.T) {
 // diagnostic (the keyword naming WHICH constraint failed) — truncation takes
 // the echoed instance, not the error's meaning.
 func TestPreHandlerSchemaErrorIsBounded(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "probe", "brief": "the ask."})
 	huge := strings.Repeat("s", 70*1024)
@@ -221,6 +223,7 @@ func TestPreHandlerSchemaErrorIsBounded(t *testing.T) {
 // from its own arguments, so only a bound at emit time reaches it. Measured
 // today: 131,423 B of text for one legal resolve.
 func TestFindingResolveSuccessEchoIsBounded(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "probe", "brief": "the ask."})
 	kb64 := strings.Repeat("x", 64*1024)
@@ -257,6 +260,7 @@ func TestFindingResolveSuccessEchoIsBounded(t *testing.T) {
 // — and task_read's findings section caps ROWS (maxReadFindings=20,
 // task_read.go:82), not bytes.
 func TestMultiRowPayloadIsBounded(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "probe", "brief": "the ask."})
 	kb64t := strings.Repeat("t", 64*1024)
@@ -292,6 +296,7 @@ func TestMultiRowPayloadIsBounded(t *testing.T) {
 // it (as a typed-nil *mcp.CallToolResult beside a non-nil error — the
 // implementation must guard that or panic).
 func TestUnknownToolErrorIsBounded(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	huge := strings.Repeat("z", 70*1024)
 
@@ -319,6 +324,7 @@ func TestUnknownToolErrorIsBounded(t *testing.T) {
 // shows it fits, and that the cursor is offered for the tail — so the route
 // exists whether or not the wording names the same one.
 func TestTruncationInstructionIsHonoured(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "probe", "brief": "the ask."})
 	pad := strings.Repeat("t", 400)
@@ -375,6 +381,7 @@ func TestTruncationInstructionIsHonoured(t *testing.T) {
 // literal pin catches the constant moving; the observed probe catches an
 // enforcement layer that stopped consulting it.
 func TestReplyCeilingIsPinned(t *testing.T) {
+	t.Parallel()
 	if tools.MaxReplyBytes != 32*1024 {
 		t.Errorf("tools.MaxReplyBytes = %d, want the declared 32768 — changing the ceiling is a contract "+
 			"change: re-derive the headroom (client token limit, escape expansion) before moving this pin",
@@ -413,6 +420,7 @@ func TestReplyCeilingIsPinned(t *testing.T) {
 // skip is the invariant the trim exists to protect). (b) is proven by taking
 // the route, not by reading it.
 func TestByteTrimDeadEndNamesTheBlockerAndTheTailIsReachable(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	big := strings.Repeat("b", 40*1024) // accepted (≤64 KiB), alone over the rows budget
 
@@ -539,6 +547,7 @@ func TestByteTrimDeadEndNamesTheBlockerAndTheTailIsReachable(t *testing.T) {
 // never finding_resolve (the blocker already left open; re-resolving is
 // refused by the tool itself).
 func TestByteTrimDeadEndOnTheResolvedSetCountsTheResolution(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	bigRes := strings.Repeat("r", 40*1024) // accepted by finding_resolve (≤64 KiB), alone over the rows budget
 
@@ -640,6 +649,7 @@ func TestByteTrimDeadEndOnTheResolvedSetCountsTheResolution(t *testing.T) {
 // row count, beside the four scalar sizes; and since the set is resolved and a
 // trail cannot be shrunk, the elected skip is the remedy that must work.
 func TestByteTrimDeadEndCountsTheCorrections(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	bigCor := strings.Repeat("k", 40*1024) // one LEGAL correction (≤64 KiB), alone over the rows budget
 

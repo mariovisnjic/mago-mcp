@@ -25,6 +25,7 @@ import (
 // name_status today's classes stay byte-identical.
 
 func TestReviewScopeRequiresGreen(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	startLane(t, cs, 1)
@@ -36,6 +37,7 @@ func TestReviewScopeRequiresGreen(t *testing.T) {
 }
 
 func TestReviewScopeDocsOnly(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -69,6 +71,7 @@ func TestReviewScopeDocsOnly(t *testing.T) {
 }
 
 func TestReviewScopeSmallDiff(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -111,6 +114,7 @@ func TestReviewScopeSmallDiff(t *testing.T) {
 }
 
 func TestReviewScopeFullBySize(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -132,6 +136,7 @@ func TestReviewScopeFullBySize(t *testing.T) {
 }
 
 func TestReviewScopeBinaryIsFull(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -146,6 +151,7 @@ func TestReviewScopeBinaryIsFull(t *testing.T) {
 }
 
 func TestNoScopeMeansFullRoster(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -164,6 +170,7 @@ func TestNoScopeMeansFullRoster(t *testing.T) {
 }
 
 func TestScopeStaleAfterCodeMoves(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -185,6 +192,7 @@ func TestScopeStaleAfterCodeMoves(t *testing.T) {
 }
 
 func TestExtraReportOutsideRosterAllowed(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -205,6 +213,7 @@ func TestExtraReportOutsideRosterAllowed(t *testing.T) {
 }
 
 func TestDocsDirectoryCodeIsNotDocs(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -232,6 +241,7 @@ func TestDocsDirectoryCodeIsNotDocs(t *testing.T) {
 }
 
 func TestDoubleExtensionIsNotDocs(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -262,6 +272,7 @@ func TestDoubleExtensionIsNotDocs(t *testing.T) {
 }
 
 func TestRenameSyntaxRefused(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -284,6 +295,7 @@ func TestRenameSyntaxRefused(t *testing.T) {
 }
 
 func TestReviewScopeValidation(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -301,6 +313,7 @@ func TestReviewScopeValidation(t *testing.T) {
 }
 
 func TestReviewScopeLeafAdditionsOnly(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -344,6 +357,7 @@ func TestReviewScopeLeafAdditionsOnly(t *testing.T) {
 }
 
 func TestReviewScopeLeafIncompleteWithoutCoverage(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -373,6 +387,7 @@ func TestReviewScopeLeafIncompleteWithoutCoverage(t *testing.T) {
 }
 
 func TestReviewScopeLeafRequiresNameStatus(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -396,6 +411,7 @@ func TestReviewScopeLeafRequiresNameStatus(t *testing.T) {
 }
 
 func TestReviewScopeLeafCap(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -412,6 +428,7 @@ func TestReviewScopeLeafCap(t *testing.T) {
 }
 
 func TestReviewScopeLeafDefeatedByModification(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -432,6 +449,7 @@ func TestReviewScopeLeafDefeatedByModification(t *testing.T) {
 }
 
 func TestReviewScopeLeafDocsStayDocs(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -452,6 +470,7 @@ func TestReviewScopeLeafDocsStayDocs(t *testing.T) {
 }
 
 func TestReviewScopeLeafSmallStaysSmall(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -473,6 +492,7 @@ func TestReviewScopeLeafSmallStaysSmall(t *testing.T) {
 }
 
 func TestReviewScopeNameStatusMismatch(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -491,6 +511,7 @@ func TestReviewScopeNameStatusMismatch(t *testing.T) {
 }
 
 func TestReviewScopeNameStatusRenameRefused(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -511,6 +532,7 @@ func TestReviewScopeNameStatusRenameRefused(t *testing.T) {
 }
 
 func TestReviewScopeLeafBinaryStaysFull(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -528,6 +550,7 @@ func TestReviewScopeLeafBinaryStaysFull(t *testing.T) {
 }
 
 func TestReviewScopeDuplicateNumstatPathRefused(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -552,6 +575,7 @@ func TestReviewScopeDuplicateNumstatPathRefused(t *testing.T) {
 }
 
 func TestReviewScopeDuplicateNumstatPathRefusedWithoutNameStatus(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -572,6 +596,7 @@ func TestReviewScopeDuplicateNumstatPathRefusedWithoutNameStatus(t *testing.T) {
 }
 
 func TestReviewScopeDuplicateNameStatusPathRefused(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -593,6 +618,7 @@ func TestReviewScopeDuplicateNameStatusPathRefused(t *testing.T) {
 }
 
 func TestTaskReadShowsReviewScopes(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)

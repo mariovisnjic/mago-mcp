@@ -11,6 +11,7 @@ import (
 // with it. Written before the implementation, per the workflow.
 
 func TestTaskCreateDerivesName(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_create", map[string]any{
 		"subject": "Step 13: richer harness functionality"})
@@ -30,6 +31,7 @@ func TestTaskCreateDerivesName(t *testing.T) {
 }
 
 func TestTaskCreateExplicitName(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_create", map[string]any{
 		"subject": "a subject that says nothing short", "name": "Obvious Names"})
@@ -39,6 +41,7 @@ func TestTaskCreateExplicitName(t *testing.T) {
 }
 
 func TestTaskListRowsCarryName(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "name": "listed"})
 	list := callEnvelope(t, cs, "task_list", map[string]any{})
@@ -52,6 +55,7 @@ func TestTaskListRowsCarryName(t *testing.T) {
 }
 
 func TestLaneArtifactsLeadWithName(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "name": "obvious-names"})
 	env := callEnvelope(t, cs, "task_start", map[string]any{"task_id": 1, "repo_path": t.TempDir()})

@@ -11,6 +11,7 @@ import (
 // the implementation — red first, like the workflow they specify.
 
 func TestTaskCreateStartsAtPlan(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	created := callEnvelope(t, cs, "task_create", map[string]any{"subject": "tdd me"})
 	if created["stage"] != "plan" {
@@ -23,6 +24,7 @@ func TestTaskCreateStartsAtPlan(t *testing.T) {
 }
 
 func TestTaskAdvanceHappyPath(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "tdd me"})
 	startLane(t, cs, 1)
@@ -60,6 +62,7 @@ func TestTaskAdvanceHappyPath(t *testing.T) {
 }
 
 func TestTaskAdvanceRequiresEvidence(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	env := callEnvelope(t, cs, "task_advance", map[string]any{
@@ -70,6 +73,7 @@ func TestTaskAdvanceRequiresEvidence(t *testing.T) {
 }
 
 func TestTaskAdvanceIllegalTransition(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	startLane(t, cs, 1)
@@ -82,6 +86,7 @@ func TestTaskAdvanceIllegalTransition(t *testing.T) {
 }
 
 func TestTaskAdvanceUnknownStage(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	env := callEnvelope(t, cs, "task_advance", map[string]any{
@@ -92,6 +97,7 @@ func TestTaskAdvanceUnknownStage(t *testing.T) {
 }
 
 func TestTaskAdvanceNotFound(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	env := callEnvelope(t, cs, "task_advance", map[string]any{
 		"task_id": 999, "to_stage": "red", "evidence": "e"})
@@ -101,6 +107,7 @@ func TestTaskAdvanceNotFound(t *testing.T) {
 }
 
 func TestGreenBackToRedForNextCycle(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	startLane(t, cs, 1)
@@ -114,6 +121,7 @@ func TestGreenBackToRedForNextCycle(t *testing.T) {
 }
 
 func TestCompleteGatedOnGreen(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	startLane(t, cs, 1)
@@ -140,6 +148,7 @@ func TestCompleteGatedOnGreen(t *testing.T) {
 }
 
 func TestTaskAdvanceRefusedOnClosedTask(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "abandoned"})
@@ -151,6 +160,7 @@ func TestTaskAdvanceRefusedOnClosedTask(t *testing.T) {
 }
 
 func TestTaskReadShowsStageLog(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	startLane(t, cs, 1)

@@ -18,6 +18,7 @@ import (
 // failed round 1, but a small round-2 cumulative drops it. GREEN carries it
 // forward.
 func TestReviewScopeCarriesForwardFailedSeat(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
@@ -60,6 +61,7 @@ func TestReviewScopeCarriesForwardFailedSeat(t *testing.T) {
 // argument schema (additionalProperties: false), so the call fails today; GREEN
 // adds the field and derives the roster from the delta.
 func TestReviewScopeRoundDeltaNarrows(t *testing.T) {
+	t.Parallel()
 	cs := newTestClient(t)
 	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x"})
 	toGreen(t, cs, 1)
