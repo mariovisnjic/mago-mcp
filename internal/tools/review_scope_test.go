@@ -44,3 +44,35 @@ func TestReviewScopeDescriptionWarnsUntrackedNarrowsRoster(t *testing.T) {
 	hasAny("staging them first", "git add", "add -a", "stage")
 	hasAny("the consequence (narrows the roster)", "narrow", "roster")
 }
+
+// TestReviewScopeDeltaNameStatusDescriptionNamesTheTier pins the FACT that the
+// delta_name_status surface tells a caller the OPTIONAL TIER requires it
+// (task 146 round 2, finding 272). The tier's proof of "no new files" lives
+// entirely in this declaration — an A and an M are indistinguishable in
+// numstat counts — so a caller that omits it silently forfeits the tier, and
+// the one place that can say so before the forfeit is the field's own
+// jsonschema tag. Same shape as the untracked-files pin above: three
+// independent has-any checks so alternate wording stays green while a missing
+// fact reddens.
+func TestReviewScopeDeltaNameStatusDescriptionNamesTheTier(t *testing.T) {
+	field, ok := reflect.TypeOf(reviewScopeInput{}).FieldByName("DeltaNameStatus")
+	if !ok {
+		t.Fatalf("reviewScopeInput has no DeltaNameStatus field — the tag this pins is gone")
+	}
+	tag := strings.ToLower(field.Tag.Get("jsonschema"))
+
+	hasAny := func(fact string, cues ...string) {
+		for _, c := range cues {
+			if strings.Contains(tag, c) {
+				return
+			}
+		}
+		t.Errorf("review_scope's delta_name_status jsonschema tag does not state %s (none of %v):\n%q\n"+
+			"the optional tier derives its \"no new files\" proof from this declaration alone, so a caller "+
+			"that omits it forfeits the tier without being told — the field's own tag is the one surface "+
+			"read before the forfeit", fact, cues, tag)
+	}
+	hasAny("the optional-tier concept", "optional tier", "tier", "optional seat")
+	hasAny("that the tier requires this declaration", "require", "needs", "without it", "precondition")
+	hasAny("the consequence of omitting it", "no tier", "everything required", "all seats required", "stays required", "forfeit")
+}

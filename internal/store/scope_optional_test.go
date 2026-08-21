@@ -72,7 +72,7 @@ func TestRecordScopeTagsPassedSeatsOptional(t *testing.T) {
 	ctx := context.Background()
 
 	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "",
-		"1\t1\tinternal/store/store.go", "", ScopeOptions{})
+		"1\t1\tinternal/store/store.go", "M\tinternal/store/store.go", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("round-2 scope: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestRecordScopeDeltaBeyondClearedSurfaceStaysRequired(t *testing.T) {
 	// Round 2's cumulative grew a second file; the delta is exactly that new
 	// file — inside the cumulative, outside the cleared surface.
 	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/a.go\n5\t2\tinternal/store/b.go", "",
-		"5\t2\tinternal/store/b.go", "", ScopeOptions{})
+		"5\t2\tinternal/store/b.go", "M\tinternal/store/b.go", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("round-2 scope: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestRecordScopeNoPriorScopeNoOptionalTier(t *testing.T) {
 	ctx := context.Background()
 
 	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "",
-		"1\t1\tinternal/store/store.go", "", ScopeOptions{})
+		"1\t1\tinternal/store/store.go", "M\tinternal/store/store.go", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("round-2 scope: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestRecordScopeBinaryDeltaSuppressesOptional(t *testing.T) {
 	st := optionalRound1(t, cum, "", nil) // round 1: full class (binary), all four pass
 	ctx := context.Background()
 
-	sc, err := st.RecordScope(ctx, 1, cum, "", "-\t-\tassets/logo.png", "", ScopeOptions{})
+	sc, err := st.RecordScope(ctx, 1, cum, "", "-\t-\tassets/logo.png", "M\tassets/logo.png", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("round-2 scope: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestRecordScopeOptionalNeverEmptiesRequired(t *testing.T) {
 	ctx := context.Background()
 
 	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "",
-		"1\t1\tinternal/store/store.go", "", ScopeOptions{})
+		"1\t1\tinternal/store/store.go", "M\tinternal/store/store.go", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("round-2 scope: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestRecordScopeForceFullRosterSuppressesOptional(t *testing.T) {
 	ctx := context.Background()
 
 	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "",
-		"1\t1\tinternal/store/store.go", "", ScopeOptions{ForceFullRoster: true})
+		"1\t1\tinternal/store/store.go", "M\tinternal/store/store.go", ScopeOptions{ForceFullRoster: true})
 	if err != nil {
 		t.Fatalf("round-2 forced scope: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestConsolidateAndCloseNeedOnlyRequiredSeats(t *testing.T) {
 	ctx := context.Background()
 
 	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "",
-		"1\t1\tinternal/store/store.go", "", ScopeOptions{})
+		"1\t1\tinternal/store/store.go", "M\tinternal/store/store.go", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("round-2 scope: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestOptionalLateReportStillRecordsAndVoidsConsolidation(t *testing.T) {
 	ctx := context.Background()
 
 	sc, err := st.RecordScope(ctx, 1, "3\t1\tinternal/store/store.go", "",
-		"1\t1\tinternal/store/store.go", "", ScopeOptions{})
+		"1\t1\tinternal/store/store.go", "M\tinternal/store/store.go", ScopeOptions{})
 	if err != nil {
 		t.Fatalf("round-2 scope: %v", err)
 	}

@@ -20,7 +20,7 @@ type reviewScopeInput struct {
 	// on, the roster derives from THIS, not the ever-growing cumulative, so a
 	// one-line revise no longer re-runs the full panel. Ignored on round 1.
 	DeltaNumstat    string `json:"delta_numstat,omitempty" jsonschema:"optional (round >= 2): the ROUND delta's shape, verbatim 'git diff --numstat --no-renames <prev-round-commit>' — the roster derives from this, not the cumulative"`
-	DeltaNameStatus string `json:"delta_name_status,omitempty" jsonschema:"optional companion: verbatim 'git diff --name-status --no-renames <prev-round-commit>' for the round delta"`
+	DeltaNameStatus string `json:"delta_name_status,omitempty" jsonschema:"companion to delta_numstat: verbatim 'git diff --name-status --no-renames <prev-round-commit>' for the round delta. The OPTIONAL TIER requires it — the numstat alone cannot tell an added file from a modified one, so without it no seat is tagged optional and everything the size class derives stays required; an A line likewise keeps every seat required (new content no prior pass read). The size narrowing itself never needs it"`
 	// The escape hatch for the optional tier (task 146). Guidance is asymmetric
 	// on purpose: risk_class never forces this mechanically — task 139, the
 	// tier's own grounding case, was destructive, and auto-forcing would nullify

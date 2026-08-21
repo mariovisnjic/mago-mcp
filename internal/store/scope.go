@@ -152,7 +152,11 @@ func isDocsPath(p string) bool {
 //
 // It also returns the SET of every path the numstat declared — DeriveScope
 // uses it to prove a round delta is a subset of the cumulative before trusting
-// the delta to narrow the roster.
+// the delta to narrow the roster — plus the name-status facts the optional
+// tier proves against: whether a name-status was declared and cross-checked
+// at all, and whether any of its lines is an A. Both come out of the one
+// crossCheckNameStatus pass this function already runs, so the tier can never
+// disagree with the leaf class about what the declaration said.
 //
 // Security is never dropped when code changes — with one deliberate
 // exception, the leaf class. Additions-only removes the edited-existing-code
@@ -171,7 +175,7 @@ func isDocsPath(p string) bool {
 // for audit.
 //
 // The classification is pure and deterministic — same declaration, same roster.
-func classifyDiff(numstat, nameStatus string) (class string, roster []string, why string, paths map[string]bool, binaries int, err error) {
+func classifyDiff(numstat, nameStatus string) (class string, roster []string, why string, paths map[string]bool, binaries int, declared, anyAdds bool, err error) {
 	files, lines, added := 0, 0, 0
 	allDocs := true
 	// Per-path facts for the name_status cross-check: removed counts for the
@@ -187,21 +191,21 @@ func classifyDiff(numstat, nameStatus string) (class string, roster []string, wh
 		}
 		parts := strings.Split(line, "\t")
 		if len(parts) != 3 || strings.TrimSpace(parts[2]) == "" {
-			return "", nil, "", nil, 0, fmt.Errorf("%w: %q is not an added\\tremoved\\tpath line", ErrBadNumstat, line)
+			return "", nil, "", nil, 0, false, false, fmt.Errorf("%w: %q is not an added\\tremoved\\tpath line", ErrBadNumstat, line)
 		}
 		// Git's rename syntax ("old => new", "dir/{old => new}/file") is not
 		// a path, and classifying it would let the old prefix speak for the
 		// new file (the round-1 finding). Declare with --no-renames instead,
 		// which lists a rename as a plain delete + add.
 		if strings.Contains(parts[2], " => ") {
-			return "", nil, "", nil, 0, fmt.Errorf("%w: %q is a rename line — re-run as 'git diff --numstat --no-renames'", ErrBadNumstat, line)
+			return "", nil, "", nil, 0, false, false, fmt.Errorf("%w: %q is a rename line — re-run as 'git diff --numstat --no-renames'", ErrBadNumstat, line)
 		}
 		// A path declared twice is a garbled paste (a double-paste, a
 		// concatenation of two runs) — refuse, never classify: the maps
 		// collapse last-wins, and a last line that removes nothing would
 		// defeat the "an A file removed nothing" cross-check below.
 		if _, dup := removedByPath[parts[2]]; dup || binaryByPath[parts[2]] {
-			return "", nil, "", nil, 0, fmt.Errorf("%w: %q declared twice — re-paste a single 'git diff --numstat --no-renames' run", ErrBadNumstat, parts[2])
+			return "", nil, "", nil, 0, false, false, fmt.Errorf("%w: %q declared twice — re-paste a single 'git diff --numstat --no-renames' run", ErrBadNumstat, parts[2])
 		}
 		files++
 		paths[parts[2]] = true
@@ -216,37 +220,37 @@ func classifyDiff(numstat, nameStatus string) (class string, roster []string, wh
 		a, err1 := strconv.Atoi(parts[0])
 		removed, err2 := strconv.Atoi(parts[1])
 		if err1 != nil || err2 != nil || a < 0 || removed < 0 {
-			return "", nil, "", nil, 0, fmt.Errorf("%w: %q has non-numeric counts", ErrBadNumstat, line)
+			return "", nil, "", nil, 0, false, false, fmt.Errorf("%w: %q has non-numeric counts", ErrBadNumstat, line)
 		}
 		lines += a + removed
 		added += a
 		removedByPath[parts[2]] = removed
 	}
 	if files == 0 {
-		return "", nil, "", nil, 0, fmt.Errorf("%w: no files declared", ErrBadNumstat)
+		return "", nil, "", nil, 0, false, false, fmt.Errorf("%w: no files declared", ErrBadNumstat)
 	}
 
-	declared, allAdds, err := crossCheckNameStatus(nameStatus, removedByPath, binaryByPath)
+	declared, allAdds, anyAdds, err := crossCheckNameStatus(nameStatus, removedByPath, binaryByPath)
 	if err != nil {
-		return "", nil, "", nil, 0, err
+		return "", nil, "", nil, 0, false, false, err
 	}
 
 	switch {
 	case allDocs && binaries == 0:
 		return "docs-only", []string{"coverage"},
-			fmt.Sprintf("all %d path(s) are docs — no code surface; coverage judges the text against the brief", files), paths, binaries, nil
+			fmt.Sprintf("all %d path(s) are docs — no code surface; coverage judges the text against the brief", files), paths, binaries, declared, anyAdds, nil
 	case binaries > 0:
 		return "full", append([]string{}, ValidCheckers...),
-			fmt.Sprintf("%d binary file(s) in the diff — size unknowable from numstat, conservative full roster", binaries), paths, binaries, nil
+			fmt.Sprintf("%d binary file(s) in the diff — size unknowable from numstat, conservative full roster", binaries), paths, binaries, declared, anyAdds, nil
 	case files <= smallMaxFiles && lines <= smallMaxLines:
 		return "small", []string{"security", "validity", "refuter"},
-			fmt.Sprintf("%d file(s), %d changed line(s) — coverage was already screened by the drift check; security never drops for code; the refuter red-teams every code diff", files, lines), paths, binaries, nil
+			fmt.Sprintf("%d file(s), %d changed line(s) — coverage was already screened by the drift check; security never drops for code; the refuter red-teams every code diff", files, lines), paths, binaries, declared, anyAdds, nil
 	case declared && allAdds && files <= leafMaxFiles && added <= leafMaxLines:
 		return "leaf", []string{"validity", "coverage", "refuter"},
-			fmt.Sprintf("%d added file(s), %d added line(s), additions-only — leaf roster: no existing file touched, validity judges the new code, coverage matches it to the brief; the refuter red-teams every code diff", files, added), paths, binaries, nil
+			fmt.Sprintf("%d added file(s), %d added line(s), additions-only — leaf roster: no existing file touched, validity judges the new code, coverage matches it to the brief; the refuter red-teams every code diff", files, added), paths, binaries, declared, anyAdds, nil
 	default:
 		return "full", append([]string{}, ValidCheckers...),
-			fmt.Sprintf("%d file(s), %d changed line(s) — full roster", files, lines), paths, binaries, nil
+			fmt.Sprintf("%d file(s), %d changed line(s) — full roster", files, lines), paths, binaries, declared, anyAdds, nil
 	}
 }
 
@@ -300,6 +304,11 @@ type optionalInputs struct {
 	// operative scope declaration. nil means no prior declaration (the round ran
 	// the undeclared fallback), under which nothing is provably cleared.
 	prevPaths map[string]bool
+	// prevClass is that same declaration's STORED class column — what the prior
+	// round actually demanded, which for a delta-narrowed round is deliberately
+	// narrower than what its cumulative text would re-classify. "" whenever
+	// prevPaths is nil.
+	prevClass string
 	// force mirrors ScopeOptions.ForceFullRoster.
 	force bool
 }
@@ -312,7 +321,7 @@ func deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string
 	// The cumulative always classifies — it is the always-present declaration,
 	// and a parse failure here is the same ErrBadNumstat / ErrBadNameStatus as
 	// before, surfaced before any delta work.
-	cumClass, cumRoster, cumWhy, cumPaths, _, err := classifyDiff(cumNumstat, cumNameStatus)
+	cumClass, cumRoster, cumWhy, cumPaths, _, _, _, err := classifyDiff(cumNumstat, cumNameStatus)
 	if err != nil {
 		return "", nil, nil, "", nil, err
 	}
@@ -323,17 +332,18 @@ func deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string
 	// TRUSTED delta (parsed, subset) carries its paths forward, so the
 	// delta-mismatch fail-safe suppresses optionality along with the narrowing.
 	sizeClass, sizeRoster, sizeWhy := cumClass, cumRoster, cumWhy
-	var deltaPaths map[string]bool
-	deltaBinaries := 0
-	deltaTrusted := false
+	var delta deltaFacts
 	if round >= 2 && strings.TrimSpace(deltaNumstat) != "" {
-		dClass, dRoster, dWhy, dPaths, dBinaries, derr := classifyDiff(deltaNumstat, deltaNameStatus)
+		dClass, dRoster, dWhy, dPaths, dBinaries, dDeclared, dAnyAdds, derr := classifyDiff(deltaNumstat, deltaNameStatus)
 		if derr != nil {
 			return "", nil, nil, "", nil, deltaErr(derr)
 		}
 		if subsetPaths(dPaths, cumPaths) {
 			sizeClass, sizeRoster, sizeWhy = dClass, dRoster, dWhy
-			deltaPaths, deltaBinaries, deltaTrusted = dPaths, dBinaries, true
+			delta = deltaFacts{
+				class: dClass, paths: dPaths, binaries: dBinaries,
+				declared: dDeclared, anyAdds: dAnyAdds, trusted: true,
+			}
 		} else {
 			sizeClass = "full"
 			sizeRoster = append([]string{}, ValidCheckers...)
@@ -341,9 +351,21 @@ func deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string
 		}
 	}
 
-	optionalSet := optionalSeats(sizeRoster, deltaPaths, deltaBinaries, deltaTrusted, carrySeats, opt)
+	optionalSet := optionalSeats(sizeRoster, delta, carrySeats, opt)
 	roster, optionalRoster, rosterWhy, why = composeRoster(sizeRoster, sizeWhy, carrySeats, optionalSet, round)
 	return sizeClass, roster, optionalRoster, why, rosterWhy, nil
+}
+
+// deltaFacts is everything the optional tier proves against about the round
+// delta, collected from the ONE classifyDiff pass deriveScope runs on it. The
+// zero value means "no trusted delta", under which no seat goes optional.
+type deltaFacts struct {
+	class    string
+	paths    map[string]bool
+	binaries int
+	declared bool // a name-status was declared and cross-checked
+	anyAdds  bool // some declared line is an A
+	trusted  bool // parsed, and paths proven a subset of the cumulative
 }
 
 // optionalSeats applies the eligibility rules (task 146) and returns the
@@ -358,6 +380,15 @@ func deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string
 //   - the delta must carry no binary (its size is unknowable from numstat, so
 //     nothing about it is provably within any surface);
 //   - the delta's paths must all lie inside the cleared set;
+//   - the delta's NAME-STATUS must be declared, with no A line: the numstat
+//     alone cannot tell an A from an M, and an A inside the cleared path set
+//     is content no prior pass ever read — a file deleted one round and
+//     re-added rewritten the next sits at a "cleared" path with none of its
+//     lines cleared;
+//   - the delta's CLASS must demand no seat the previous round's class did
+//     not: a class-escalating delta (small prior, full delta) is not the diff
+//     the prior passes cleared, however contained its paths, and the required
+//     roster must never shrink as the delta grows;
 //   - the seat itself must hold an operative previous-round PASS and must not
 //     be carried forward as failed (the carry always wins).
 //
@@ -366,8 +397,21 @@ func deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string
 // refuter on a code class, coverage on docs-only — because a zero-seat round
 // would consolidate over an empty pile and close over nothing, the extreme form
 // of the narrowing this file names as its worst failure.
-func optionalSeats(sizeRoster []string, deltaPaths map[string]bool, deltaBinaries int, deltaTrusted bool, carrySeats []string, opt optionalInputs) map[string]bool {
-	if !deltaTrusted || opt.force || opt.prevPaths == nil || deltaBinaries > 0 || !subsetPaths(deltaPaths, opt.prevPaths) {
+func optionalSeats(sizeRoster []string, delta deltaFacts, carrySeats []string, opt optionalInputs) map[string]bool {
+	if !delta.trusted || opt.force || opt.prevPaths == nil || delta.binaries > 0 || !subsetPaths(delta.paths, opt.prevPaths) {
+		return nil
+	}
+	// The name-status proofs. No declaration means no proof of "no new files";
+	// an A line is the counter-proof itself.
+	if !delta.declared || delta.anyAdds {
+		return nil
+	}
+	// The class comparison: the delta's canonical seat set must be a subset of
+	// the prior class's. An empty mapping on EITHER side suppresses — the
+	// unrecognized-class default is unreachable under the 0015 CHECK, and
+	// fail-safe is what an unreachable branch owes.
+	dSeats, pSeats := classRoster(delta.class), classRoster(opt.prevClass)
+	if len(dSeats) == 0 || len(pSeats) == 0 || !seatSubset(dSeats, pSeats) {
 		return nil
 	}
 	carried := map[string]bool{}
@@ -446,6 +490,41 @@ func subsetPaths(sub, super map[string]bool) bool {
 	return true
 }
 
+// classRoster is the canonical seat set a size class demands — the same
+// mapping classifyDiff's switch emits, stated once as data so the optional
+// tier's class comparison can never drift from the classifier. The default is
+// EMPTY, not full: an unrecognized class (unreachable under the 0015 CHECK)
+// must suppress the tier, and full would instead let it match a full prior.
+func classRoster(class string) []string {
+	switch class {
+	case "docs-only":
+		return []string{"coverage"}
+	case "small":
+		return []string{"security", "validity", "refuter"}
+	case "leaf":
+		return []string{"validity", "coverage", "refuter"}
+	case "full":
+		return append([]string{}, ValidCheckers...)
+	default:
+		return []string{}
+	}
+}
+
+// seatSubset reports whether every seat in sub also appears in super — the
+// paths twin above, over seat names.
+func seatSubset(sub, super []string) bool {
+	member := map[string]bool{}
+	for _, c := range super {
+		member[c] = true
+	}
+	for _, c := range sub {
+		if !member[c] {
+			return false
+		}
+	}
+	return true
+}
+
 // deltaErr re-tags a delta declaration's parse failure as the DELTA-tagged
 // sentinel, so the tool's refusal points at the round-delta paste rather than
 // the cumulative. It wraps with %v (not %w) for the inner error so the result
@@ -466,12 +545,15 @@ func deltaErr(err error) error {
 // numstat it accompanies: the same path set in both directions, and no A
 // (added) path with removed lines in the numstat. It reports whether a
 // declaration was made at all and, if so, whether every entry is an addition
-// — the leaf class's proof. "" means no declaration: (false, false, nil),
-// and the numstat-only classes stand untouched.
-func crossCheckNameStatus(nameStatus string, removedByPath map[string]int, binaryByPath map[string]bool) (declared, allAdds bool, err error) {
+// (the leaf class's proof) and whether ANY entry is one (the optional tier's
+// counter-proof: an A line is content no prior pass read, however small its
+// counts, so the tier reads it in THIS pass rather than growing a sibling
+// parser that could disagree). "" means no declaration:
+// (false, false, false, nil), and the numstat-only classes stand untouched.
+func crossCheckNameStatus(nameStatus string, removedByPath map[string]int, binaryByPath map[string]bool) (declared, allAdds, anyAdds bool, err error) {
 	nameStatus = strings.TrimSpace(nameStatus)
 	if nameStatus == "" {
-		return false, false, nil
+		return false, false, false, nil
 	}
 
 	statusByPath := map[string]string{}
@@ -487,46 +569,48 @@ func crossCheckNameStatus(nameStatus string, removedByPath map[string]int, binar
 		// made without --no-renames — the same refusal, and for the same
 		// reason, as the numstat's " => " lines.
 		if strings.HasPrefix(status, "R") || strings.HasPrefix(status, "C") {
-			return false, false, fmt.Errorf("%w: %q is a rename/copy line — re-run as 'git diff --name-status --no-renames'", ErrBadNameStatus, line)
+			return false, false, false, fmt.Errorf("%w: %q is a rename/copy line — re-run as 'git diff --name-status --no-renames'", ErrBadNameStatus, line)
 		}
 		if (status != "A" && status != "M" && status != "D") || len(parts) != 2 || strings.TrimSpace(parts[1]) == "" {
-			return false, false, fmt.Errorf("%w: %q is not a status\\tpath line with status A, M or D", ErrBadNameStatus, line)
+			return false, false, false, fmt.Errorf("%w: %q is not a status\\tpath line with status A, M or D", ErrBadNameStatus, line)
 		}
 		// The same last-wins collapse as the numstat map — a duplicate path
 		// is the same garbled paste, refused the same way.
 		if _, dup := statusByPath[parts[1]]; dup {
-			return false, false, fmt.Errorf("%w: %q declared twice — re-paste a single 'git diff --name-status --no-renames' run", ErrBadNameStatus, parts[1])
+			return false, false, false, fmt.Errorf("%w: %q declared twice — re-paste a single 'git diff --name-status --no-renames' run", ErrBadNameStatus, parts[1])
 		}
 		statusByPath[parts[1]] = status
-		if status != "A" {
+		if status == "A" {
+			anyAdds = true
+		} else {
 			allAdds = false
 		}
 	}
 	if len(statusByPath) == 0 {
-		return false, false, fmt.Errorf("%w: no files declared", ErrBadNameStatus)
+		return false, false, false, fmt.Errorf("%w: no files declared", ErrBadNameStatus)
 	}
 
 	// Both declarations must describe the same diff — path-set equality in
 	// both directions, and an A (added) file cannot have removed lines.
 	for p, status := range statusByPath {
 		if _, ok := removedByPath[p]; !ok && !binaryByPath[p] {
-			return false, false, fmt.Errorf("%w: the declarations must describe the same diff — %q is in the name_status but not the numstat", ErrBadNameStatus, p)
+			return false, false, false, fmt.Errorf("%w: the declarations must describe the same diff — %q is in the name_status but not the numstat", ErrBadNameStatus, p)
 		}
 		if status == "A" && !binaryByPath[p] && removedByPath[p] != 0 {
-			return false, false, fmt.Errorf("%w: the declarations must describe the same diff — added file %q has removed lines in the numstat", ErrBadNameStatus, p)
+			return false, false, false, fmt.Errorf("%w: the declarations must describe the same diff — added file %q has removed lines in the numstat", ErrBadNameStatus, p)
 		}
 	}
 	for p := range removedByPath {
 		if _, ok := statusByPath[p]; !ok {
-			return false, false, fmt.Errorf("%w: the declarations must describe the same diff — %q is in the numstat but not the name_status", ErrBadNameStatus, p)
+			return false, false, false, fmt.Errorf("%w: the declarations must describe the same diff — %q is in the numstat but not the name_status", ErrBadNameStatus, p)
 		}
 	}
 	for p := range binaryByPath {
 		if _, ok := statusByPath[p]; !ok {
-			return false, false, fmt.Errorf("%w: the declarations must describe the same diff — %q is in the numstat but not the name_status", ErrBadNameStatus, p)
+			return false, false, false, fmt.Errorf("%w: the declarations must describe the same diff — %q is in the numstat but not the name_status", ErrBadNameStatus, p)
 		}
 	}
-	return true, allAdds, nil
+	return true, allAdds, anyAdds, nil
 }
 
 // seatsWithVerdict returns the distinct checkers that returned the given
@@ -574,35 +658,43 @@ func seatsWithVerdict(ctx context.Context, tx *sql.Tx, id int64, prevRound int, 
 	return seats, nil
 }
 
-// prevClearedPaths returns the CLEARED SURFACE the optional tier proves deltas
-// against: the path set of the previous round's operative scope declaration —
-// the newest review_scopes row for that round at the head its decision closed
-// at, the same pinning seatsWithVerdict uses. The round column matters: a
-// revise close writes no stage_log row, so the current round's re-declaration
-// shares the head, and head alone would let this round's own paste speak for
-// the previous panel's. nil without error when no such declaration exists (the
-// round ran the undeclared fallback — nothing is provably cleared) or when the
-// stored text does not parse (unreachable for a row this store validated at its
-// own write; nil is the fail-safe either way: no cleared set, nothing optional).
-func prevClearedPaths(ctx context.Context, tx *sql.Tx, id int64, prevRound int) (map[string]bool, error) {
-	var declared, nameStatus string
+// prevClearedPaths returns the PREV-ROUND EVIDENCE the optional tier proves
+// deltas against: the path set of the previous round's operative scope
+// declaration — the newest review_scopes row for that round at the head its
+// decision closed at, the same pinning seatsWithVerdict uses — and that row's
+// STORED class column. The round column matters: a revise close writes no
+// stage_log row, so the current round's re-declaration shares the head, and
+// head alone would let this round's own paste speak for the previous panel's.
+//
+// The class is the COLUMN, never re-derived from the stored cumulative text: a
+// delta-narrowed prior round stored the narrow class deliberately, and
+// re-classifying its cumulative would call that round "full" and wave a
+// class-escalating delta through the very comparison the class exists to feed.
+//
+// (nil, "") without error when no such declaration exists (the round ran the
+// undeclared fallback — nothing is provably cleared) or when the stored paths
+// do not parse (unreachable for a row this store validated at its own write);
+// the WHOLE tuple nils together, so a parse failure can never pair an absent
+// path set with a live class.
+func prevClearedPaths(ctx context.Context, tx *sql.Tx, id int64, prevRound int) (map[string]bool, string, error) {
+	var declared, nameStatus, class string
 	err := tx.QueryRowContext(ctx, `
-		SELECT declared, name_status FROM review_scopes
+		SELECT declared, name_status, class FROM review_scopes
 		WHERE task_id = ?1 AND round = ?2
 		  AND stage_log_id = (SELECT stage_log_id FROM review_decisions
 		                      WHERE task_id = ?1 AND round = ?2 ORDER BY id DESC LIMIT 1)
-		ORDER BY id DESC LIMIT 1`, id, prevRound).Scan(&declared, &nameStatus)
+		ORDER BY id DESC LIMIT 1`, id, prevRound).Scan(&declared, &nameStatus, &class)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil, "", nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	_, _, _, paths, _, cerr := classifyDiff(declared, nameStatus)
+	_, _, _, paths, _, _, _, cerr := classifyDiff(declared, nameStatus)
 	if cerr != nil {
-		return nil, nil
+		return nil, "", nil
 	}
-	return paths, nil
+	return paths, class, nil
 }
 
 // RecordScope derives the roster from the declared numstat — plus the optional
@@ -657,7 +749,7 @@ func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, 
 		for _, c := range passSeats {
 			opt.prevPassSeats[c] = true
 		}
-		if opt.prevPaths, err = prevClearedPaths(ctx, tx, id, round-1); err != nil {
+		if opt.prevPaths, opt.prevClass, err = prevClearedPaths(ctx, tx, id, round-1); err != nil {
 			return ReviewScope{}, err
 		}
 	}

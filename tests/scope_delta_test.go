@@ -87,9 +87,10 @@ func TestReviewScopeRoundDeltaNarrows(t *testing.T) {
 	// floor as the one required seat. The class is unchanged — the tier is a
 	// demand split, not a size change.
 	scope := callEnvelope(t, cs, "review_scope", map[string]any{
-		"task_id":       1,
-		"numstat":       big,
-		"delta_numstat": "3\t1\tinternal/store/store.go"})
+		"task_id":           1,
+		"numstat":           big,
+		"delta_numstat":     "3\t1\tinternal/store/store.go",
+		"delta_name_status": "M\tinternal/store/store.go"})
 	if scope["ok"] != true || scope["class"] != "small" {
 		t.Fatalf("round-2 small delta over a large cumulative: want class small (delta-derived), got %v", scope)
 	}

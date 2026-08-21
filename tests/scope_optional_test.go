@@ -95,9 +95,10 @@ func TestReviewScopeTagsOptionalSeats(t *testing.T) {
 
 	// Round 2: same cumulative, a delta inside the file round 1's panel cleared.
 	scope := callEnvelope(t, cs, "review_scope", map[string]any{
-		"task_id":       1,
-		"numstat":       "3\t1\tinternal/store/store.go",
-		"delta_numstat": "1\t1\tinternal/store/store.go"})
+		"task_id":           1,
+		"numstat":           "3\t1\tinternal/store/store.go",
+		"delta_numstat":     "1\t1\tinternal/store/store.go",
+		"delta_name_status": "M\tinternal/store/store.go"})
 	if scope["ok"] != true {
 		t.Fatalf("round-2 scope: %v", scope)
 	}
@@ -243,6 +244,7 @@ func TestReviewScopeForceFullRosterFlag(t *testing.T) {
 		"task_id":           1,
 		"numstat":           "3\t1\tinternal/store/store.go",
 		"delta_numstat":     "1\t1\tinternal/store/store.go",
+		"delta_name_status": "M\tinternal/store/store.go",
 		"force_full_roster": true})
 	if scope["ok"] != true {
 		t.Fatalf("round-2 forced scope: %v", scope)
@@ -284,9 +286,10 @@ func TestReviewScopeRiskClassAdvisoryNamesTheEscapeHatch(t *testing.T) {
 	scopedReviseRound1(t, cs, 1, "3\t1\tinternal/store/store.go", "")
 
 	scope := callEnvelope(t, cs, "review_scope", map[string]any{
-		"task_id":       1,
-		"numstat":       "3\t1\tinternal/store/store.go",
-		"delta_numstat": "1\t1\tinternal/store/store.go"})
+		"task_id":           1,
+		"numstat":           "3\t1\tinternal/store/store.go",
+		"delta_numstat":     "1\t1\tinternal/store/store.go",
+		"delta_name_status": "M\tinternal/store/store.go"})
 	if scope["ok"] != true {
 		t.Fatalf("round-2 scope on the destructive task: %v", scope)
 	}
