@@ -54,8 +54,8 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 	case errors.Is(err, store.ErrNoPremortem):
 		return reply.Emit(reply.Fail("no-premortem",
 			"the last review round closed 'revise' — this fix needs a pre-mortem first; see premortem_record's "+
-				"description for what one is, then task_advance to 'red' again. It counts for the round recorded "+
-				"in only: two consecutive revises share a head, so an earlier round's does not carry over.",
+				"description for what one is, then task_advance to 'red' again. It counts only for the round it "+
+				"was recorded in: two consecutive revises share a head, so an earlier round's does not carry over.",
 			err.Error()))
 	case err != nil:
 		return reply.Emit(dbFail(err))

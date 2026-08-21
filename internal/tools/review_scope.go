@@ -100,7 +100,7 @@ func (h *handlers) reviewScope(ctx context.Context, _ *mcp.CallToolRequest, in r
 		// does. Unconditional: a consolidator that has to go ASK for the floor
 		// re-derives it instead, which is the round count this exists to cut
 		// (task 139 ran five because its floor was invented in round 4).
-		"termination_rule": terminationRuleForWire(sc.TerminationRule),
+		"termination_rule": terminationRuleForWire(sc.TerminationRuleRecorded, sc.TerminationRule),
 		"roster_why":       sc.RosterWhy,
 		"round":            sc.Round,
 		"stage_log_id":     sc.StageLogID,

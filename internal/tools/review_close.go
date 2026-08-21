@@ -198,13 +198,18 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		// untouched default is a short UNFENCED pointer (it is a real server claim,
 		// not caller data, so the repo's scanning guards must see it rather than
 		// skip past it), and a caller-recorded rule stays fenced and full, per AC3.
-		// activeRule is the one CloseReview resolved after the write, not the value
-		// this call passed — sticky, so an omitting close still reports the rule
-		// already on record.
-		if activeRule == store.DefaultTerminationRule {
+		// activeRule is the ActiveRoundMeta CloseReview resolved after the write,
+		// not the value this call passed — sticky, so an omitting close still
+		// reports the rule already on record. The branch keys on recorded, not on
+		// content equality against store.DefaultTerminationRule: that comparison
+		// misclassifies a caller who explicitly records termination_rule
+		// byte-identical to the default text as "never recorded" (task 156 round
+		// 2, TestExplicitlyRecordedDefaultTextIsFencedNotPointered).
+		ruleText, ruleRecorded := activeRule.EffectiveRuleWithSource()
+		if !ruleRecorded {
 			next += " Severity floor: " + terminationRulePointer
 		} else {
-			next += " Severity floor now in force: " + ruleFenceOpen + activeRule + ruleFenceClose
+			next += " Severity floor now in force: " + ruleFenceOpen + ruleText + ruleFenceClose
 		}
 	}
 	env := reply.OK(next, reply.Envelope{

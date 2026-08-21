@@ -1,7 +1,5 @@
 package tools
 
-import "github.com/mariovisnjic/mago-mcp/internal/store"
-
 // terminationRulePointer is what a reply carries for termination_rule when
 // the active rule is still the untouched default — a short pointer back to
 // review_scope's own tool description, which now carries the full default
@@ -15,16 +13,19 @@ const terminationRulePointer = "no termination_rule is recorded — the default 
 
 // terminationRuleForWire is task 156's shrink of the routine termination_rule
 // echo. review_scope and task_read both resolve the rule through
-// RoundMeta.EffectiveRule() before this runs, so `rule` here is already the
-// default-substituted value, never the raw column. EffectiveRule() always
-// returns store.DefaultTerminationRule verbatim when nothing was recorded —
-// never reformatted — so exact string equality reliably tells "nothing
-// recorded" from "a real rule that happens to read the same", and this is the
-// ONE place that distinction is made: the default becomes the short pointer,
-// and a recorded rule rides back unchanged, verbatim, because AC3 requires it
-// echo in full.
-func terminationRuleForWire(rule string) string {
-	if rule == store.DefaultTerminationRule {
+// RoundMeta.EffectiveRuleWithSource() before this runs, so `rule` here is
+// already the default-substituted value and `recorded` already says whether a
+// review_close actually wrote that text (as opposed to it being the
+// substituted default). recorded is the caller's job to determine — content
+// equality against store.DefaultTerminationRule used to stand in for it here,
+// but that misclassifies a caller who explicitly records a termination_rule
+// byte-identical to the default text as "never recorded" (task 156 round 2,
+// finding TestExplicitlyRecordedDefaultTextIsFencedNotPointered). The default
+// becomes the short pointer only when nothing was recorded; a recorded rule —
+// even one that reads the same as the default — rides back unchanged,
+// verbatim, because AC3 requires it echo in full.
+func terminationRuleForWire(recorded bool, rule string) string {
+	if !recorded {
 		return terminationRulePointer
 	}
 	return rule

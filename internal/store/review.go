@@ -114,12 +114,26 @@ type ActiveRoundMeta struct {
 // EffectiveRule is the ONE place the default substitutes for an undeclared rule.
 // review_scope and task_read both resolve through it, so the two surfaces can
 // never disagree about which floor is in force — which is the whole value of
-// recording one.
+// recording one. A thin wrapper over EffectiveRuleWithSource for callers that
+// only need the resolved text.
 func (m RoundMeta) EffectiveRule() string {
+	rule, _ := m.EffectiveRuleWithSource()
+	return rule
+}
+
+// EffectiveRuleWithSource is EffectiveRule plus the one fact its plain string
+// return discards: whether TerminationRule was actually RECORDED by a close,
+// as opposed to the returned text being the substituted default. A caller
+// deciding the pointer-vs-full-echo branch (review_scope, task_read,
+// review_close's revise `next`) needs this, not content equality against
+// DefaultTerminationRule — that comparison misclassifies a caller who
+// explicitly records a termination_rule byte-identical to the default text as
+// "never recorded" (task 156 round 2, TestExplicitlyRecordedDefaultTextIsFencedNotPointered).
+func (m RoundMeta) EffectiveRuleWithSource() (rule string, recorded bool) {
 	if m.TerminationRule != "" {
-		return m.TerminationRule
+		return m.TerminationRule, true
 	}
-	return DefaultTerminationRule
+	return DefaultTerminationRule, false
 }
 
 // reviewOpenTask loads the status/stage guards shared by the review writers:
@@ -279,34 +293,37 @@ func (s *Store) RecordReview(ctx context.Context, id int64, checker, verdict, re
 // revise reply can state the floor now in force, which is not necessarily what
 // this close passed: a close that omits the rule keeps the one already on record
 // (activeRoundMeta), and the revise reply is the one message the next round's
-// reader is guaranteed to see.
-func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes string, meta RoundMeta) (round int, missing []string, proposal, activeRule string, err error) {
+// reader is guaranteed to see. It comes back as the RESOLVED ActiveRoundMeta,
+// not a pre-resolved string, so a caller that needs to know whether the floor
+// was actually recorded (vs. defaulted) can call its EffectiveRuleWithSource
+// method rather than content-comparing the text against DefaultTerminationRule.
+func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes string, meta RoundMeta) (round int, missing []string, proposal string, activeRule ActiveRoundMeta, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, nil, "", "", err
+		return 0, nil, "", ActiveRoundMeta{}, err
 	}
 	defer tx.Rollback() // no-op once Commit has succeeded
 
 	if err := reviewOpenTask(ctx, tx, id); err != nil {
-		return 0, nil, "", "", err
+		return 0, nil, "", ActiveRoundMeta{}, err
 	}
 	round, err = currentRound(ctx, tx, id)
 	if err != nil {
-		return 0, nil, "", "", err
+		return 0, nil, "", ActiveRoundMeta{}, err
 	}
 	head, err := stageHead(ctx, tx, id)
 	if err != nil {
-		return 0, nil, "", "", err
+		return 0, nil, "", ActiveRoundMeta{}, err
 	}
 
 	// Only reports at the current head count — a report on since-changed code
 	// reads as missing here, so the close is refused until the checker
 	// re-reviews the code as it is now.
 	if missing, err = missingCheckers(ctx, tx, id, round, head); err != nil {
-		return 0, nil, "", "", err
+		return 0, nil, "", ActiveRoundMeta{}, err
 	}
 	if len(missing) > 0 {
-		return round, missing, "", "", ErrReviewIncomplete
+		return round, missing, "", ActiveRoundMeta{}, ErrReviewIncomplete
 	}
 
 	// The drift gate extends to the decision (task 18): a drift FAIL
@@ -315,10 +332,10 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 	// The review_decisions_need_drift_pass trigger backstops this.
 	passed, err := driftPassAt(ctx, tx, id, head)
 	if err != nil {
-		return round, nil, "", "", err
+		return round, nil, "", ActiveRoundMeta{}, err
 	}
 	if !passed {
-		return round, nil, "", "", ErrNoDriftPass
+		return round, nil, "", ActiveRoundMeta{}, ErrNoDriftPass
 	}
 
 	// The consolidator seat: the newest proposal for this round at this head.
@@ -326,7 +343,7 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 	// as a stale report — the seat re-runs on the code as it is now.
 	proposal, err = consolidationAt(ctx, tx, id, round, head)
 	if err != nil {
-		return round, nil, "", "", err
+		return round, nil, "", ActiveRoundMeta{}, err
 	}
 
 	// Shipping over a fail verdict requires the acknowledgment on the record.
@@ -336,10 +353,10 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 		if err := tx.QueryRowContext(ctx,
 			`SELECT EXISTS(SELECT 1 FROM review_reports WHERE task_id = ? AND round = ? AND verdict = 'fail' AND stage_log_id = ?)`,
 			id, round, head).Scan(&anyFail); err != nil {
-			return 0, nil, "", "", err
+			return 0, nil, "", ActiveRoundMeta{}, err
 		}
 		if anyFail {
-			return round, nil, "", "", ErrUnacknowledgedFail
+			return round, nil, "", ActiveRoundMeta{}, ErrUnacknowledgedFail
 		}
 	}
 
@@ -350,10 +367,10 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 	if decision == "ship" {
 		verified, err := verifyPassAt(ctx, tx, id, head)
 		if err != nil {
-			return round, nil, "", "", err
+			return round, nil, "", ActiveRoundMeta{}, err
 		}
 		if !verified {
-			return round, nil, "", "", ErrNoVerifyPass
+			return round, nil, "", ActiveRoundMeta{}, ErrNoVerifyPass
 		}
 	}
 
@@ -371,10 +388,10 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 		var priorRevise int
 		if err := tx.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM review_decisions WHERE task_id = ? AND decision = 'revise'`, id).Scan(&priorRevise); err != nil {
-			return round, nil, "", "", err
+			return round, nil, "", ActiveRoundMeta{}, err
 		}
 		if priorRevise >= reroundCap {
-			return round, nil, "", "", &ReroundCapError{PriorRevise: priorRevise, Cap: reroundCap}
+			return round, nil, "", ActiveRoundMeta{}, &ReroundCapError{PriorRevise: priorRevise, Cap: reroundCap}
 		}
 	}
 
@@ -386,7 +403,7 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 		`INSERT INTO review_decisions (task_id, round, decision, notes, stage_log_id, termination_rule, round_commit)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		id, round, decision, notes, head, meta.TerminationRule, meta.RoundCommit); err != nil {
-		return 0, nil, "", "", err
+		return 0, nil, "", ActiveRoundMeta{}, err
 	}
 
 	// Read AFTER the insert, so a close that declared a rule reports its own and
@@ -394,9 +411,9 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 	// is in force from here, not what this call happened to pass.
 	active, err := activeRoundMeta(ctx, tx, id)
 	if err != nil {
-		return 0, nil, "", "", err
+		return 0, nil, "", ActiveRoundMeta{}, err
 	}
-	return round, nil, proposal, active.EffectiveRule(), tx.Commit()
+	return round, nil, proposal, active, tx.Commit()
 }
 
 // activeRoundMeta is the task's ACTIVE round metadata: the newest NON-EMPTY

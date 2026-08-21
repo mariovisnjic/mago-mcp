@@ -55,11 +55,21 @@ type ReviewScope struct {
 	// That round is carried rather than inferred because the sticky read can reach
 	// back PAST the previous close, so "the current round minus one" is wrong on
 	// exactly the path the field exists to serve (finding 258).
-	TerminationRule       string `json:"termination_rule,omitempty"`
-	PriorRoundCommit      string `json:"prior_round_commit,omitempty"`
-	PriorRoundCommitRound int    `json:"prior_round_commit_round,omitempty"`
-	Declared              string `json:"declared"`
-	NameStatus            string `json:"name_status"`
+	TerminationRule string `json:"termination_rule,omitempty"`
+	// TerminationRuleRecorded says whether a review_close actually wrote
+	// TerminationRule, as opposed to it being the substituted default
+	// (RoundMeta.EffectiveRuleWithSource) — the fact terminationRuleForWire
+	// needs to pick the pointer-vs-full-echo branch, since content equality
+	// against DefaultTerminationRule misclassifies a caller who explicitly
+	// records that exact text (task 156 round 2). Rides the RecordScope reply
+	// ONLY, like RiskClass above and for the same reason: it is derived at the
+	// write from the task's closes, not a stored column, so ScopeLog and
+	// ScopeLogManifest never carry it.
+	TerminationRuleRecorded bool   `json:"-"`
+	PriorRoundCommit        string `json:"prior_round_commit,omitempty"`
+	PriorRoundCommitRound   int    `json:"prior_round_commit_round,omitempty"`
+	Declared                string `json:"declared"`
+	NameStatus              string `json:"name_status"`
 	// Delta / DeltaNameStatus are the verbatim round-delta declarations (the
 	// diff since the previous round), "" when none; Round is the round this
 	// scope was declared for (currentRound at the write). Round 1 has no
@@ -796,11 +806,13 @@ func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, 
 		return ReviewScope{}, err
 	}
 
+	effectiveRule, ruleRecorded := meta.EffectiveRuleWithSource()
 	sc := ReviewScope{
 		Class: class, Roster: roster, OptionalRoster: optionalRoster, Why: why, RosterWhy: rosterWhy,
-		RiskClass:        riskClass,
-		TerminationRule:  meta.EffectiveRule(),
-		PriorRoundCommit: meta.RoundCommit, PriorRoundCommitRound: meta.RoundCommitRound,
+		RiskClass:               riskClass,
+		TerminationRule:         effectiveRule,
+		TerminationRuleRecorded: ruleRecorded,
+		PriorRoundCommit:        meta.RoundCommit, PriorRoundCommitRound: meta.RoundCommitRound,
 		Declared: numstat, NameStatus: nameStatus,
 		Delta: deltaNumstat, DeltaNameStatus: deltaNameStatus,
 		Round: round, StageLogID: head,

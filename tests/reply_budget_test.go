@@ -506,7 +506,7 @@ func TestByteTrimDeadEndNamesTheBlockerAndTheTailIsReachable(t *testing.T) {
 					"assertions below prove nothing", count, total)
 			}
 			if _, _, present := nextCursor(t, env); present {
-				t.Errorf("the dead-end reply carries a structured next_cursor — skipping an undelivered row must "+
+				t.Errorf("the dead-end reply carries a structured next_cursor — skipping an undelivered row must " +
 					"stay a caller-ELECTED act (the pair belongs in the note), or the no-silent-skip invariant is gone")
 			}
 
@@ -615,7 +615,7 @@ func TestByteTrimDeadEndOnTheResolvedSetCountsTheResolution(t *testing.T) {
 			"every projection, or finding 71's premise is wrong", count, total)
 	}
 	if _, _, present := nextCursor(t, env); present {
-		t.Errorf("the dead-end reply carries a structured next_cursor — the skip must stay caller-elected on "+
+		t.Errorf("the dead-end reply carries a structured next_cursor — the skip must stay caller-elected on " +
 			"the resolved set too")
 	}
 
@@ -784,10 +784,12 @@ func TestByteTrimDeadEndCountsTheCorrections(t *testing.T) {
 // but business-precondition-blind args cannot reach the conditional big
 // sites (no-matrix needs a classed task with missing evidence; no-premortem
 // and the revise `next` need a full review round; deltaGuidance needs round
-// >= 2 with no delta declared) — those each get their OWN targeted test in
-// next_budget_test.go, exactly the two-shape pattern this file already uses
-// for the overall reply ceiling (one generic walk plus several targeted
-// scenario tests).
+// >= 2 with no delta declared) — those each get their OWN targeted test:
+// no-premortem, the revise `next`, and deltaGuidance in next_budget_test.go,
+// no-matrix in internal/tools/matrixspec_test.go
+// (TestNoMatrixRefusalPointsAtTheSharedMatrixSpec) — exactly the two-shape
+// pattern this file already uses for the overall reply ceiling (one generic
+// walk plus several targeted scenario tests).
 func TestEveryReplyNextIsBounded(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t)

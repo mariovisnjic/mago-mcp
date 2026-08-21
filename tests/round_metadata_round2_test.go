@@ -439,6 +439,70 @@ func TestActiveRuleCannotBreakTheRepoGuards(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// task 156, round 2 — an EXPLICITLY recorded rule byte-identical to the
+// default is misrouted to the pointer/unfenced branch
+// ---------------------------------------------------------------------------
+
+// TestExplicitlyRecordedDefaultTextIsFencedNotPointered pins task 156 round
+// 1's own refuter finding (consolidator-endorsed, review_close'd as revise):
+// terminationRuleForWire (internal/tools/termination_rule.go:26-31) and
+// review_close's fence branch (internal/tools/review_close.go's
+// `if activeRule == store.DefaultTerminationRule`) both decide "was a
+// termination_rule explicitly recorded?" by comparing the RESOLVED text
+// (RoundMeta.EffectiveRule()'s output) against store.DefaultTerminationRule
+// by content equality. That misclassifies a caller who explicitly records a
+// rule byte-identical to the default as "never recorded" — and this is not
+// hypothetical: review_scope's own tool description hands out the exact
+// default text verbatim (TestReviewScopeDescriptionCarriesTheDefaultTerminationRule),
+// specifically so a lead can copy and pin it.
+//
+// This copies the default text verbatim and records it as a termination_rule
+// on a revise close. Three surfaces must then all report it as a RECORDED
+// rule (fenced, in full) rather than the short unfenced pointer: the close's
+// own `next`, a subsequent review_scope, and a subsequent task_read. Today
+// all three take the pointer branch instead, because == cannot tell "the
+// caller explicitly chose these bytes" from "nothing was ever recorded".
+func TestExplicitlyRecordedDefaultTextIsFencedNotPointered(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t)
+	id := greenTask(t, cs, "explicit default-text rule")
+
+	// The caller pins the exact default text — byte for byte what
+	// review_scope's tool description hands out for exactly this purpose.
+	env := reviseClose(t, cs, id, "round 1 revise, explicit default text",
+		map[string]any{"termination_rule": store.DefaultTerminationRule})
+	next := nextOf(t, env, "review_close(revise)")
+
+	if got, fenced := fencedRule(next); !fenced {
+		t.Errorf("review_close(revise) next carries no FENCED rule when the caller explicitly recorded "+
+			"termination_rule equal to store.DefaultTerminationRule — it was misrouted to the short, "+
+			"unfenced pointer branch instead: %q\n"+
+			"terminationRuleForWire and review_close's fence branch both decide \"explicitly recorded?\" by "+
+			"comparing the resolved text against store.DefaultTerminationRule with ==, which cannot "+
+			"distinguish a caller-recorded rule that happens to read the same as the default from nothing "+
+			"having been recorded at all.", next)
+	} else if got != store.DefaultTerminationRule {
+		t.Errorf("the fenced rule does not carry the full recorded text.\n  want: %q\n  got:  %q", store.DefaultTerminationRule, got)
+	}
+
+	// A subsequent review_scope must report the full recorded text, not the
+	// short pointer — same bug, same == comparison, in terminationRuleForWire.
+	scope := scopeAt(t, cs, id, "3\t1\tinternal/store/review.go", nil)
+	if fromScope := ruleOf(t, scope, "review_scope after explicit default-text record"); fromScope != store.DefaultTerminationRule {
+		t.Errorf("review_scope reports termination_rule as %q (len %d), want the full recorded text (len %d) "+
+			"— an explicitly recorded rule that happens to be byte-identical to the default must still read "+
+			"back as RECORDED, not the short pointer", fromScope, len(fromScope), len(store.DefaultTerminationRule))
+	}
+
+	// And so must task_read, which resolves through the same terminationRuleForWire.
+	read := readAt(t, cs, id, "operative")
+	if fromRead := ruleOf(t, read, "task_read after explicit default-text record"); fromRead != store.DefaultTerminationRule {
+		t.Errorf("task_read reports termination_rule as %q (len %d), want the full recorded text (len %d)",
+			fromRead, len(fromRead), len(store.DefaultTerminationRule))
+	}
+}
+
+// ---------------------------------------------------------------------------
 // finding 258 — BOTH false clauses in the review_scope message
 // ---------------------------------------------------------------------------
 
