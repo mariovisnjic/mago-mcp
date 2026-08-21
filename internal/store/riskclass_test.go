@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -94,65 +95,211 @@ const matrixEvidence = noMatrixEvidence + `
 
 // --- The recognizer ------------------------------------------------------
 
-// TestMatrixRecognizerAcceptsHeadingsAndRejectsProse is the whole reason a bare
-// substring scan (`strings.Contains(lower(evidence), "matrix")`) was rejected in
-// design. Task 139's round-4 stage evidence (stage_log 530) contains the words
-// "closing the untested quadrant of the intent matrix" in a SENTENCE — so a
-// mention-test would have passed a task whose design carried no matrix section
-// at all, which is exactly the failure this gate exists to prevent. That case is
-// in the table verbatim and is the load-bearing row.
+// TestMatrixRecognizerAcceptsHeadingsAndRejectsProse pins the recognizer's
+// BOUNDARY, in both directions. Round 1 shipped a table that did not: all 11 of
+// its rows were run against three materially different regexes and every one
+// produced identical verdicts, so the table constrained nothing and findings 254
+// (fail-open) and 255 (fail-closed) both shipped green (finding 256).
 //
-// Two accepted shapes, because this repo's design evidence uses both: an ATX
-// heading whose text contains "matrix", and a label line ENDING in "matrix"
-// (optional trailing colon) — task 139 writes "CLASS SWEEP:", this seat's own
-// evidence writes "## Chosen approach". Case-insensitive, because picking one
-// case would be an arbitrary trap for half the authors.
+// Every row below is therefore labelled with the DIRECTION it constrains, and
+// every round-2 row is sourced verbatim from the round-1 finding text rather
+// than from any proposed regex — the pre-mortem caught a candidate table
+// silently dropping `INTERLEAVING MATRIX (3 x 2 x 2)` because the regex it was
+// written beside could not pass it. Tune the regex to the table, never the
+// table to the regex.
+//
+// The two directions, and why each is a real failure and not a preference:
+//
+//   - FAIL-OPEN (finding 254): a lead pastes the task's brief, a CLAUDE.md
+//     quote, or a test log into design evidence; the line happens to end on the
+//     word "matrix"; the gate passes and the green gate now reads as positive
+//     evidence that a matrix walk happened when none did. Measured on this
+//     lane's own artifact — the shipped recognizer accepts CLAUDE.md:81, a
+//     wrapped prose line inside the very convention paragraph that specifies the
+//     gate. The document specifying the gate passes the gate.
+//   - FAIL-CLOSED (finding 255): a lead writes a REAL, fully enumerated matrix
+//     under this repo's dominant label style and the gate refuses it. This
+//     change's own fixtures write `LABEL: content` for three of four ALL-CAPS
+//     labels, and the shipped docs lead with "a heading LINE containing the word
+//     matrix" before narrowing — so the refused shape is the documented one.
+//
+// A `limit` row records a DECISION about a case the recognizer tolerates rather
+// than a requirement it must meet. Flipping a limit row from accept to reject is
+// a TIGHTENING and welcome; the row exists so that the tolerance is a decision
+// somebody made, not an accident nobody noticed.
 func TestMatrixRecognizerAcceptsHeadingsAndRejectsProse(t *testing.T) {
 	cases := []struct {
-		name string
-		in   string
-		want bool
-		why  string
+		name  string
+		in    string
+		want  bool
+		limit bool // a tolerated residual, not a requirement — see above
+		why   string
 	}{
+		// ==== ROUND 1 — preserved verbatim, all 11 verdicts unchanged ====
 		// Accepted: honest section headings.
-		{"atx bare", "## State matrix\n| a | b |\n", true,
+		{"atx bare", "## State matrix\n| a | b |\n", true, false,
 			"the plainest markdown heading"},
-		{"atx descriptive", "### Winner-intent × loser-intent × shutdown-latch matrix\nrows\n", true,
+		{"atx descriptive", "### Winner-intent × loser-intent × shutdown-latch matrix\nrows\n", true, false,
 			"the heading task 139's matrix would actually have carried — a literal-only recognizer would refuse it"},
-		{"allcaps label with colon", "CLASS SWEEP: ...\n\nSTATE MATRIX:\nwinner x loser\n", true,
+		{"allcaps label with colon", "CLASS SWEEP: ...\n\nSTATE MATRIX:\nwinner x loser\n", true, false,
 			"task 139's own evidence style (stage_log 523) uses ALL-CAPS labels and no '#' at all"},
-		{"allcaps label bare", "INTERLEAVING MATRIX\nrows\n", true,
+		{"allcaps label bare", "INTERLEAVING MATRIX\nrows\n", true, false,
 			"the brief names state OR interleaving; the recognizer keys on the word, not the qualifier"},
-		{"crlf", "## State matrix\r\nrows\r\n", true,
+		{"crlf", "## State matrix\r\nrows\r\n", true, false,
 			"a Windows-pasted evidence blob must not be refused over a carriage return"},
-		{"indented atx", "  ## state matrix\n", true,
+		{"indented atx", "  ## state matrix\n", true, false,
 			"leading whitespace is not a reason to refuse"},
-		{"lowercase label", "state matrix:\n", true,
+		{"lowercase label", "state matrix:\n", true, false,
 			"case-insensitive, so neither convention is privileged"},
 
 		// Rejected: mentions, not sections.
 		{"task 139 round-4 prose verbatim",
 			"Also folded in (currently green, carried per the revise notes): a plain-Remove-loses-to-delete-winner " +
 				"nil assertion inside TestRemoveAndDeleteYieldsToWinnersDelete, closing the untested quadrant of the " +
-				"intent matrix.\n", false,
+				"intent matrix.\n", false, false,
 			"THE load-bearing row: this is stage_log 530 verbatim. A recognizer this satisfies gates nothing"},
 		{"mid-sentence mention",
-			"We considered the interleaving matrix but rejected it because the state space is small.\n", false,
+			"We considered the interleaving matrix but rejected it because the state space is small.\n", false, false,
 			"a mention inside a sentence is not a section"},
-		{"task 139 design evidence shape", noMatrixEvidence, false,
+		{"task 139 design evidence shape", noMatrixEvidence, false, false,
 			"the real, whole, matrix-less design evidence the gate must refuse"},
-		{"word inside another word", "The matrixes were considered elsewhere\n", false,
+		{"word inside another word", "The matrixes were considered elsewhere\n", false, false,
 			"\\b so a longer word never counts"},
-		{"empty", "", false,
+		{"empty", "", false, false,
 			"no evidence is no matrix"},
+
+		// ==== ROUND 2 — FAIL-CLOSED (finding 255): real matrices the gate refuses ====
+		// Every string here is quoted verbatim from finding 255's narrative, except
+		// the numbered one, which is quoted verbatim from the round-2 pre-mortem.
+		{"label content — the repo's dominant style",
+			"CLASS SWEEP: reviewed.\n\nSTATE MATRIX: winner-intent x loser-intent x shutdown-latch\n" +
+				"| winner | loser | latch | outcome |\n", true, false,
+			"finding 255's headline: a lead writes a REAL enumerated matrix under this exact label and the " +
+				"gate answers no-matrix. The two branches were asymmetric — ATX allowed trailing text, the " +
+				"label branch demanded the line END at the word — with nothing documenting the asymmetry"},
+		{"allcaps label with a parenthetical",
+			"INTERLEAVING MATRIX (3 x 2 x 2)\ncells follow\n", true, false,
+			"finding 255 verbatim. Naming the matrix's SHAPE after the word is the most natural thing a " +
+				"lead does, and it is the row the pre-mortem caught a candidate table silently dropping"},
+		{"title-case label qualified after the word",
+			"State matrix — winner x loser:\ncells\n", true, false,
+			"finding 255 verbatim — the colon is at the END of the qualification, not glued to the word"},
+		{"label leading with the word",
+			"Matrix of states:\ncells\n", true, false,
+			"finding 255 verbatim — 'matrix' need not be the last word of the label"},
+		{"allcaps label with a parenthetical and colon",
+			"MATRIX (all cells):\ncells\n", true, false,
+			"finding 255 verbatim"},
+		{"numbered label",
+			"CHOSEN APPROACH:\n1. State matrix: winner × loser\n2. the fix\n", true, false,
+			"pre-mortem Break 3 verbatim. The repo's own evidence style numbers its items " +
+				"(task 139's stage_log 523 writes 'CHOSEN APPROACH:' then '1.' then '2.')"},
+
+		// ==== ROUND 2 — FAIL-OPEN (finding 254): prose the gate must refuse ====
+		// Every string here is quoted verbatim from finding 254's narrative or from
+		// the round-2 pre-mortem's measured table.
+		{"CLAUDE.md:81 wrapped prose — the artifact that exposed the defect",
+			"  walked the whole matrix, every cell checked out immediately, so the matrix\n", false, false,
+			"finding 254's measured case, verbatim: a wrapped prose line inside the very convention " +
+				"paragraph this task adds. NOT the deliberate-defeat limit riskclass.go documents — this is " +
+				"ACCIDENTAL satisfaction by text pasted for unrelated reasons, the class that actually happens"},
+		{"quoted brief line",
+			"> the brief said: build the matrix\n", false, false,
+			"finding 254 names a quoted-brief line as passing; this is the pre-mortem's verbatim probe. " +
+				"Quoting the ask is ordinary practice when writing design evidence"},
+		{"evidence DENYING a matrix — bare",
+			"we never built a matrix\n", false, false,
+			"finding 254 verbatim. Evidence that says a matrix was NOT built must not satisfy a gate " +
+				"that exists to demand one — this is the sharpest form of the fail-open defect"},
+		{"evidence DENYING a matrix — under a label",
+			"ROOT CAUSE: nothing to do with a matrix\n", false, false,
+			"finding 254 verbatim"},
+		{"go test output line",
+			"--- FAIL: TestGate/rejects prose ending in matrix\n", false, false,
+			"finding 254 names a `go test` output line as passing; this is the pre-mortem's verbatim probe. " +
+				"Red/green evidence is pasted test output, so this text is one copy-paste away from any lane"},
+
+		// ==== ROUND 2 — DECISIONS, so they are choices rather than accidents ====
+		{"hash with no space is not a heading",
+			"#State matrix\ncells\n", false, false,
+			"CommonMark: an ATX heading requires whitespace after the '#' run, so this is a paragraph " +
+				"beginning with '#'. The shipped recognizer accepts it by writing `#{1,6}[ \\t]*` with a " +
+				"ZERO-width gap. Pinned as a deliberate tightening, not left to whichever way the regex fell"},
+		{"the old documented limit is now refused",
+			"- see the matrix\n", false, false,
+			"riskclass.go's ACCEPTED LIMIT paragraph names `- see the matrix` as tolerated. A bullet that " +
+				"POINTS at a matrix is not a matrix section, and the round-2 shape refuses it — so the " +
+				"paragraph is now wrong and must be rewritten. Pinned so the doc change is forced"},
+		{"all-caps shouting prose",
+			"THIS HAS NOTHING TO DO WITH A MATRIX\n", true, true,
+			"TOLERATED RESIDUAL, not a requirement. ALL-CAPS is the structural marker that separates " +
+				"`INTERLEAVING MATRIX` from `we never built a matrix`, and a lead who SHOUTS a denial in " +
+				"caps defeats it. Same class as the deliberate-defeat limit: nobody types this by accident, " +
+				"where a wrapped prose line is pasted by accident every day. Tightening this row later is " +
+				"an improvement — flip it and say so"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := HasMatrixSection(c.in); got != c.want {
-				t.Errorf("HasMatrixSection = %v, want %v — %s\ninput: %q", got, c.want, c.why, c.in)
+			got := HasMatrixSection(c.in)
+			if got == c.want {
+				return
 			}
+			direction := "FAIL-OPEN (finding 254): prose satisfies the gate"
+			if c.want {
+				direction = "FAIL-CLOSED (finding 255): a real matrix section is refused"
+			}
+			note := ""
+			if c.limit {
+				note = "\nNOTE: this is a `limit` row — a tolerated residual. If the recognizer now REFUSES " +
+					"it, that is a tightening, not a regression: flip the row to want=false, drop the limit " +
+					"flag, and record the improvement."
+			}
+			t.Errorf("HasMatrixSection = %v, want %v — %s\nwhy: %s\ninput: %q%s",
+				got, c.want, direction, c.why, c.in, note)
 		})
 	}
+}
+
+// TestWholeLaneClaudeMdIsNotAMatrixSection is finding 254's measured case as a
+// whole-artifact assertion rather than a single quoted line: CLAUDE.md is the
+// document that SPECIFIES this gate, it is the most likely thing a lead pastes
+// into design evidence as context, and under the shipped recognizer it PASSES
+// the gate.
+//
+// A whole-file row belongs here rather than in the table above because the
+// defect is not any one line — it is that a long ordinary document reliably
+// contains SOME line ending on the word, and a single quoted line can be dodged
+// by a fix that special-cases it while the document still passes. The pre-mortem
+// demonstrated exactly that: a candidate regex cleared CLAUDE.md:81 by a length
+// bound and newly matched CLAUDE.md:70 and :72 instead, so the file as a whole
+// still satisfied the gate while the quoted-line row went green.
+//
+// On failure it names every offending line, because "the file matches" is not
+// actionable and "line 70 matches, here it is" is.
+func TestWholeLaneClaudeMdIsNotAMatrixSection(t *testing.T) {
+	// go test runs with CWD = the package dir, so the repo root is two up.
+	const path = "../../CLAUDE.md"
+	body, err := os.ReadFile(path)
+	if err != nil {
+		// A hard failure, never a skip: a guard that quietly disappears when the
+		// file moves is the guard not being there at all.
+		t.Fatalf("read %s: %v — this test's whole subject is the lane's own CLAUDE.md; "+
+			"if the path changed, fix the path, do not drop the assertion", path, err)
+	}
+	if !HasMatrixSection(string(body)) {
+		return
+	}
+	var offending []string
+	for i, line := range strings.Split(string(body), "\n") {
+		if HasMatrixSection(line) {
+			offending = append(offending, fmt.Sprintf("  %s:%d  %q", path, i+1, line))
+		}
+	}
+	t.Errorf("HasMatrixSection(<whole %s>) = true — the document that SPECIFIES this gate PASSES it "+
+		"(finding 254). Any lead who pastes the convention text into design evidence as context clears "+
+		"the gate with no matrix enumerated anywhere, and the green gate then reads as positive evidence "+
+		"that the walk happened.\n%d offending line(s):\n%s",
+		path, len(offending), strings.Join(offending, "\n"))
 }
 
 // TestRequiresMatrixCoversExactlyConcurrentAndDestructive pins which classes owe
@@ -406,6 +553,52 @@ func TestDesignAdvanceAcceptedWithMatrixSection(t *testing.T) {
 			task, err := st.AdvanceStage(ctx, 1, "design", matrixEvidence)
 			if err != nil {
 				t.Fatalf("advance to design WITH a matrix section: %v", err)
+			}
+			if task.Stage != "design" {
+				t.Errorf("stage = %q, want design", task.Stage)
+			}
+		})
+	}
+}
+
+// labelMatrixEvidence is the SAME design evidence as matrixEvidence, carrying a
+// matrix under this repo's ALL-CAPS `LABEL: content` style instead of an ATX
+// heading. Finding 255's second half: both round-1 gate-level accept fixtures
+// used the ATX shape only, so the label branch's accept path was never exercised
+// end to end and could be broken without any gate-level test noticing.
+//
+// This is ADDED beside the ATX fixture, never swapped for it — the pre-mortem
+// flagged the swap explicitly, because switching would trade one uncovered
+// branch for the other and leave the suite exactly as blind as it was.
+const labelMatrixEvidence = noMatrixEvidence + `
+
+STATE MATRIX: winner-intent x loser-intent x shutdown-latch
+
+| winner | loser  | latch   | outcome                               |
+|--------|--------|---------|---------------------------------------|
+| delete | delete | open    | loser yields nil                      |
+| delete | plain  | open    | loser yields nil                      |
+| plain  | delete | open    | loser errors "files were not deleted" |
+| delete | delete | latched | fresh delete refused, mark handed back|`
+
+// TestDesignAdvanceAcceptedWithLabelContentMatrixSection is finding 255 at the
+// GATE, not just at the recognizer: a lead classes a task concurrent, writes a
+// real fully-enumerated matrix in the repo's dominant label style, and
+// task_advance answers no-matrix — refusing evidence that contains exactly the
+// artifact the gate exists to demand.
+//
+// Both gating classes, because the refusal is per-class and a half-fix that
+// covered only `concurrent` would still block every destructive task.
+func TestDesignAdvanceAcceptedWithLabelContentMatrixSection(t *testing.T) {
+	for _, class := range []string{"concurrent", "destructive"} {
+		t.Run(class, func(t *testing.T) {
+			st, ctx := classedTask(t, class)
+			task, err := st.AdvanceStage(ctx, 1, "design", labelMatrixEvidence)
+			if err != nil {
+				t.Fatalf("advance to design with a LABEL: content matrix section: %v — this is the repo's "+
+					"OWN dominant evidence style (finding 255), and the shipped docs lead with \"a heading "+
+					"LINE containing the word matrix\" before narrowing, so the refused shape is the "+
+					"documented one", err)
 			}
 			if task.Stage != "design" {
 				t.Errorf("stage = %q, want design", task.Stage)

@@ -66,20 +66,31 @@ always-visible home for the lane link; chat replies stay the fallback.
   `destructive` | `pure`, unset by default), set at `task_create` or
   `task_update` and shown by `task_read` / `task_list`. For a `concurrent` or
   `destructive` task the server REFUSES `task_advance(to_stage=design)`
-  (`no-matrix`) until the evidence carries a state/interleaving-MATRIX section
-  — recognized dumbly as a heading LINE containing the word "matrix": an ATX
-  heading (`## State matrix`, `### winner × loser × shutdown-latch matrix`) or
-  a label line ending in `matrix` / `MATRIX:`, case-insensitive. A mention
-  inside a sentence does not count — that is the whole point of the line
-  anchors — and the server checks only that the heading is THERE: enumerating
-  the cells is the lead's job, the same way every other gate here records
-  shape and never judges content. Only the DESIGN advance is gated; red/green
+  (`no-matrix`) until the evidence opens one with a heading LINE, in any of
+  three dumb, documented shapes — each gated by a STRUCTURAL marker rather
+  than a length bound:
+  (a) a markdown heading whose text contains the word, `## State matrix` or
+  `### winner × loser × shutdown-latch matrix` (the space after the `#`s is
+  required — CommonMark, so `#State matrix` is a paragraph);
+  (b) a `LABEL: content` line with the word before the FIRST colon,
+  `STATE MATRIX: winner × loser × latch`, `Matrix of states:`,
+  `MATRIX (all cells):`;
+  (c) a bare ALL-CAPS label ending the line, `INTERLEAVING MATRIX` or
+  `INTERLEAVING MATRIX (3 x 2 x 2)`.
+  A leading `-` / `*` / `1.` list marker is fine; (a) and (b) are
+  case-insensitive, (c) is not, its capitals being the whole discriminator.
+  Ordinary prose does not count: the line has to be SHAPED like a heading or
+  a label, so sentence punctuation, or more than a few words around the word,
+  rules it out. What the server checks is that such a line is THERE —
+  enumerating the cells is the lead's job, the same way every other gate here
+  records shape and never judges content, and a deliberately label-shaped
+  sentence would satisfy it. Only the DESIGN advance is gated; red/green
   evidence is test output and owes no matrix. Task 139 is why: it was both
   classes, its design evidence never says "matrix", and rounds 2-5 were each
   ONE MISSED CELL of the same winner-intent × loser-intent × shutdown-latch
   matrix (findings 221, 222, 223, 224) — when round 5's validity seat finally
-  walked the whole matrix, every cell checked out immediately, so the matrix
-  was cheap and only its ABSENCE was expensive. `pure` and unset gate nothing,
+  walked every cell, each one checked out immediately, so the enumeration was
+  cheap and only its ABSENCE was expensive. `pure` and unset gate nothing,
   which makes classifying opt-in; `pure` is still worth setting, because it
   records that the question was asked and answered rather than never raised. A
   mis-classification is never a dead end — `task_update(risk_class="pure")`,

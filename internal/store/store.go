@@ -973,8 +973,10 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 	// whole thing every cell checked out immediately.
 	//
 	// Presence only, never content: the server records and gates on SHAPE, and
-	// enumerating the cells is the lead's job. See HasMatrixSection for the two
-	// accepted heading shapes and for why a bare mention does not count.
+	// enumerating the cells is the lead's job. See HasMatrixSection for the THREE
+	// accepted shapes (ATX heading / "LABEL: content" / bare ALL-CAPS label), each
+	// gated by a structural marker rather than a length bound, and for what the
+	// recognizer still tolerates.
 	//
 	// AFTER the transition check, so a stage skip is still reported as a stage
 	// skip rather than sending the caller to fix the wrong thing. `to == "design"`

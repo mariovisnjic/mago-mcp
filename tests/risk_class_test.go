@@ -291,6 +291,63 @@ func TestAllCapsMatrixLabelSatisfiesTheGate(t *testing.T) {
 	}
 }
 
+// TestLabelContentMatrixSectionSatisfiesTheGate is finding 255 at the tool
+// surface. Round 1's gate-level accept fixtures were ATX (matrixDesign here,
+// matrixEvidence in the store tests), and the one label fixture above writes a
+// BARE `STATE MATRIX:` with the cells on the NEXT line — which is the single
+// label shape the shipped recognizer happens to accept. The shape a lead
+// actually writes, `LABEL: content` on one line, was never exercised end to end.
+//
+// ADDED beside the ATX fixture, never swapped for it: the pre-mortem flagged the
+// swap, because switching trades one uncovered branch for the other and leaves
+// the suite exactly as blind as it was.
+func TestLabelContentMatrixSectionSatisfiesTheGate(t *testing.T) {
+	cs := newTestClient(t)
+	createClassed(t, cs, "label style", "concurrent")
+	startLane(t, cs, 1)
+
+	evidence := noMatrixDesign + "\n\nSTATE MATRIX: winner-intent × loser-intent × shutdown-latch\n" +
+		"| winner | loser  | latch   | outcome          |\n" +
+		"|--------|--------|---------|------------------|\n" +
+		"| delete | delete | open    | loser yields nil |\n"
+	env := callEnvelope(t, cs, "task_advance", map[string]any{
+		"task_id": 1, "to_stage": "design", "evidence": evidence})
+	if env["ok"] != true {
+		t.Fatalf("a `STATE MATRIX: <cells>` label was refused: %v — finding 255. This evidence carries a "+
+			"REAL, fully enumerated matrix in the repo's dominant style and the gate answers no-matrix; "+
+			"the shipped tool descriptions lead with \"a heading LINE containing the word matrix\", so the "+
+			"refused shape is the documented one", env)
+	}
+}
+
+// TestQuotedConventionTextDoesNotSatisfyTheGate is finding 254 at the tool
+// surface, in the shape it actually occurs: a lead on a concurrent task pastes
+// the CLAUDE.md convention text into design evidence as context — ordinary
+// practice here — and the gate passes with no matrix enumerated anywhere. The
+// quoted line is CLAUDE.md:81 verbatim, and the denial is finding 254's own
+// example; neither is a matrix.
+//
+// Worse than a silent pass: the green gate then reads as positive evidence that
+// the matrix walk happened, which is the one claim it exists to make.
+func TestQuotedConventionTextDoesNotSatisfyTheGate(t *testing.T) {
+	cs := newTestClient(t)
+	createClassed(t, cs, "pastes the convention", "concurrent")
+	startLane(t, cs, 1)
+
+	evidence := noMatrixDesign + "\n\nContext, quoted from CLAUDE.md's risk-class convention:\n" +
+		"  walked the whole matrix, every cell checked out immediately, so the matrix\n" +
+		"  was cheap and only its ABSENCE was expensive.\n\n" +
+		"ROOT CAUSE: nothing to do with a matrix\n"
+	env := callEnvelope(t, cs, "task_advance", map[string]any{
+		"task_id": 1, "to_stage": "design", "evidence": evidence})
+	if env["ok"] != false || env["reason"] != "no-matrix" {
+		t.Fatalf("pasted CLAUDE.md convention text satisfied the gate: %v — finding 254. Nothing here is a "+
+			"matrix: one line is the convention paragraph that SPECIFIES the gate (CLAUDE.md:81) and "+
+			"another explicitly DENIES one. A gate that passes on evidence denying a matrix gates nothing, "+
+			"and its green then reads as proof the walk happened", env)
+	}
+}
+
 // TestPassingMentionDoesNotSatisfyTheGate is the whole reason a bare substring
 // scan was rejected in design, asserted through the real surface. The evidence
 // below is task 139's round-4 stage evidence verbatim (stage_log 530) — it

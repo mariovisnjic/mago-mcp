@@ -51,10 +51,15 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 				"state/interleaving-MATRIX section: enumerate the interacting states as cells, before any code "+
 				"exists. Task 139 shipped a design with no matrix and then spent four review rounds on cells "+
 				"nobody had listed — and when a checker finally walked the whole matrix, every cell checked out "+
-				"at once. Add a heading LINE containing the word \"matrix\" — an ATX heading (\"## State "+
-				"matrix\", \"### winner × loser × shutdown-latch matrix\") or a label line ending in "+
-				"\"matrix\"/\"MATRIX:\" — then task_advance again. A mention inside a sentence does not count. "+
-				"The server checks only that the heading is THERE; enumerating the cells is yours. "+
+				"at once. Open the section with a heading LINE, in any of three shapes: a markdown heading "+
+				"whose text contains \"matrix\" (\"## State matrix\", \"### winner × loser × shutdown-latch "+
+				"matrix\" — the space after the #s is required); a \"LABEL: content\" line with \"matrix\" "+
+				"before the first colon (\"STATE MATRIX: winner × loser × latch\", \"Matrix of states:\", "+
+				"\"MATRIX (all cells):\"); or a bare ALL-CAPS label ending the line (\"INTERLEAVING MATRIX\", "+
+				"\"INTERLEAVING MATRIX (3 x 2 x 2)\"). A leading -/*/1. list marker is fine. Then task_advance "+
+				"again. Ordinary prose does not count: the line has to be SHAPED like a heading or a label, so "+
+				"sentence punctuation, or more than a few words around the word, rules it out. The server checks "+
+				"only that such a line is THERE — enumerating the cells is yours. "+
 				"If the classification was wrong: task_update(task_id=N, risk_class=\"pure\") records that the "+
 				"question was asked and answered, and risk_class=\"\" clears it altogether.",
 			err.Error()))

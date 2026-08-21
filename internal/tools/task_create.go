@@ -16,7 +16,7 @@ type taskCreateInput struct {
 	Brief     string `json:"brief,omitempty" jsonschema:"the initial ask or ticket text (e.g. the Jira description) — the coverage checker reviews the implementation against this at close"`
 	Name      string `json:"name,omitempty" jsonschema:"optional short obvious name (slug) for the task — derived from the subject when omitted; normalized to lowercase-hyphen either way"`
 	Repo      string `json:"repo,omitempty" jsonschema:"optional absolute path to the target git repository — stored so /tasks shows the task's project even while it is still pending (before a lane exists); omit for none"`
-	RiskClass string `json:"risk_class,omitempty" jsonschema:"optional risk class: concurrent | destructive | pure. concurrent or destructive makes task_advance(to_stage='design') REQUIRE a state/interleaving-matrix section in the evidence — a heading line containing the word 'matrix'. pure records that the question was asked and answered; omit for unset. Both gate nothing"`
+	RiskClass string `json:"risk_class,omitempty" jsonschema:"optional risk class: concurrent | destructive | pure. concurrent or destructive makes task_advance(to_stage='design') REQUIRE a state/interleaving-matrix section in the evidence, opened by a heading LINE in one of three shapes: a markdown heading whose text contains 'matrix' ('## State matrix'); a 'LABEL: content' line with 'matrix' before the first colon ('STATE MATRIX: winner x loser x latch'); or a bare ALL-CAPS label ending the line ('INTERLEAVING MATRIX (3 x 2 x 2)'). Ordinary prose does not count. pure records that the question was asked and answered; omit for unset. pure and unset gate nothing"`
 }
 
 // cleanRiskClassArg validates a caller-supplied risk class. Shared by task_create
@@ -39,10 +39,22 @@ func cleanRiskClassArg(raw string) (riskClass string, ok bool) {
 // riskClassRefusal is the shared refusal for an unknown risk class: it NAMES the
 // legal values, which is the whole reason the Go mirror exists in front of the
 // column CHECK (store.go's ValidStatuses comment).
-func riskClassRefusal(raw string) reply.Envelope {
+//
+// ENTRY-POINT-AWARE, because "omit it" means two different things and a single
+// wording is wrong at one of the two tools: at task_create an omitted field
+// leaves the task UNSET, while at task_update it leaves the existing class
+// UNCHANGED — so a caller told to "omit it for unset" at task_update would be
+// told to do the one thing that cannot unset anything. `tool` is the caller's own
+// name, so the hint speaks about the call actually being made.
+func riskClassRefusal(tool, raw string) reply.Envelope {
+	clear := "omit it to leave this task unclassified"
+	if tool == "task_update" {
+		clear = "pass risk_class=\"\" to CLEAR the class — omitting the field leaves whatever is already there unchanged"
+	}
 	return reply.Fail(
 		"invalid-argument",
-		"use one of: "+strings.Join(store.ValidRiskClasses, ", ")+" — or omit it for unset (pure and unset gate nothing; concurrent and destructive require a matrix section at the design advance)",
+		"use one of: "+strings.Join(store.ValidRiskClasses, ", ")+" — or "+clear+
+			". pure and unset gate nothing; concurrent and destructive require a matrix section in the design evidence",
 		"unknown risk class: "+truncEcho(strings.TrimSpace(raw)),
 	)
 }
@@ -79,7 +91,7 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	// every task carried before this field existed and what gates nothing.
 	riskClass, ok := cleanRiskClassArg(in.RiskClass)
 	if !ok {
-		return reply.Emit(riskClassRefusal(in.RiskClass))
+		return reply.Emit(riskClassRefusal("task_create", in.RiskClass))
 	}
 
 	task, err := h.store.CreateTask(ctx, subject, brief, name, repo, riskClass)
