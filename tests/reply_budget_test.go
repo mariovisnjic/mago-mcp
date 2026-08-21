@@ -25,6 +25,32 @@ import (
 // constant would relax these assertions in the same stroke and stay green.
 const maxReplyBytes = tools.MaxReplyBytes
 
+// maxNextBytes is task 156's declared per-reply budget for STATIC `next`
+// guidance text (AC1) — the exported contract itself, mirroring
+// maxReplyBytes's own pattern above. tools.MaxNextBytes does not exist yet
+// (production is still at the `design` stage) — this reference is
+// deliberately RED, the whole `tests` package failing to build, until the
+// green stage adds it. See TestEveryReplyNextIsBounded below.
+const maxNextBytes = tools.MaxNextBytes
+
+// reviewCloseReviseNextBudget is task 156 AC1's ONE documented allow-list
+// entry: review_close's revise-decision `next` is the sole reply the next
+// round's reader is guaranteed to see (review_close.go's own long-standing
+// design comment), and bundles four independently-pinned instructions (the
+// pre-mortem gate, the required-findings pointer, the commit-binding
+// reminder, and the severity-floor state) that existing tests
+// (tests/premortem_test.go, tests/findings_test.go,
+// tests/round_metadata_round2_test.go) each require independently — so it
+// cannot land under the flat maxNextBytes budget without dropping one of
+// them. It is measured against instructionRegion(next) — the SERVER's own
+// prose, up to the first `«` fence marker — never the raw string: a
+// caller-recorded termination_rule is caller DATA, already bounded
+// separately at write time by maxTerminationRuleBytes (2048), and AC3
+// requires it echo in full, which is irreconcilable with any small
+// static-prose budget by design. See
+// TestReviewCloseReviseNextStaticProseUnderBudget in next_budget_test.go.
+const reviewCloseReviseNextBudget = 850
+
 // callRaw calls a tool and returns the raw result — no envelope decoding, so
 // it can measure replies that are not envelopes at all (the pre-handler
 // validation error is plain text).
@@ -740,5 +766,58 @@ func TestByteTrimDeadEndCountsTheCorrections(t *testing.T) {
 	if got := int64(num(t, rows[0], "id")); got != tailID {
 		t.Errorf("the skip's first row is id %d, want the tail row %d — the pair must land exactly past the "+
 			"named row, no further", got, tailID)
+	}
+}
+
+// TestEveryReplyNextIsBounded is task 156's registry-walking guard (AC1),
+// mirroring TestEveryReplyLeavingTheServerIsBounded's shape and reusing its
+// helpers (composeWalkArgs, advertised, toolSchema, envelopeOf) rather than
+// reinventing them: for EVERY advertised tool it makes one schema-valid
+// HAPPY-PATH call (every free string a short, legal filler — not the 70 KB
+// stress value the sibling test uses, since that test's job is the OVERALL
+// 32 KB reply ceiling, a different concern from this one) and asserts the
+// decoded envelope's `next` field does not exceed maxNextBytes. A tool with
+// no declared properties (ping) is skipped — it answers plain "pong" text,
+// not a decodable envelope, so there is no `next` to bound.
+//
+// This is deliberately the GENERIC half only: composeWalkArgs's schema-valid
+// but business-precondition-blind args cannot reach the conditional big
+// sites (no-matrix needs a classed task with missing evidence; no-premortem
+// and the revise `next` need a full review round; deltaGuidance needs round
+// >= 2 with no delta declared) — those each get their OWN targeted test in
+// next_budget_test.go, exactly the two-shape pattern this file already uses
+// for the overall reply ceiling (one generic walk plus several targeted
+// scenario tests).
+func TestEveryReplyNextIsBounded(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "next-budget walk", "brief": "the ask."})
+	small := "x"
+
+	toolsMap := advertised(t, cs)
+	names := make([]string, 0, len(toolsMap))
+	for name := range toolsMap {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		schema := toolSchema(t, toolsMap[name])
+		props, _ := schema["properties"].(map[string]any)
+		if len(props) == 0 {
+			continue // e.g. ping — no envelope, no `next` to bound
+		}
+
+		args, _ := composeWalkArgs(schema, small, false)
+		res := callRaw(t, cs, name, args)
+		if res.IsError {
+			continue // a pre-handler refusal here is TestEveryReplyLeavingTheServerIsBounded's concern, not this one
+		}
+		env := envelopeOf(t, res)
+		next, _ := env["next"].(string)
+		if n := len(next); n > maxNextBytes {
+			t.Errorf("%s: happy-path next is %d bytes, over the %d-byte budget (task 156, AC1): %q",
+				name, n, maxNextBytes, next)
+		}
 	}
 }

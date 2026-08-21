@@ -60,6 +60,20 @@ func tooLong(s string) bool { return len(s) > maxTextBytes }
 // in reply because Emit needs it and tools imports reply, not the reverse.
 const MaxReplyBytes = reply.MaxReplyBytes
 
+// MaxNextBytes is task 156's per-reply budget for STATIC `next` guidance text
+// (AC1) — the wording the SERVER composes, not caller-supplied data echoed
+// back (a recorded termination_rule, a finding's title, both bounded
+// separately). Static guidance is read by a model routing on it every call,
+// so the rationale behind a rule belongs in the tool's OWN description (paid
+// once per session — an MCP client fetches tools/list once) or in
+// docs/rationale.md (the incident history), never restated in full on every
+// reply that has to mention it. reviewCloseReviseNextBudget
+// (tests/reply_budget_test.go) is the one documented exception: review_close's
+// revise `next` is the one reply the next round's reader is guaranteed to
+// see, and bundles several independently-pinned instructions that cannot all
+// fit this flat budget at once.
+const MaxNextBytes = 400
+
 // maxEchoBytes caps how much of a REJECTED argument a refusal repeats back. A
 // refusal exists to name the legal values; the caller already holds its own copy
 // of what it sent, and echoing it whole made a 70 KB `status` into a 71,841-byte
@@ -361,8 +375,10 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	}, h.driftCheck)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "review_scope",
-		Description: "Declare the lane diff's shape (verbatim `git diff --numstat --no-renames` output; optionally the matching `git diff --name-status --no-renames` as name_status) and get back the derived checker roster for the round: docs-only → coverage; small code diff → security + validity + refuter; additions-only code diff proven by name_status → validity + coverage + refuter (leaf); else all four. The refuter — the adversarial red-team seat — joins every roster containing a code seat; a docs-only round has no code to refute. Recorded at the current stage head; no declaration means the full roster. The reply also carries termination_rule — the severity floor the round's consolidator judges new findings against, as recorded by a previous review_close or a default until one is — and, on round >= 2 when a prior close recorded a round_commit and no delta_numstat was passed, an `issues` entry naming that hash and the git command that produces the round delta (guidance, not a refusal).",
+		Name: "review_scope",
+		Description: "Declare the lane diff's shape (verbatim `git diff --numstat --no-renames` output; optionally the matching `git diff --name-status --no-renames` as name_status) and get back the derived checker roster for the round: docs-only → coverage; small code diff → security + validity + refuter; additions-only code diff proven by name_status → validity + coverage + refuter (leaf); else all four. The refuter — the adversarial red-team seat — joins every roster containing a code seat; a docs-only round has no code to refute. Recorded at the current stage head; no declaration means the full roster. " +
+			"The reply also carries termination_rule — the severity floor the round's consolidator judges new findings against: a previously recorded review_close(termination_rule=...) comes back verbatim; when none was ever recorded, the reply carries a short pointer back to THIS paragraph instead of repeating the default on every call — the default floor in full is: " + store.DefaultTerminationRule + " " +
+			"On round >= 2, when a prior close recorded a round_commit and no delta_numstat was passed, the reply also carries an `issues` entry naming that hash and the git command that produces the round delta (guidance, not a refusal); see delta_numstat's and delta_name_status's own parameter descriptions for what to paste.",
 	}, h.reviewScope)
 
 	mcp.AddTool(server, &mcp.Tool{

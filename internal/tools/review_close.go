@@ -173,51 +173,39 @@ func (h *handlers) reviewClose(ctx context.Context, _ *mcp.CallToolRequest, in r
 		//
 		// The pre-mortem leads, because it is now the ENFORCED next step: the
 		// green→red advance below is refused until one lands at this head, and this
-		// reply is where the closer learns that before hitting the refusal.
-		next = fmt.Sprintf("FIRST, before implementing: sketch the fix you intend (ten lines of pseudocode is "+
-			"enough) and have one adversarial seat attack the SKETCH, then record both with "+
-			"premortem_record(task_id=%d) — task_advance green→red is refused until it lands, and a 'fail' "+
-			"verdict blocks nothing (changing the fix before writing code is the whole saving). Then make the "+
-			"changes (task_advance green→red for a new TDD cycle if code changes) and "+
-			"run a fresh review round — the items still open and marked required on this task are at "+
-			"finding_list(task_id=%d, required=true), which spans every round they were raised in: that query "+
-			"has no round filter", in.TaskID, in.TaskID)
+		// reply is where the closer learns that before hitting the refusal. Kept
+		// terse (task 156): the WHY of each piece — what a pre-mortem is, why the
+		// finding_list call is not round-scoped, why the commit binds to state —
+		// lives in premortem_record's and review_scope's own tool descriptions and
+		// in docs/rationale.md, not restated here on every revise close.
+		next = fmt.Sprintf("sketch the fix, have an adversarial seat attack it, and record both with "+
+			"premortem_record(task_id=%d) — task_advance green→red is refused until it lands. Then implement "+
+			"and run a fresh review round; items still open and required are at "+
+			"finding_list(task_id=%d, required=true).", in.TaskID, in.TaskID)
 
-		// Two more things the next round's reader needs, and this is the reply it
-		// is guaranteed to see (same reason as the pointer above).
-		//
-		// The commit clause is bound to STATE, not to a DEADLINE, and that is
-		// finding 257's correction. The round-1 wording — "pass that hash when you
-		// close the NEXT review round" — has a second reading in which the lead
-		// commits whatever exists later and hands it to a round that never reviewed
-		// it, and a lead following it left round 2 with no boundary at all. What
-		// makes a hash worth recording is that it captures the code the SEATS READ;
-		// one captured after the fix lands would make the following delta silently
-		// omit work. review_consolidate carries the actionable form of this (it runs
-		// before the decision row exists, so a lead can still act); here it is the
-		// standing rule.
-		//
-		// It no longer claims review_scope derives the delta. It does not: mago is
-		// git-blind, so the LEAD runs git and pastes the result, and review_scope
-		// only ever reads what it is handed.
-		//
-		// The FLOOR is the one CloseReview resolved after the write, not the value
-		// this call passed: a close that omitted the rule inherits the one already
-		// on record, and stating what this call sent would report an empty floor on
-		// exactly the close that is relying on the sticky one.
-		//
-		// The wording names no round NUMBER and avoids "this/that round":
+		// The commit clause is bound to STATE, not to a DEADLINE (finding 257's
+		// correction — the round-1 wording read as a deadline and left round 2 with
+		// no boundary at all). "reviewed" ties the hash to the code the seats just
+		// read; the wording names no round NUMBER and avoids "this/that round":
 		// tests/findings_test.go's TestReviseCloseDescribesTheQueryItActuallyNames
 		// scans this reply for a round-scoping claim, because the finding_list
 		// pointer above is NOT round-scoped and must never read as if it were.
-		// Prose appended to a shared `next` inherits its guards — which is what
-		// caught the first draft of this sentence.
-		next += ". The commit that captures the code these seats just reviewed is the boundary the " +
-			"following panel diffs against — make it before you close a round and record it with " +
-			"review_close(round_commit=...) on that same call, because the close is once per round and a " +
-			"hash made afterwards has no row left to land on. You run git and paste the delta; mago is " +
-			"blind to it. The severity floor now in force: " +
-			ruleFenceOpen + activeRule + ruleFenceClose
+		next += " Commit the code these seats reviewed before closing, and record it with " +
+			"review_close(round_commit=...) — the close is once per round, so a hash made afterward has " +
+			"nowhere to land."
+
+		// The severity floor, task 156's default-vs-recorded distinction: the
+		// untouched default is a short UNFENCED pointer (it is a real server claim,
+		// not caller data, so the repo's scanning guards must see it rather than
+		// skip past it), and a caller-recorded rule stays fenced and full, per AC3.
+		// activeRule is the one CloseReview resolved after the write, not the value
+		// this call passed — sticky, so an omitting close still reports the rule
+		// already on record.
+		if activeRule == store.DefaultTerminationRule {
+			next += " Severity floor: " + terminationRulePointer
+		} else {
+			next += " Severity floor now in force: " + ruleFenceOpen + activeRule + ruleFenceClose
+		}
 	}
 	env := reply.OK(next, reply.Envelope{
 		"task_id":  in.TaskID,

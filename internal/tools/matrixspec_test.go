@@ -125,12 +125,27 @@ func classedTaskWithLane(t *testing.T) (*handlers, context.Context) {
 	return &handlers{store: st}, ctx
 }
 
-// TestNoMatrixRefusalUsesTheSharedMatrixSpec is AC2's third full-substitution
-// site: the no-matrix refusal (task_advance.go:49-69 today, currently its own
-// 1,620-byte hand-written restatement) must draw from the same constant as
-// the descriptions above, so the text a caller sees on REFUSAL can never
-// independently drift from what the descriptions advertised up front (AC4).
-func TestNoMatrixRefusalUsesTheSharedMatrixSpec(t *testing.T) {
+// TestNoMatrixRefusalPointsAtTheSharedMatrixSpec is task 156 (AC1/AC2)'s
+// SURGICAL replacement of the old TestNoMatrixRefusalUsesTheSharedMatrixSpec,
+// which required the no-matrix refusal's `next` to CONTAIN matrixRecognizerSpec
+// verbatim — task 155's fix for the pre-task-155 world, where task_advance's
+// own description did NOT yet carry the spec in full. It does now
+// (TestTaskAdvanceDescriptionUsesTheSharedMatrixSpec above, unchanged by this
+// task), so repeating all ~772 bytes of it again on every refusal is exactly
+// the "static next guidance" waste task 156 measures: the description is
+// paid once per session (an MCP client fetches tools/list once), the
+// refusal fires potentially many times.
+//
+// The anti-drift guarantee the old test encoded does NOT weaken: it was
+// never really about the REFUSAL restating the spec — it was about there
+// being exactly ONE spelling of the spec anywhere a caller can read it. That
+// guarantee now lives entirely in the description-pinning tests above
+// (TestTaskCreateDescriptionUsesTheSharedMatrixSpec,
+// TestTaskAdvanceDescriptionUsesTheSharedMatrixSpec), which are the actual
+// single source of truth and are untouched by this change. A refusal that
+// merely POINTS at the description cannot drift from it the way a
+// restatement could — there is nothing left to restate.
+func TestNoMatrixRefusalPointsAtTheSharedMatrixSpec(t *testing.T) {
 	h, ctx := classedTaskWithLane(t)
 	res, _, err := h.taskAdvance(ctx, nil, taskAdvanceInput{
 		TaskID: 1, ToStage: "design", Evidence: "ROOT CAUSE: no matrix section anywhere in this evidence.",
@@ -143,9 +158,19 @@ func TestNoMatrixRefusalUsesTheSharedMatrixSpec(t *testing.T) {
 		t.Fatalf("reason = %v, want no-matrix: %v", env["reason"], env)
 	}
 	next, _ := env["next"].(string)
-	if !strings.Contains(next, matrixRecognizerSpec) {
-		t.Errorf("the no-matrix refusal's `next` does not contain matrixRecognizerSpec verbatim — "+
-			"it must be substituted, not restated\ngot: %s", next)
+	if strings.Contains(next, matrixRecognizerSpec) {
+		t.Errorf("the no-matrix refusal's `next` still restates matrixRecognizerSpec verbatim (%d bytes) — "+
+			"task 156: it should POINT at task_advance's own description (which already carries it in full, "+
+			"paid once per session), not pay the spec's bytes again on every refusal\ngot: %s",
+			len(matrixRecognizerSpec), next)
+	}
+	if !strings.Contains(strings.ToLower(next), "description") {
+		t.Errorf("the no-matrix refusal's `next` does not point the caller at task_advance's own description "+
+			"for the accepted shapes: %q", next)
+	}
+	if n := len(next); n > MaxNextBytes {
+		t.Errorf("the no-matrix refusal's `next` is %d bytes, over the %d-byte next-text budget "+
+			"(task 156, AC1): %q", n, MaxNextBytes, next)
 	}
 }
 

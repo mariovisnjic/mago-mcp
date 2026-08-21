@@ -127,15 +127,22 @@ func commitOf(t *testing.T, env map[string]any, what string) string {
 // AC2 — unset means the DEFAULT, and the default is one shared constant
 // ---------------------------------------------------------------------------
 
-// TestTerminationRuleDefaultsWhenUnset pins criterion 2. A task that has never
-// recorded a rule still gets a floor: review_scope and task_read both carry the
-// default guidance text.
+// TestTerminationRuleDefaultsWhenUnset pins criterion 2, SURGICALLY UPDATED by
+// task 156 (AC1/AC3): the routine `termination_rule` echo on review_scope and
+// task_read no longer carries the full ~700-byte default guidance text on
+// EVERY call — that was task 156's own root-cause measurement, "697 bytes to
+// say no rule was recorded" — it now carries a short pointer to
+// review_scope's own tool description, which is where the full text moved
+// (paid once per session, per AC2). See
+// TestReviewScopeDescriptionCarriesTheDefaultTerminationRule below for the
+// other half of that claim: the full text actually lives somewhere a caller
+// can still read it.
 //
-// The three assertions together are what pin "one shared constant" without
-// naming the symbol (see the file header): the two SURFACES must agree byte for
-// byte, two different TASKS must agree byte for byte, and the text must carry
-// the phrases the design committed to. A per-surface literal, a per-task
-// derivation, or a placeholder each fail one of them.
+// The STRUCTURAL checks this test pinned are unchanged and still matter just
+// as much for a short pointer as for the old long text: the two SURFACES
+// must agree byte for byte, and two different TASKS must agree byte for
+// byte — a per-surface literal or a per-task derivation would fail either
+// one even though both are short strings.
 func TestTerminationRuleDefaultsWhenUnset(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t)
@@ -151,17 +158,19 @@ func TestTerminationRuleDefaultsWhenUnset(t *testing.T) {
 			"Both must resolve through ONE constant, or a consolidator reading one surface judges by a "+
 			"different floor than one reading the other", fromScope, fromRead)
 	}
-	if len(fromScope) < 200 {
-		t.Errorf("the default rule is %d bytes (%q) — it is GUIDANCE a consolidator applies, not a "+
-			"placeholder; the design's text states when a new finding is recorded latent rather than fixed",
-			len(fromScope), fromScope)
+	if fromScope == store.DefaultTerminationRule {
+		t.Errorf("the default rule echo is still the full %d-byte store.DefaultTerminationRule text — "+
+			"task 156 AC1/AC3: the routine echo must be a short POINTER now; the full text moved to "+
+			"review_scope's own description (paid once per session), not repeated on every call: %q",
+			len(store.DefaultTerminationRule), fromScope)
 	}
-	for _, want := range []string{"No termination rule was recorded", "latent note"} {
-		if !strings.Contains(fromScope, want) {
-			t.Errorf("the default rule does not contain %q: %q\n"+
-				"It has to say BOTH that nothing was recorded (so a reader knows it is a default and can "+
-				"replace it) and what the floor actually is", want, fromScope)
-		}
+	if n := len(fromScope); n > maxNextBytes {
+		t.Errorf("the default rule echo is %d bytes, over the %d-byte next-text budget (task 156, AC1): %q",
+			n, maxNextBytes, fromScope)
+	}
+	if !strings.Contains(fromScope, "review_scope") || !strings.Contains(strings.ToLower(fromScope), "description") {
+		t.Errorf("the default rule echo does not point the caller at review_scope's description for the "+
+			"full default floor text: %q", fromScope)
 	}
 
 	// A second task, same server: a default derived per task is not a default.
@@ -171,6 +180,30 @@ func TestTerminationRuleDefaultsWhenUnset(t *testing.T) {
 	if got := ruleOf(t, otherScope, "review_scope (second task)"); got != fromScope {
 		t.Errorf("two tasks got different default rules — the default is a constant, not a derivation.\n"+
 			"  task A: %q\n  task B: %q", fromScope, got)
+	}
+}
+
+// TestReviewScopeDescriptionCarriesTheDefaultTerminationRule is task 156's
+// companion to the shrink above (AC2/AC3): the full default floor text must
+// still be reachable somewhere a caller reads ONCE per session, or shrinking
+// the routine echo just deletes the guidance instead of relocating it.
+// Mirrors internal/tools/matrixspec_test.go's description-pinning pattern
+// (TestTaskAdvanceDescriptionUsesTheSharedMatrixSpec) — the description is
+// the ONE place the full text now lives, so this proves the "paid once per
+// session" claim rather than merely asserting it in a comment.
+func TestReviewScopeDescriptionCarriesTheDefaultTerminationRule(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t)
+	toolsMap := advertised(t, cs)
+	scope, ok := toolsMap["review_scope"]
+	if !ok {
+		t.Fatalf("review_scope is not advertised")
+	}
+	if !strings.Contains(scope.Description, store.DefaultTerminationRule) {
+		t.Errorf("review_scope's description does not contain store.DefaultTerminationRule verbatim "+
+			"(%d bytes) — task 156 AC2/AC3: the full default floor text must be paid ONCE per session, in "+
+			"the description, since the runtime termination_rule echo now carries only a short pointer to it",
+			len(store.DefaultTerminationRule))
 	}
 }
 

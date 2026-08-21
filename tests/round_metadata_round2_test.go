@@ -328,21 +328,39 @@ func TestReviseNextBindsTheCommitToStateNotADeadline(t *testing.T) {
 // opposite of what it stored.
 func TestReviseNextEndsWithTheActiveRule(t *testing.T) {
 	t.Parallel()
-	// Half 1 — nothing ever recorded: the default is in force.
+	// Half 1 — nothing ever recorded: the default is in force, and task 156
+	// (AC1/AC3) changes what "in force" means on the wire. Pre-task-156, the
+	// default rode the `next` as a fenced ~700-byte block — fencing is for
+	// CALLER data, but the default is the exact same server-authored string
+	// for every task on the whole server, cacheable via review_scope's own
+	// tool description (paid once per session), so fencing it and paying its
+	// bytes again on every revise close was waste, not protection. The
+	// default case is now a short, UNFENCED pointer instead — unfenced
+	// because it IS a real server claim, and the repo's scanning guards
+	// (instructionRegion) must see it, not skip past it as if it were
+	// caller-supplied.
+	//
+	// This SURGICALLY replaces only Half 1's assertions (task 156's design
+	// evidence risk item 2). Half 2 below — the INHERITED case, where AC3's
+	// "a RECORDED rule still echoes in full" applies — is UNCHANGED: it
+	// already pins exactly that contract and must keep passing as-is.
 	virgin := newTestClient(t)
 	virginID := greenTask(t, virgin, "virgin task, default floor")
 	next := nextOf(t, reviseClose(t, virgin, virginID, "round 1 revise", nil), "review_close(revise)")
 
-	rule, fenced := fencedRule(next)
-	if !fenced {
-		t.Fatalf("review_close(revise) next carries no fenced rule (want %s…%s at the end): %q\n"+
-			"The rule is CALLER DATA embedded in a server instruction. Unfenced, a rule containing "+
-			"finding_list(...) or the words \"this round\" puts claims in the server's mouth that the "+
-			"repo's own guards then attribute to it (tests/findings_test.go:3208,3225).",
-			ruleFenceOpen, ruleFenceClose, next)
+	if _, fenced := fencedRule(next); fenced {
+		t.Errorf("review_close(revise) next carries a FENCED rule for the DEFAULT (never-recorded) case — "+
+			"task 156 AC1/AC3: the fence marks CALLER data, and the default is the same server-authored "+
+			"string for every task, so it must not be fenced: %q", next)
 	}
-	if rule != store.DefaultTerminationRule {
-		t.Errorf("the virgin task's fenced rule is not the default.\n  want: %q\n  got:  %q", store.DefaultTerminationRule, rule)
+	if strings.Contains(next, store.DefaultTerminationRule) {
+		t.Errorf("review_close(revise) next still embeds the full %d-byte store.DefaultTerminationRule text — "+
+			"task 156 AC1: the default case must be a short POINTER, not the full text repeated on every "+
+			"revise close: %q", len(store.DefaultTerminationRule), next)
+	}
+	if !strings.Contains(next, "review_scope") || !strings.Contains(strings.ToLower(next), "description") {
+		t.Errorf("review_close(revise) next does not point the caller at review_scope's description for the "+
+			"default floor's full text: %q", next)
 	}
 
 	// Half 2 — the INHERITED case: round 1 records a floor, round 2 omits it.

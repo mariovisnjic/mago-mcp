@@ -88,3 +88,18 @@ against a filesystem `stat` mtime, which is reported in local time, without
 converting either one first, and invented a +2h gap that did not exist — a
 phantom skew that three seats then spent effort rebutting before anyone
 noticed the two timestamps had never been in the same frame to begin with.
+
+## review_scope's round-delta guidance (the cost of declaring the cumulative diff)
+
+Task 139 is the number behind the round >= 2 guidance in review_scope's
+reply: three re-rounds, each one declaring the CUMULATIVE lane diff because
+no `round_commit` was on record to diff against, sized the roster off
+758-911 lines of cumulative diff for round deltas of only ~30-120 changed
+lines each time — a full four-seat panel paying for work an order of
+magnitude smaller than what it was shown. Declaring `delta_numstat` against
+the previous round's commit instead derives the roster from what THAT round
+actually changed, which is what the guidance exists to steer a lead toward.
+Task 156 (context diet) moved this narrative here from the reply text
+itself: the number justifies asking for the delta once, in the place a lead
+reads it when curious, not on every round-2 review_scope call that already
+took the hint.

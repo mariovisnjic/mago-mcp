@@ -314,7 +314,7 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 	// section, for required_roster's reason: they are consulted whatever
 	// `sections` asked for. The per-round columns on the review_decisions rows are
 	// the audit trail behind them — which close set what, and when.
-	out["termination_rule"] = anchors.Meta.EffectiveRule()
+	out["termination_rule"] = terminationRuleForWire(anchors.Meta.EffectiveRule())
 	out["round_commit"] = anchors.Meta.RoundCommit
 
 	// The composed brief: the original plus every appended addendum, in order

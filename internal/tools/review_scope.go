@@ -100,7 +100,7 @@ func (h *handlers) reviewScope(ctx context.Context, _ *mcp.CallToolRequest, in r
 		// does. Unconditional: a consolidator that has to go ASK for the floor
 		// re-derives it instead, which is the round count this exists to cut
 		// (task 139 ran five because its floor was invented in round 4).
-		"termination_rule": sc.TerminationRule,
+		"termination_rule": terminationRuleForWire(sc.TerminationRule),
 		"roster_why":       sc.RosterWhy,
 		"round":            sc.Round,
 		"stage_log_id":     sc.StageLogID,
@@ -152,17 +152,14 @@ func (h *handlers) reviewScope(ctx context.Context, _ *mcp.CallToolRequest, in r
 }
 
 // cumulativeCost is the shared opening of both guidance variants: what the caller
-// just paid by declaring the cumulative diff alone. Stated once so the branches
-// differ only where they actually differ — whether mago can name the boundary or
-// the lead has to go find it.
-const cumulativeCost = "declared no delta_numstat, so the roster was derived from the CUMULATIVE lane diff — " +
-	"which only grows, so a small revise pays a full panel (task 139: cumulative diffs of 758-911 lines " +
-	"for round deltas of ~30-120). "
+// just paid by declaring the cumulative diff alone. The cost HISTORY (task 139's
+// own numbers) moved to docs/rationale.md (task 156) — paid once there, not
+// restated on every round-2 reply.
+const cumulativeCost = "no delta_numstat was declared, so the roster used the CUMULATIVE diff (see docs/rationale.md). "
 
 // notARefusal closes both variants: the entry advises, the declaration landed,
 // and the roster it derived stands.
-const notARefusal = " Not a refusal: the cumulative roster is the conservative one, and mago never runs git, " +
-	"so it neither finds nor checks a commit for you."
+const notARefusal = " Not a refusal; the cumulative roster stands."
 
 // deltaGuidance composes the round >= 2 delta advice. Two variants, because the
 // situations differ in what the LEAD has to do, not merely in tone:
@@ -171,6 +168,10 @@ const notARefusal = " Not a refusal: the cumulative roster is the conservative o
 //     says how far back that is;
 //   - nothing is on record — mago has no boundary to hand over, so it says so and
 //     sends the lead to the lane's own history for one.
+//
+// Leans on review_scope's own delta_numstat/delta_name_status parameter
+// descriptions (which already explain what to paste) instead of re-deriving
+// the git commands in prose here — that trim is task 156's.
 //
 // The attribution is the recording round CARRIED OUT of the store
 // (PriorRoundCommitRound), never the current round minus one: the sticky read can
@@ -186,29 +187,19 @@ const notARefusal = " Not a refusal: the cumulative roster is the conservative o
 // first attempt at this fix.
 func deltaGuidance(sc store.ReviewScope) string {
 	if sc.PriorRoundCommit == "" {
-		return fmt.Sprintf("round %d %sNo close on this task has recorded a round_commit, so mago has no "+
-			"boundary to hand you — it never runs git and only ever reads what a close wrote. Find the "+
-			"previous round's commit in the lane yourself (`git log --oneline` — the commit that captured "+
-			"the code the last panel read) and re-run review_scope with "+
-			"delta_numstat=`git diff --numstat --no-renames <that commit>` plus the matching "+
-			"delta_name_status. No stored hash is needed for the narrowing: the roster derives from the "+
-			"delta you paste. Then record the state the seats just reviewed at the close — "+
-			"review_close(round_commit=...) — so the following panel does not have to dig for it.%s",
-			sc.Round, cumulativeCost, notARefusal)
+		return fmt.Sprintf("round %d: %sno round_commit is on record — find the previous round's commit via "+
+			"`git log`, pass it as delta_numstat (and delta_name_status), then record it with "+
+			"review_close(round_commit=...).%s", sc.Round, cumulativeCost, notARefusal)
 	}
 
 	// How far back the boundary sits, disclosed only when it is more than one
 	// round: on the adjacent case there is no span to warn about, and saying
 	// otherwise would be the same kind of false clause in the other direction.
-	span := ", the previous round's snapshot"
+	span := ""
 	if gap := sc.Round - sc.PriorRoundCommitRound; gap > 1 {
-		span = fmt.Sprintf(", %d rounds back — no close since then recorded one, so the delta against it "+
-			"spans every round since", gap)
+		span = fmt.Sprintf(" (%d rounds back)", gap)
 	}
-	return fmt.Sprintf("round %d %sround %d's close recorded round_commit %s%s. Re-run review_scope with "+
-		"delta_numstat=`git diff --numstat --no-renames %s` and "+
-		"delta_name_status=`git diff --name-status --no-renames %s` — you run git and paste the result; "+
-		"mago is blind to it and cannot check that the hash still resolves.%s",
-		sc.Round, cumulativeCost, sc.PriorRoundCommitRound, sc.PriorRoundCommit, span,
-		sc.PriorRoundCommit, sc.PriorRoundCommit, notARefusal)
+	return fmt.Sprintf("round %d: %sround %d's commit%s — delta_numstat=`git diff --numstat --no-renames %s` "+
+		"delta_name_status=`git diff --name-status --no-renames %s`.%s",
+		sc.Round, cumulativeCost, sc.PriorRoundCommitRound, span, sc.PriorRoundCommit, sc.PriorRoundCommit, notARefusal)
 }
