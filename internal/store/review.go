@@ -340,8 +340,11 @@ func shipCurrent(ctx context.Context, tx *sql.Tx, id int64) (bool, error) {
 // window RecordPremortem accepts a write in, so the two can never disagree about
 // when a pre-mortem is owed.
 //
-// The advance moves the head, which is what makes the gate fire exactly once per
-// revise rather than once per task.
+// It ARMS the gate; it does not IDENTIFY the revise. This predicate is true of
+// the second consecutive revise exactly as it was of the first, because a revise
+// close writes no stage_log row and both therefore stand at one head. Which
+// revise is pending is the round's job (premortemAtHead), and conflating the two
+// is what round 1 of task 142 shipped.
 func reviseCurrent(ctx context.Context, tx *sql.Tx, id int64) (bool, error) {
 	return decisionCurrent(ctx, tx, id, "revise")
 }

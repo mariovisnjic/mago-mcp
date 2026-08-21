@@ -337,7 +337,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "task_advance",
-		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round. The green → red loop-back that follows a review_close(revise) is additionally gated on a pre-mortem at the current head (premortem_record) — the fix the review asked for gets attacked as a sketch before it is implemented.",
+		Description: "Advance a task's stage with evidence: plan → design (the investigation: root cause, alternatives, chosen approach, class sweep) → red (failing tests written and run) → green (tests pass) → red (next cycle). Completion is gated on green plus a shipped review round. The green → red loop-back that follows a review_close(revise) is additionally gated on a pre-mortem for THAT round (premortem_record) — the fix the review asked for gets attacked as a sketch before it is implemented. One pre-mortem per revise: a second revise opens a new round and owes its own, even though no stage move separates them.",
 	}, h.taskAdvance)
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -347,6 +347,7 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 			"`sketch` is the proposed fix as pseudocode (ten lines is enough; ordering, guards and early returns are what gets attacked), `report` is the attack on it. " +
 			"A 'fail' verdict blocks nothing — it is what you change before writing code; the record is the point. " +
 			"Deliberately cheap: one report, no roster, no consolidation. NOT a review_report checker — the roster seats review code inside an open round, this reviews a sketch between rounds. " +
+			"It counts for the round it was recorded in and no other: two consecutive revises share a stage head, so the earlier round's pre-mortem does NOT carry over to the later one. Re-recording in the same round is allowed and appends — the record grows, nothing is superseded. " +
 			"Known limit: a revise whose fix needs no code change never advances to 'red', so it is never asked for one.",
 	}, h.premortemRecord)
 

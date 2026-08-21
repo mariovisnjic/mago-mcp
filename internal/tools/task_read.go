@@ -463,16 +463,29 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 
 	// The pre-mortems: each adversarial pass over a proposed fix, between the
 	// revise that asked for it and the red advance that implemented it. Keyed on
-	// HEAD ALONE and — unlike drift, verify and scope — every row at the head is
-	// operative, not just the newest: the gate is EXISTS, so a re-recorded
-	// pre-mortem adds to the record rather than superseding it.
+	// ROUND AND HEAD — store.premortemAtHead's pair — because consecutive revises
+	// share a head, so head alone leaves the previous round's pre-mortem reading
+	// as operative while the gate refuses on those very rows.
+	//
+	// The round is `round` (COUNT(decisions)+1, the round in progress), NOT
+	// opRound. opRound is "the highest round with a REPORT at this head", which in
+	// the pre-mortem window is the round that just closed — one behind. Keyed on
+	// it every pre-mortem silently drops out of the default read while the whole
+	// suite stays green.
+	//
+	// Unlike drift, verify and scope, EVERY row for the round at the head is
+	// operative rather than just the newest: the gate is EXISTS and reads no
+	// verdict, so a re-recorded pre-mortem joins the record rather than
+	// superseding it. That is why this shares review_reports' mask and not
+	// newestAtHead's.
 	if want["premortems"] {
 		if manifest {
 			rows, err := h.store.PremortemLogManifest(ctx, id)
 			if err != nil {
 				return nil, nil, err
 			}
-			mask := allAtHead(rows, head, func(p *store.PremortemManifest) int64 { return p.StageLogID })
+			mask := roundAtHead(rows, round, head,
+				func(p *store.PremortemManifest) (int, int64) { return p.Round, p.StageLogID })
 			out["premortems"] = apply(rows, mask, operativeOnly,
 				func(p *store.PremortemManifest) **bool { return &p.Operative })
 		} else {
@@ -480,7 +493,8 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 			if err != nil {
 				return nil, nil, err
 			}
-			mask := allAtHead(rows, head, func(p *store.Premortem) int64 { return p.StageLogID })
+			mask := roundAtHead(rows, round, head,
+				func(p *store.Premortem) (int, int64) { return p.Round, p.StageLogID })
 			out["premortems"] = apply(rows, mask, operativeOnly,
 				func(p *store.Premortem) **bool { return &p.Operative })
 		}

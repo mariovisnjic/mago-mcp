@@ -211,19 +211,24 @@ always-visible home for the lane link; chat replies stay the fallback.
      apply the fixes (a fresh red→green cycle if code changes) and run a new
      review round from scratch — but the PRE-MORTEM comes first, enforced by the
      server: after a `revise` close, `task_advance` back to `red` is refused
-     (`no-premortem`) until one `premortem_record` lands at the current head. It
-     is one cheap seat — a refuter-style attack on the PROPOSED fix, sketched as
-     ~10 lines of pseudocode before any code exists — with no roster and no
-     consolidation, and a `fail` verdict blocks nothing: finding the hole is what
-     changes the fix, and the record is the point. Task 139 is why: its round-3
-     defect (finding 223, "Round-3 regression") and its round-4 defect (finding
-     224) were each a control-flow consequence of the PRECEDING round's blessed
-     fix — all three fixes were orderings of the same three operations in one
-     critical section — and each cost a full four-seat round to find after
-     implementation. The gate fires exactly once per revise (the advance moves the
-     head), so a revise whose fix needs no code change never trips it: a docs-only
-     fix has no ordering to pre-mort. The close reply carries the consolidator's
-     proposal; overruling it is allowed but lands in `issues` on the record.
+     (`no-premortem`) until one `premortem_record` lands for THAT ROUND at the
+     current head. It is one cheap seat — a refuter-style attack on the PROPOSED
+     fix, sketched as ~10 lines of pseudocode before any code exists — with no
+     roster and no consolidation, and a `fail` verdict blocks nothing: finding
+     the hole is what changes the fix, and the record is the point. Task 139 is
+     why: its round-3 defect (finding 223, "Round-3 regression") and its round-4
+     defect (finding 224) were each a control-flow consequence of the PRECEDING
+     round's blessed fix — all three fixes were orderings of the same three
+     operations in one critical section — and each cost a full four-seat round
+     to find after implementation. One pre-mortem per REVISE, not per head: a
+     `revise` close writes no `stage_log` row, so two consecutive revises share
+     a head and the earlier round's pre-mortem does NOT carry over — the gate is
+     keyed on `(stage_log_id, round)`, and keying it on the head alone is a
+     defect this task shipped in round 1 and paid a full four-seat round to
+     find. A revise whose fix needs no code change never advances to `red` and
+     so is never asked for one: a docs-only fix has no ordering to pre-mort. The
+     close reply carries the consolidator's proposal; overruling it is allowed
+     but lands in `issues` on the record.
      Any `task_advance` after a ship voids it — the server only honors a ship
      made at the current stage head. Shipping over a `fail` verdict requires
      the acknowledgment in `notes`. Re-rounds are capped, of the same shape: a

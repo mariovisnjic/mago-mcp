@@ -14,7 +14,15 @@
 -- the fix was spelled out in review_decisions.notes and in the finding's
 -- narrative — so what was missing was a seat to attack it, not information.
 --
--- PURELY ADDITIVE: one CREATE TABLE and one CREATE TRIGGER. Nothing is rebuilt,
+-- ADDITIVE IN SCHEMA, RETROACTIVE IN BEHAVIOUR — read both halves. Nothing is
+-- rebuilt and no existing row is rewritten, but the trigger below applies to
+-- tasks that are already in flight: a task sitting at green whose newest
+-- decision is a revise at its current head will have its NEXT task_advance(red)
+-- refused until it records a pre-mortem. That is the intended outcome (its fix
+-- deserves one) and it needs no data migration, but "purely additive" read as
+-- "no effect on existing rows" would be wrong, so it is not said that way.
+--
+-- PURELY ADDITIVE IN SCHEMA: one CREATE TABLE and one CREATE TRIGGER. Nothing is rebuilt,
 -- so none of 0005/0015/0024's rebuild hazards apply — review_reports keeps its
 -- four-name checker CHECK and its four triggers are untouched. That is
 -- deliberate and load-bearing: a pre-mortem is kept out of the roster by living
@@ -34,9 +42,18 @@
 -- regressions — and the report is the attack on it. Merged into one body the
 -- sketch is unenforceable, which is the whole reason this record exists.
 --
--- `round` is PROVENANCE (the round the pre-mortem prepares), on 0020_findings'
--- precedent: no gate keys on it, so it gets no ..._current_round guard the way
--- 0012 gives review_decisions one. The HEAD is what gates.
+-- `round` is a GATE KEY, not provenance — the correction round 2 of this task
+-- bought. The gate is (stage_log_id, round) together, because a
+-- review_close(revise) writes no stage_log row and CONSECUTIVE REVISES THEREFORE
+-- SHARE A HEAD: keyed on head alone, the first revise's pre-mortem satisfied the
+-- second revise's gate and the second fix was implemented un-attacked. Four such
+-- consecutive-revise-at-one-head pairs already exist in mago's own history
+-- (tasks 4, 74, 134, 138), so this was reachable by ordinary use, not a corner.
+--
+-- It still gets no ..._current_round guard the way 0012 gives review_decisions
+-- one: the value is derived in-transaction by the only writer (RecordPremortem
+-- calls currentRound), and a forged row unlocks nothing but its own task's next
+-- advance — the same reasoning 0012 gives for leaving review_reports unguarded.
 --
 -- ACCEPTED LIMIT (task 142, Addendum 1 §4): the gate fires at the green→red
 -- advance, so a revise whose fix needs NO code change never trips it — that
@@ -49,11 +66,11 @@
 CREATE TABLE premortems (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id      INTEGER NOT NULL REFERENCES tasks(id),
-    round        INTEGER NOT NULL,             -- provenance: the round this prepares
+    round        INTEGER NOT NULL,             -- GATE KEY (with stage_log_id): the round this prepares
     verdict      TEXT NOT NULL CHECK (verdict IN ('pass', 'fail')),
     sketch       TEXT NOT NULL,                -- the proposed fix, as pseudocode
     report       TEXT NOT NULL,                -- the attack on that sketch
-    stage_log_id INTEGER NOT NULL,             -- the head it was written at
+    stage_log_id INTEGER NOT NULL,             -- GATE KEY (with round): the head it was written at
     created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -68,10 +85,21 @@ CREATE TABLE premortems (
 --
 -- The arming clause is shipCurrent's expression (store/review.go) with 'ship'
 -- read as 'revise': the newest decision on the task, and only while it still
--- stands at the current head. So the gate fires exactly ONCE per revise — the
--- advance moves the head, and every later advance is ungated until the next
--- revise close. A verdict is deliberately not consulted: a 'fail' pre-mortem
--- gates nothing by itself, because the record is the point.
+-- stands at the current head. The gate therefore fires once per REVISE, not once
+-- per head — the two are not the same thing, which is the correction round 2
+-- bought. A verdict is deliberately not consulted: a 'fail' pre-mortem gates
+-- nothing by itself, because the record is the point.
+--
+-- The satisfying clause is keyed on (head, round), matching store.premortemAtHead
+-- expression for expression. `round` is COUNT(review_decisions)+1 — the round now
+-- in progress — which is exactly what RecordPremortem stamped on the row. Without
+-- it, two consecutive revises share a head and the first's pre-mortem clears the
+-- second's gate.
+--
+-- Deliberately NOT `p.id > MAX(review_decisions.id)`: premortems and
+-- review_decisions are independent AUTOINCREMENT sequences, and on the live store
+-- review_decisions is already past 213 while premortems has no rows at all, so
+-- that form would refuse the first ~213 pre-mortems forever.
 CREATE TRIGGER tasks_red_needs_premortem
 BEFORE UPDATE OF stage ON tasks
 FOR EACH ROW
@@ -83,7 +111,8 @@ WHEN OLD.stage = 'green' AND NEW.stage = 'red'
                AND d.stage_log_id = COALESCE((SELECT MAX(id) FROM stage_log WHERE task_id = NEW.id), 0))
  AND NOT EXISTS (SELECT 1 FROM premortems p
                  WHERE p.task_id = NEW.id
-                   AND p.stage_log_id = COALESCE((SELECT MAX(id) FROM stage_log WHERE task_id = NEW.id), 0))
+                   AND p.stage_log_id = COALESCE((SELECT MAX(id) FROM stage_log WHERE task_id = NEW.id), 0)
+                   AND p.round = (SELECT COUNT(*) + 1 FROM review_decisions WHERE task_id = NEW.id))
 BEGIN
-    SELECT RAISE(ABORT, 'premortem gate: the last review round closed revise — attack the proposed fix as a sketch and record it (premortem_record) before implementing it');
+    SELECT RAISE(ABORT, 'premortem gate: the last review round closed revise — attack THIS round''s proposed fix as a sketch and record it (premortem_record) before implementing it; a premortem from an earlier round does not carry over');
 END;

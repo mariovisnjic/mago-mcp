@@ -13,9 +13,16 @@ import (
 // let task 139's round-3 and round-4 regressions each cost a full review round,
 // and merged into one body it is unenforceable.
 //
-// StageLogID is the head it was written at, and it is the whole gate: a
-// pre-mortem unlocks the green→red advance only while that head is still the
-// task's current one, so it can never satisfy a later revise than its own.
+// (StageLogID, Round) TOGETHER are the gate. StageLogID is the head it was
+// written at; Round is the round it prepares, COUNT(closed rounds)+1. A
+// pre-mortem unlocks the green→red advance only while BOTH still match the task.
+//
+// Round is not decoration, and this is the correction round 2 of this task
+// bought: a review_close(revise) writes no stage_log row, so consecutive revises
+// SHARE a head. Keyed on head alone the first revise's pre-mortem satisfied the
+// second's gate — the second fix implemented un-attacked, which is the exact
+// failure the gate exists to prevent.
+//
 // Verdict is recorded and never consulted by any gate — a 'fail' is the useful
 // outcome (it is what the author changes before writing code), so gating on it
 // would invert the point.
@@ -39,7 +46,7 @@ var ErrNoPendingRevise = errors.New("no revise decision pending at the current s
 // ErrNoPremortem is returned by AdvanceStage when a green→red loop-back would
 // implement a fix the review just asked for without anyone having attacked the
 // proposed fix first. The tasks_red_needs_premortem trigger backstops it.
-var ErrNoPremortem = errors.New("pending revise has no premortem at the current stage head")
+var ErrNoPremortem = errors.New("the round pending after this revise has no premortem at the current stage head — a premortem from an earlier round does not carry over")
 
 // RecordPremortem stores one pre-mortem at the task's current stage head and
 // returns it. Refused when the task is missing (ErrNotFound), closed
@@ -75,8 +82,10 @@ func (s *Store) RecordPremortem(ctx context.Context, id int64, verdict, sketch, 
 	if err != nil {
 		return Premortem{}, err
 	}
-	// Provenance, derived in-transaction and never trusted from the caller (0012's
-	// rule): the round this pre-mortem prepares. Nothing gates on it.
+	// The round this pre-mortem prepares, derived in-transaction and never trusted
+	// from the caller (0012's rule). It is GATE KEY, not provenance: consecutive
+	// revises share a head, so this is the only thing that tells the second
+	// revise's pre-mortem from the first's — see premortemAtHead.
 	round, err := currentRound(ctx, tx, id)
 	if err != nil {
 		return Premortem{}, err
@@ -100,13 +109,30 @@ func (s *Store) RecordPremortem(ctx context.Context, id int64, verdict, sketch, 
 	return p, tx.Commit()
 }
 
-// premortemAtHead reports whether any pre-mortem is pinned to the given head —
-// the satisfying half of the gate. EXISTS rather than "the newest one", because
-// no verdict is consulted: any recorded attack on the proposed fix clears it.
-func premortemAtHead(ctx context.Context, tx *sql.Tx, id, head int64) (bool, error) {
+// premortemAtHead reports whether a pre-mortem for THIS round is pinned to the
+// given head — the satisfying half of the gate. Both keys are load-bearing:
+//
+//   - head, so a pre-mortem written before the code moved cannot vouch for code
+//     it never saw;
+//   - round, because a review_close(revise) writes no stage_log row, so
+//     CONSECUTIVE REVISES SHARE A HEAD. Keyed on head alone (round 1 of this
+//     task) the first revise's pre-mortem pre-paid the second's gate and the
+//     second fix was implemented un-attacked — reachable by valid input, and
+//     four such consecutive-revise pairs already exist in mago's own history
+//     (tasks 4, 74, 134, 138).
+//
+// `round` comes from the caller's currentRound so AdvanceStage and
+// RecordPremortem share ONE derivation of it rather than growing a second copy
+// — the same discipline decisionCurrent keeps for the revise predicate.
+//
+// EXISTS rather than "the newest one", because no verdict is consulted: any
+// recorded attack on this round's proposed fix clears it, and a re-record after
+// the sketch changed joins the record rather than superseding it.
+func premortemAtHead(ctx context.Context, tx *sql.Tx, id, head int64, round int) (bool, error) {
 	var ok bool
 	err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM premortems WHERE task_id = ? AND stage_log_id = ?)`, id, head).Scan(&ok)
+		`SELECT EXISTS(SELECT 1 FROM premortems WHERE task_id = ? AND stage_log_id = ? AND round = ?)`,
+		id, head, round).Scan(&ok)
 	return ok, err
 }
 

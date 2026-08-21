@@ -50,7 +50,10 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 			"the last review round closed 'revise', so this loop-back implements a fix nobody has attacked yet. "+
 				"Sketch the proposed fix (ten lines of pseudocode is enough), have one adversarial seat attack the SKETCH, "+
 				"and record both with premortem_record — one cheap report, no roster, no consolidation, and a 'fail' verdict "+
-				"blocks nothing (changing the fix before writing code is the point). Then task_advance to 'red'.",
+				"blocks nothing (changing the fix before writing code is the point). Then task_advance to 'red'. "+
+				"If you already recorded one on this task: a pre-mortem counts for the ROUND it was recorded in and no other, "+
+				"and two consecutive revises share a stage head — so the earlier round's does not carry over, and this "+
+				"round needs its own.",
 			err.Error()))
 	case err != nil:
 		return reply.Emit(dbFail(err))

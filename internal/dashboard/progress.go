@@ -58,6 +58,10 @@ func laneProgress(task store.Task, head int64, driftPassed bool, roster []string
 	// BANNER below is deliberately head-blind (it explains a loop-back that already
 	// happened, after the head moved), so this needs its own predicate rather than
 	// a reuse of `revise`.
+	//
+	// This says WHETHER a pre-mortem is owed, not WHICH one pays for it: two
+	// consecutive revises share a head, so the chip's own match below carries the
+	// round as well.
 	reviseAtHead := false
 	if n := len(decisions); n > 0 {
 		last := decisions[n-1]
@@ -110,14 +114,19 @@ func laneProgress(task store.Task, head int64, driftPassed bool, roster []string
 		// comes first: while it is pending the lane is BLOCKED — task_advance to
 		// 'red' is refused — and that refusal otherwise lives only in a tool reply,
 		// leaving a blocked lane visually identical to one mid-work. Once a
-		// pre-mortem lands at the head the pending state clears and the verdict
+		// pre-mortem lands for this round the pending state clears and the verdict
 		// takes its place; a chip that vanished instead would drop the record from
 		// the page, which is the opposite of what the chip is for.
+		//
+		// Matched on (head, round), the pair store.premortemAtHead gates on. Head
+		// alone is what round 1 shipped, and it renders the PREVIOUS revise's
+		// verdict after a second revise opens a new round at the same head: the
+		// lane is blocked and the page says the seat is done.
 		if reviseAtHead {
 			state := "pending"
 			for _, p := range premortems {
-				if p.StageLogID == head {
-					state = p.Verdict // the newest at this head speaks
+				if p.StageLogID == head && p.Round == round {
+					state = p.Verdict // the newest for this round at this head speaks
 				}
 			}
 			chips = append(chips, checkerChip{Name: "premortem", State: state})

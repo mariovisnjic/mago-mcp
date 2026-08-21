@@ -17,25 +17,36 @@ package tools
 // rather than restating any of their expressions here. What is left below is
 // pure selection over rows the store already returned in id order.
 //
-// The six notions are NOT one, which is why there are five mask builders and
+// The five notions are NOT one, which is why there are four mask builders and
 // not a single "operative" predicate:
 //
 //	drift_checks     head only            exactly 1 operative
 //	verify_runs      head only            exactly 1 operative
 //	review_scopes    head only            exactly 1; stale WIDENS the roster
-//	premortems       head only            0..n — EVERY row at the head
+//	premortems       round AND head       0..n — EVERY row for the round at the head
 //	review_reports   round AND head       0..len(roster)
 //	review_consolid. round + head + pile  0 or 1
 //	review_decisions MAX(id)              no per-row flag — shipped_at_head
 //	stage_log        —                    never superseded; it IS the head
 //	findings         status only          NOT head- or round-pinned; no flag at all
 //
-// premortems share the head-only KEY with drift/verify/scope but not their
-// CARDINALITY, which is why they get their own mask instead of newestAtHead:
-// those three gate on the newest VERDICT at the head, so a re-run supersedes,
-// while the pre-mortem gate is EXISTS at the head and consults no verdict at all.
-// Re-record one and both rows still speak — flagging the earlier one superseded
-// would claim some gate consulted it and stopped, and none does.
+// premortems share review_reports' KEY (roundAtHead) but not its cardinality, and
+// they are NOT head-only however much they look it: a review_close(revise) writes
+// no stage_log row, so consecutive revises share a head and only the round tells
+// the second revise's pre-mortem from the first's. Keyed head-only — which is what
+// round 1 of task 142 shipped — the previous round's row reads as operative while
+// the gate refuses on those very rows.
+//
+// The round they are keyed on is the one IN PROGRESS (anchors.Round), not
+// operativeRound: opRound is the highest round with a REPORT at the head, which in
+// the pre-mortem window is the round that just closed. Keyed on it, every
+// pre-mortem drops out of the default read and no test notices.
+//
+// The cardinality difference from drift/verify/scope is the gate's shape: those
+// three consult the newest VERDICT at the head, so a re-run supersedes, while the
+// pre-mortem gate is EXISTS and reads no verdict. Re-record one and both rows
+// still speak — flagging the earlier one superseded would claim some gate
+// consulted it and stopped, and none does.
 //
 // The last row is a different KIND of row. No gate consults a finding, so nothing
 // there is superseded and no mask below applies to it: the section is bounded by
@@ -64,25 +75,18 @@ func newestAtHead[T any](rows []T, head int64, headOf func(*T) int64) []bool {
 	return mask
 }
 
-// allAtHead marks EVERY row pinned to the current head — the pre-mortem notion.
-// It is newestAtHead's sibling and deliberately not newestAtHead: the gate it
-// reports on (store.premortemAtHead) is an EXISTS over the head with no verdict
-// and no ordering, so a second pre-mortem at the same head does not supersede the
-// first, it joins it. Both are still what the gate consults, so both are
-// operative.
-func allAtHead[T any](rows []T, head int64, headOf func(*T) int64) []bool {
-	mask := make([]bool, len(rows))
-	for i := range rows {
-		mask[i] = headOf(&rows[i]) == head
-	}
-	return mask
-}
-
-// roundAtHead marks the reports the round's gate counts: round AND head, the
-// pair store.missingCheckers uses. Both keys are needed. Head alone mixes
-// rounds — a revise needs no stage move, so several rounds legitimately share
-// one head — and round alone can mix heads, because one round spans heads when
-// the code moves mid-round and the checkers re-report.
+// roundAtHead marks the rows a round-and-head-keyed gate counts — the pair
+// store.missingCheckers uses for reports and store.premortemAtHead uses for
+// pre-mortems. Both keys are needed. Head alone mixes rounds — a revise needs no
+// stage move, so several rounds legitimately share one head — and round alone can
+// mix heads, because one round spans heads when the code moves mid-round and the
+// checkers re-report.
+//
+// That first sentence about head alone was already written here when task 142
+// keyed its pre-mortem gate on head alone anyway. It is the same trap in both
+// directions: the mask marks every MATCHING row, so a section whose gate keeps
+// several rows per round (pre-mortems) and one that keeps at most one per checker
+// (reports) can share it, but neither may drop the round.
 func roundAtHead[T any](rows []T, round int, head int64, keyOf func(*T) (int, int64)) []bool {
 	mask := make([]bool, len(rows))
 	for i := range rows {

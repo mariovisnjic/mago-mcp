@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -18,13 +19,29 @@ import (
 //
 //	reviseCurrent    := MAX(id) review_decision has decision='revise'
 //	                    AND stage_log_id = stageHead      (shipCurrent's shape, review.go:332)
-//	premortemAtHead  := EXISTS(premortems WHERE task_id AND stage_log_id = stageHead)
+//	premortemAtHead  := EXISTS(premortems WHERE task_id
+//	                    AND stage_log_id = stageHead
+//	                    AND round = COUNT(review_decisions)+1)
 //	gate fires       ⟺ to=='red' && cur=='green' && reviseCurrent && !premortemAtHead
+//
+// The round key in the second predicate is not decoration and is not optional: a
+// review_close(revise) writes no stage_log row, so consecutive revises SHARE a
+// head and only the round tells the second revise's pre-mortem from the first's.
+// Written head-only here — as it was in round 1 of this task — the formula reads
+// as if one pre-mortem could pay for every later revise, which is the defect that
+// cost a full four-seat round. premortem_round_test.go is this file's sibling and
+// covers exactly the shared-head corner the tests below do not.
 //
 // White-box (package store) so the raw row and the head it is pinned to are
 // both visible, following reround_test.go's precedent. Helpers scopedGreenTask
 // (scope_test.go) and closeableReviseRound (reround_test.go) are reused rather
 // than restated.
+//
+// Assertions about the GO gate match the sentinel (errors.Is ErrNoPremortem);
+// only the trigger backstop matches on message text, because a RAISE(ABORT)
+// surfaces as a driver error with no sentinel. Matching the Go gate on text was
+// its own gap: the trigger's abort message also contains "premortem", so a
+// text-matching test passed while the Go predicate was reverted to head-only.
 
 // revisedTask returns a task standing at green whose round 1 just closed
 // 'revise' — the exact between-rounds state the gate arms in. The head has NOT
@@ -76,8 +93,11 @@ func TestAdvanceToRedRefusedAfterReviseWithoutPremortem(t *testing.T) {
 	if err == nil {
 		t.Fatal("advance green->red after a revise close with no pre-mortem: err = nil, want the premortem refusal")
 	}
-	if !strings.Contains(err.Error(), "premortem") {
-		t.Errorf("refusal = %v, want it to name the pre-mortem", err)
+	// The SENTINEL, not the message: the trigger's abort text also contains
+	// "premortem", so a text match here is satisfied by the backstop and cannot
+	// tell a working Go gate from a reverted one.
+	if !errors.Is(err, ErrNoPremortem) {
+		t.Errorf("refusal = %v, want ErrNoPremortem from the Go gate", err)
 	}
 
 	// The refusal must be a real refusal: the stage did not move and no
@@ -132,10 +152,17 @@ func TestPremortemFailVerdictStillSatisfiesGate(t *testing.T) {
 	}
 }
 
-// C4: the head pin. A pre-mortem written for round 1's revise must not unlock
-// round 2's — the red advance moves the head, so a pre-mortem can only ever
-// satisfy the revise it was written for. Without the stage_log_id clause this
-// test passes wrongly and the gate becomes once-per-task.
+// C4: the HEAD half of the pin, and only that half. A pre-mortem written before
+// a loop-back must not unlock the revise on the other side of it: this fixture
+// moves the head between the two revises, so without the stage_log_id clause the
+// gate would become once-per-task.
+//
+// It does NOT show that a pre-mortem can only ever satisfy its own revise — the
+// justification this comment used to give, and the false invariant that cost
+// round 1. Two consecutive revises with no loop-back between them share a head,
+// and the ROUND half of the pin is what separates those;
+// premortem_round_test.go covers that corner, which this fixture steps over by
+// construction.
 func TestPremortemAtOlderHeadDoesNotSatisfyGate(t *testing.T) {
 	st, ctx := revisedTask(t)
 	insertPremortem(t, st, ctx, "pass")
@@ -153,8 +180,8 @@ func TestPremortemAtOlderHeadDoesNotSatisfyGate(t *testing.T) {
 		t.Fatalf("close round 2 as revise: %v", err)
 	}
 
-	if _, err := st.AdvanceStage(ctx, 1, "red", "second fix"); err == nil {
-		t.Fatal("round 2's advance accepted round 1's pre-mortem: err = nil, want the refusal")
+	if _, err := st.AdvanceStage(ctx, 1, "red", "second fix"); !errors.Is(err, ErrNoPremortem) {
+		t.Fatalf("round 2's advance accepted round 1's pre-mortem: err = %v, want ErrNoPremortem", err)
 	}
 }
 

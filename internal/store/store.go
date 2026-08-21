@@ -937,11 +937,16 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 	// four-seat round had been spent on the implementation.
 	//
 	// Armed by reviseCurrent — the newest decision is a 'revise' still at the
-	// current head — so it fires exactly once per revise (this advance moves the
-	// head) and never on an ordinary second TDD cycle, a drift-fix cycle, or after
-	// a ship. cur == "green" is redundant with stageAfter above and stated anyway,
-	// so the Go predicate reads character-for-character like the
-	// tasks_red_needs_premortem trigger that backstops it.
+	// current head — so it never fires on an ordinary second TDD cycle, a
+	// drift-fix cycle, or after a ship. cur == "green" is redundant with
+	// stageAfter above and stated anyway, so the Go predicate reads
+	// character-for-character like the tasks_red_needs_premortem trigger that
+	// backstops it.
+	//
+	// It fires once per REVISE, not once per head: a revise close writes no
+	// stage_log row, so two consecutive revises share a head and each still owes
+	// its own pre-mortem. That is what the round key in premortemAtHead is for,
+	// and getting it wrong is what round 1 of this task shipped.
 	if to == "red" && cur == "green" {
 		pending, err := reviseCurrent(ctx, tx, id)
 		if err != nil {
@@ -952,7 +957,13 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 			if err != nil {
 				return Task{}, err
 			}
-			attacked, err := premortemAtHead(ctx, tx, id, head)
+			// One derivation of the round, shared with RecordPremortem, so the
+			// write and the gate can never disagree about which round is pending.
+			round, err := currentRound(ctx, tx, id)
+			if err != nil {
+				return Task{}, err
+			}
+			attacked, err := premortemAtHead(ctx, tx, id, head, round)
 			if err != nil {
 				return Task{}, err
 			}
