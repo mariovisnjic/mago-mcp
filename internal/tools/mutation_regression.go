@@ -131,6 +131,22 @@ func (h *handlers) mutationRegression(ctx context.Context, _ *mcp.CallToolReques
 	if len(rows) > limit {
 		rows = rows[:limit]
 	}
+	// The byte trim (task 157, AC4): location/edit/evidence are each free text
+	// up to maxTextBytes (64 KB, mutation_record.go's tooLong check), and at
+	// detail=full a realistic evidence size already blows the reply ceiling at
+	// the tool's own DOCUMENTED DEFAULT limit (50 rows at ~2 KB evidence each
+	// measures ~111 KB, 3.4x over) — reached with no caller action at all.
+	// trimPageToBudget is finding_list's own helper (finding_list.go:52),
+	// reused verbatim. `count` is computed AFTER this trim, on purpose: before
+	// this fix, `count := len(rows)` ran on the pre-trim, limit-only-capped
+	// slice, so a reply that reply.Emit's OWN generic fallback then had to
+	// shrink (dropping the WHOLE `mutants` array behind `mutants_bytes`) still
+	// carried the pre-trim `count` — a reply claiming N rows delivered zero.
+	// Trimming HERE, before `count` is read, makes `count` describe what the
+	// `mutants` array actually holds, and (by fitting the reply under budget
+	// in the common case) makes reply.Emit's own fallback unreachable in the
+	// first place.
+	rows = trimPageToBudget(rows)
 	count := len(rows)
 
 	changedCount := 0
@@ -152,12 +168,34 @@ func (h *handlers) mutationRegression(ctx context.Context, _ *mcp.CallToolReques
 		"detail":  detail,
 	})
 	// The cap declares itself: a caller can always tell what it did NOT get and what
-	// to do about it — the property "no silent cap" exists to protect.
-	if total > count {
+	// to do about it — the property "no silent cap" exists to protect. Two
+	// different bounds can produce a short page and they are not the same
+	// remedy: `limit` left rows unfetched (raising it helps), or the byte trim
+	// found the FIRST fetched row alone too big (raising `limit` cannot help —
+	// count is already 0).
+	switch {
+	case count == 0 && total > 0:
+		// The first fetched mutant's full-detail row alone exceeds the budget.
+		// Unlike finding_list's dead end (where detail=lean only drops the
+		// narrative and a title/citation blocker can persist), detail=lean here
+		// drops EVERY size-bearing field on the row — location, edit AND
+		// evidence — so it is an ALWAYS-TRUE remedy for this tool specifically.
+		env["issues"] = []string{fmt.Sprintf(
+			"no rows returned: the first matching mutant's full-detail row alone would exceed the %d-byte "+
+				"reply ceiling — location, edit and evidence are each unbounded free text (up to 64 KB) and all "+
+				"three ride only at detail=full. Re-read at detail=lean: it drops every size-bearing field on "+
+				"this row, an ALWAYS-true remedy here (unlike finding_list's own dead end, where lean only "+
+				"drops the narrative).", reply.MaxReplyBytes)}
+	case total > count:
 		env["issues"] = []string{fmt.Sprintf(
 			"%d of %d mutants returned — capped at limit=%d, and the %d left out are the TAIL of the stated order "+
 				"(by mutant, then round), not a random sample. Raise `limit` (max %d) to return more",
 			count, total, limit, total-count, maxMutationRegressionLimit)}
 	}
+	// mutation_regression's own truncation remedy set (task 157, AC3): `limit`
+	// and `detail` — no `sections`, no keyset cursor. Declared so that IF
+	// reply.Emit's generic structural fallback ever has to fire (a backstop),
+	// it names only routes this tool actually has.
+	env["_remedies"] = []string{"limit", "detail"}
 	return reply.Emit(env)
 }

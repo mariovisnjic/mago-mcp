@@ -84,12 +84,19 @@ func NotFound(taskID int64) Envelope {
 // unknown-tool protocol error. Those are bounded by the receiving middleware in
 // tools.NewServer, which backstops this same ceiling at the MCP layer.
 func Emit(env Envelope) (*mcp.CallToolResult, any, error) {
+	// The reserved key a tool uses to declare the truncation remedies IT
+	// ACTUALLY HAS (task 157): read and stripped here so it never reaches the
+	// wire. Absent — every tool that never sets it — the generic four-remedy
+	// blob below stays the default, unchanged.
+	remedies, _ := env["_remedies"].([]string)
+	delete(env, "_remedies")
+
 	b, err := json.MarshalIndent(env, "", "  ")
 	if err != nil {
 		return nil, nil, err
 	}
 	if !fitsBudget(b) {
-		b, err = truncateEnvelope(env)
+		b, err = truncateEnvelope(env, remedies)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -139,21 +146,49 @@ func valueBytes(v any) int {
 	return len(b)
 }
 
+// remedyText maps a remedy name a tool may declare in env["_remedies"] to the
+// caller-facing action truncationNote names for it. Covers every remedy any
+// current caller of the mechanism declares — finding_list and task_read stay
+// on the generic default below (they never set the key), so this list only
+// has to stay honest for the tools that opt in.
+var remedyText = map[string]string{
+	"limit":    "lower `limit`",
+	"cursor":   "page the keyset cursor",
+	"detail":   "pick a leaner `detail`",
+	"sections": "name only the `sections` you need",
+}
+
 // truncationNote is the issues entry a truncated reply carries: what was cut,
 // at what size, and the routes to the rest. Emit has no tool identity — it is
-// the seam every tool shares — so the routes name every narrowing this surface
-// honours rather than dispatching per tool; each one is real (`limit`, the
-// keyset cursor and `detail` on finding_list; `detail` and `sections` on
-// task_read), and the closing clause is the honest limit of all of them.
-func truncationNote(cut []string) string {
+// the seam every tool shares — so by DEFAULT the routes name every narrowing
+// this surface honours rather than dispatching per tool (`limit`, the keyset
+// cursor and `detail` on finding_list; `detail` and `sections` on task_read).
+// A tool that declares its own remedies (env["_remedies"], task 157) gets ITS
+// list instead — the generic blob is wrong for a tool that lacks, say,
+// `detail` or `sections` entirely (task_list, dispatch_list,
+// mutation_regression), and naming a parameter the emitting tool does not
+// have sends the caller nowhere.
+func truncationNote(cut []string, remedies []string) string {
 	what := "the reply body"
 	if len(cut) > 0 {
 		what = strings.Join(cut, ", ")
 	}
+	routes := "lower `limit` or page the keyset cursor (finding_list), pick a leaner `detail` or name only the " +
+		"`sections` you need (task_read)"
+	if len(remedies) > 0 {
+		parts := make([]string, 0, len(remedies))
+		for _, r := range remedies {
+			if txt, ok := remedyText[r]; ok {
+				parts = append(parts, txt)
+			}
+		}
+		if len(parts) > 0 {
+			routes = strings.Join(parts, " or ")
+		}
+	}
 	return fmt.Sprintf("reply truncated to fit the %d-byte ceiling: %s replaced by its byte size. "+
-		"The stored bytes are intact — re-read narrower: lower `limit` or page the keyset cursor "+
-		"(finding_list), pick a leaner `detail` or name only the `sections` you need (task_read). "+
-		"A single value larger than the ceiling never fits in one reply.", MaxReplyBytes, what)
+		"The stored bytes are intact — re-read narrower: %s. "+
+		"A single value larger than the ceiling never fits in one reply.", MaxReplyBytes, what, routes)
 }
 
 // withIssues returns a copy of the envelope with `note` appended to its issues,
@@ -210,7 +245,7 @@ func cutTail(s string, keep int) string {
 // cursor still reaches this fallback — a future paged tool that forgot — the
 // cursor is withheld rather than preserved: a caller re-reads narrower and
 // loses nothing, where a stale anchor would lose a page.
-func truncateEnvelope(env Envelope) ([]byte, error) {
+func truncateEnvelope(env Envelope, remedies []string) ([]byte, error) {
 	out := Envelope{}
 	for k, v := range env {
 		out[k] = v
@@ -243,7 +278,7 @@ func truncateEnvelope(env Envelope) ([]byte, error) {
 		out[bigK+"_bytes"] = bigN
 		cut = append(cut, fmt.Sprintf("%s (%d bytes)", bigK, bigN))
 
-		b, err := json.MarshalIndent(withIssues(out, truncationNote(cut)+noteTail), "", "  ")
+		b, err := json.MarshalIndent(withIssues(out, truncationNote(cut, remedies)+noteTail), "", "  ")
 		if err != nil {
 			return nil, err
 		}
@@ -252,7 +287,7 @@ func truncateEnvelope(env Envelope) ([]byte, error) {
 		}
 	}
 
-	fb := Envelope{"ok": out["ok"], "issues": []string{truncationNote(cut) + noteTail}}
+	fb := Envelope{"ok": out["ok"], "issues": []string{truncationNote(cut, remedies) + noteTail}}
 	if r, ok := out["reason"].(string); ok {
 		fb["reason"] = cutTail(r, 256)
 	}

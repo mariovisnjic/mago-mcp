@@ -273,6 +273,14 @@ func (h *handlers) dispatchList(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if total > limit {
 		rows = all[:limit]
 	}
+	// The byte trim (task 157, AC4): every field on a dispatch row is already
+	// bounded (label <= maxLabelBytes, handle <= maxHandleBytes), but the ROW
+	// COUNT is not, so a realistic page still blows the reply ceiling — 200
+	// max-size rows measure ~190 KB, 6.6x over. trimPageToBudget is
+	// finding_list's own helper (finding_list.go:52), reused verbatim; no dead-
+	// end note is needed here the way finding_list's and task_list's own do,
+	// because no single dispatch row can alone exceed the budget.
+	rows = trimPageToBudget(rows)
 	count := len(rows)
 
 	// The block is per-TASK or it is nothing: summed across tasks it answers no
@@ -387,5 +395,11 @@ func (h *handlers) dispatchList(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if len(issues) > 0 {
 		env["issues"] = issues
 	}
+	// dispatch_list's own truncation remedy set (task 157, AC3): `limit` only
+	// — no `detail`, no `sections`, no keyset cursor. Declared so that IF
+	// reply.Emit's generic structural fallback ever has to fire (a backstop;
+	// the byte trim above is meant to make that unreachable in practice), it
+	// names only a route this tool actually has.
+	env["_remedies"] = []string{"limit"}
 	return reply.Emit(env)
 }

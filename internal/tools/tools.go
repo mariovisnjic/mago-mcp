@@ -318,9 +318,9 @@ func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "task_list",
-		Description: "List all tasks, optionally filtered by status: a lean row per task (task_id, name, subject, status, stage). " +
+		Description: "List tasks, optionally filtered by status: a lean row per task (task_id, name, subject, status, stage). " +
 			"Pass lane:true to add each OPEN lane's branch, worktree_path, watch_command and dashboard_url (~472 bytes per open lane). Lane fields ride ONLY on open lanes — in_progress with a worktree — of which there is a handful at once, not one per completed task, so even unfiltered the list stays bounded; a status filter narrows it further. " +
-			"No row cap: every matching task is always returned, and any cap ever applied would be declared in `issues`.",
+			"BOUNDED: `limit` defaults to 200 (ceiling 500), and the reply carries TWO numbers — `count` = rows returned, `total` = rows matching the filter. When total > count the cap declares itself in `issues`, and the reply hands back a keyset cursor — next_cursor = {after_id}, the last returned row's id — plus a pasteable next-page task_list(...) call in `next`. Pass the cursor back (after_id) to read the next page; the whole tail is reachable through reads alone. Ordered by id, so `limit` means the same thing across calls.",
 	}, h.taskList)
 
 	mcp.AddTool(server, &mcp.Tool{

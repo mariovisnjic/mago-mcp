@@ -803,6 +803,105 @@ func (s *Store) ListTasks(ctx context.Context, status string) ([]Task, error) {
 	return tasks, rows.Err()
 }
 
+// TaskFilter bounds a task_list read (task 157). Zero value reads every task,
+// unbounded. ONE enumerable axis — status — unlike FindingFilter's multi-axis
+// apparatus: task_list has no repo scope and no required flag, and its own
+// order (ORDER BY id, already a total order on the primary key) needs only a
+// single-column keyset cursor, simpler than finding_list's composite
+// (task_id, id) anchor.
+type TaskFilter struct {
+	Status string
+	// AfterID is the keyset cursor: the id of the LAST row of the previous
+	// page. A forward anchor in id order — the read resumes after that row.
+	// 0 means "no cursor" (ids start at 1, AUTOINCREMENT).
+	AfterID int64
+	// Limit is the row cap (0 = none).
+	Limit int
+}
+
+// where builds the filter's WHERE clause and its arguments, shared by the
+// verbatim reader and its COUNT — the same discipline FindingFilter.where()
+// follows (findings.go), so a lean read and its total never disagree about
+// which rows match.
+func (f TaskFilter) where() (string, []any) {
+	clauses := []string{}
+	args := []any{}
+	if f.Status != "" {
+		clauses = append(clauses, "status = ?")
+		args = append(args, f.Status)
+	}
+	if f.AfterID > 0 {
+		clauses = append(clauses, "id > ?")
+		args = append(args, f.AfterID)
+	}
+	if len(clauses) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(clauses, " AND "), args
+}
+
+// limitClause is the row cap, appended after the order so the rows dropped
+// are the tail of a stated order rather than an arbitrary sample.
+func (f TaskFilter) limitClause() (string, []any) {
+	if f.Limit <= 0 {
+		return "", nil
+	}
+	return ` LIMIT ?`, []any{f.Limit}
+}
+
+// ListTasksFiltered returns the tasks matching f in id order, plus the TOTAL
+// number that matched (AFTER the cursor, if one is set) — mirroring
+// ListFindings' one-transaction total+rows pattern (findings.go), so the
+// count and the rows are one observation and `total > count` stays the exact
+// "more remains" signal on every page, not just the first.
+func (s *Store) ListTasksFiltered(ctx context.Context, f TaskFilter) ([]Task, int, error) {
+	// ReadOnly for the same reason ListFindings uses it: this stays DEFERRED
+	// under the DSN's _txlock=immediate, so a read never takes the write lock.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback() // read-only; rollback is the cheap close
+
+	where, args := f.where()
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	limit, limitArgs := f.limitClause()
+	rows, err := tx.QueryContext(ctx,
+		`SELECT `+taskColumns+` FROM tasks`+where+` ORDER BY id`+limit, append(args, limitArgs...)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	tasks := []Task{} // non-nil so it serializes as [] not null when empty
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		tasks = append(tasks, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return tasks, total, nil
+}
+
+// CountTasks is the unfiltered task count — every row regardless of status.
+// It is what tells "the store is truly empty" apart from "no task matches
+// this filter", mirroring TasksInRepo's own "asked only when needed" pattern
+// (findings.go): task_list calls this ONLY when a status filter's total is
+// zero, so the answering path pays for it never in the common case.
+func (s *Store) CountTasks(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks`).Scan(&n)
+	return n, err
+}
+
 // UpdateTask changes the subject, status, target repo and/or risk class of a
 // task and bumps updated_at. A nil pointer means "leave this field unchanged".
 // repo sets the repo_path column (task 113) — the same column task_start writes

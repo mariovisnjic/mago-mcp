@@ -1407,19 +1407,22 @@ func TestToolsSizeClaimsSurviveTheMeasuredCorpus(t *testing.T) {
 			"claim the way the `full` clause conditions its own", operative)
 	}
 
-	// task_list's escape hatch. Unfiltered it is over the ceiling that motivated
-	// this task; filtered it is trivial. The description is the only warning
-	// there is.
-	list, ok := byName["task_list"]
-	if !ok {
+	// task_list's escape hatch — RETIRED by task 157. This block used to pin a
+	// WARNING in the description ("lane:true unfiltered blows the ceiling, use
+	// a status filter") because task_list had no row cap at all: the
+	// description was the only thing standing between a caller and a reply a
+	// real client refused. Task 157 closes the hatch itself — task_list now
+	// gains `limit` (default 200) plus a byte trim run AFTER lane
+	// decoration (task_list.go), so lane:true unfiltered against the same
+	// 87-task corpus no longer reproduces the 58,486 B failure: it comes back
+	// capped and declares the cap in `issues`, the same shape finding_list's
+	// own fix (task 92) already gave that tool. A description warning about a
+	// danger that no longer exists would be stale rather than protective, so
+	// nothing here still asserts a "No row cap" escape-hatch clause —
+	// tests/list_bounds_test.go's TestTaskListDescriptionNoLongerClaimsNoRowCap
+	// pins the description's NEW claim (the `limit` param) instead.
+	if _, ok := byName["task_list"]; !ok {
 		t.Fatalf("task_list is not advertised")
-	}
-	lane := strings.ToLower(levelClause(t, list.Description, "lane:true", "No row cap"))
-	if !containsAny(lane, "unfiltered") || !containsAny(lane, "status filter", "status=", "filter by status") {
-		t.Errorf("the lane clause does not warn that the escape hatch reproduces the original failure (%q). "+
-			"Measured at 87 tasks: lane:true unfiltered = 58,486 B, which is 1,715 B ABOVE the 56,771 B payload the "+
-			"client refused; status=in_progress = 1,589 B. Name the unfiltered call and the status filter that "+
-			"avoids it", lane)
 	}
 }
 

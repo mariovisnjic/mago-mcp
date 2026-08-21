@@ -32,12 +32,13 @@ import (
 // behavioural test cannot pin this invariant, because the runtime does not
 // enforce it. Reading the source does.
 
-// readOnlyTxFuncs are the ten functions that must hold a READ-ONLY
+// readOnlyTxFuncs are the eleven functions that must hold a READ-ONLY
 // transaction (task 86 added the two mutation_runs section readers to task 94's
-// original eight). Keyed by NAME, deliberately not by file:line: the fix edits
-// every one of these lines (and anchors.go gains a "database/sql" import that
-// shifts the rest of its file), so a line-keyed assertion would break on the
-// very change it is meant to check.
+// original eight; task 157 added task_list's own bounded/paged reader). Keyed
+// by NAME, deliberately not by file:line: the fix edits every one of these
+// lines (and anchors.go gains a "database/sql" import that shifts the rest of
+// its file), so a line-keyed assertion would break on the very change it is
+// meant to check.
 var readOnlyTxFuncs = []string{
 	"ReadAnchors",              // anchors.go   — the task_read hot path
 	"ReportsHeadAt",            // consolidation.go
@@ -49,6 +50,7 @@ var readOnlyTxFuncs = []string{
 	"ReviewLog",                // review.go    — on the dashboard's 2s poll path
 	"RequiredRosterCurrent",    // scope.go     — on the dashboard's 2s poll path
 	"ListMutationRuns",         // mutation.go  — task 86's mutation_runs section (verbatim)
+	"ListTasksFiltered",        // store.go     — task 157's bounded/paged task_list read
 }
 
 // writeSQL matches a SQL statement that MUTATES. The patterns are anchored on
