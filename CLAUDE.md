@@ -77,11 +77,15 @@ always-visible home for the lane link; chat replies stay the fallback.
   `MATRIX (all cells):`;
   (c) a bare ALL-CAPS label ending the line, `INTERLEAVING MATRIX` or
   `INTERLEAVING MATRIX (3 x 2 x 2)`.
-  A leading `-` / `*` / `1.` list marker is fine; (a) and (b) are
-  case-insensitive, (c) is not, its capitals being the whole discriminator.
-  Ordinary prose does not count: the line has to be SHAPED like a heading or
-  a label, so sentence punctuation, or more than a few words around the word,
-  rules it out. What the server checks is that such a line is THERE —
+  A leading `-` / `*` / `1.` list marker is fine (a unicode bullet is not);
+  (a) and (b) are case-insensitive, (c) is not, its capitals being the whole
+  discriminator. Ordinary prose does not count: the line has to be SHAPED like
+  a heading or a label, so sentence punctuation rules it out, a label must
+  OPEN with a letter or a digit (`//`, `--` and `/*` are quoted source, not
+  labels) and a `:=` is not a label colon. Only (b) bounds the words around
+  the word, at three before and four after; (a) and (c) carry NO length limit
+  — their marker does that work, and a real four-axis heading outruns any
+  budget worth setting. What the server checks is that such a line is THERE —
   enumerating the cells is the lead's job, the same way every other gate here
   records shape and never judges content, and a deliberately label-shaped
   sentence would satisfy it. Only the DESIGN advance is gated; red/green

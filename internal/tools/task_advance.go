@@ -56,9 +56,13 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 				"matrix\" — the space after the #s is required); a \"LABEL: content\" line with \"matrix\" "+
 				"before the first colon (\"STATE MATRIX: winner × loser × latch\", \"Matrix of states:\", "+
 				"\"MATRIX (all cells):\"); or a bare ALL-CAPS label ending the line (\"INTERLEAVING MATRIX\", "+
-				"\"INTERLEAVING MATRIX (3 x 2 x 2)\"). A leading -/*/1. list marker is fine. Then task_advance "+
-				"again. Ordinary prose does not count: the line has to be SHAPED like a heading or a label, so "+
-				"sentence punctuation, or more than a few words around the word, rules it out. The server checks "+
+				"\"INTERLEAVING MATRIX (3 x 2 x 2)\"). A leading -/*/1. list marker is fine, a unicode bullet "+
+				"is not. Then task_advance again. Ordinary prose does not count: the line has to be SHAPED "+
+				"like a heading or a label — sentence punctuation rules it out, a label must OPEN with a "+
+				"letter or a digit (so \"// matrix:\" or \"-- matrix:\" is quoted source, not a label) and a "+
+				"\":=\" is not a label colon. Only the LABEL shape bounds the words around the word, at three "+
+				"before and four after; the heading and ALL-CAPS shapes carry no length limit at all, so a "+
+				"long honest heading is fine. The server checks "+
 				"only that such a line is THERE — enumerating the cells is yours. "+
 				"If the classification was wrong: task_update(task_id=N, risk_class=\"pure\") records that the "+
 				"question was asked and answered, and risk_class=\"\" clears it altogether.",

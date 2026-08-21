@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -265,6 +266,16 @@ func TestMatrixRecognizerAcceptsHeadingsAndRejectsProse(t *testing.T) {
 				"calls load-bearing could be relaxed silently. Design evidence quotes code with file:line " +
 				"citations as a matter of course, so a code comment clearing the gate is finding 254's class " +
 				"exactly"},
+		{"parenthetical bridging to a later colon — the same line without the comment marker",
+			"The matrix gate (task 145): a concurrent- or destructive-classed task owes a\n", false, false,
+			"the row above with `// ` stripped, and it exists because round 3 MEASURED that the row above " +
+				"stopped pinning what it claims to. Once labelWordOpen refuses a `//` opener (finding 265), " +
+				"that line dies at its first character and never reaches labelParen — so relaxing the paren " +
+				"POSITION left the whole suite green, which is finding 256's defect exactly: a restriction " +
+				"riskclass.go:53-65 calls load-bearing, constrained by nothing. This line opens with a " +
+				"letter, so the opener rule passes it through and the only thing refusing it is the " +
+				"position restriction — the bracket would otherwise bridge `gate` between `matrix` and the " +
+				"later colon"},
 		{"denial with a colon — four words before the word",
 			"we never built a matrix:\n", false, false,
 			"pins branch (2)'s {0,3} PRE-word budget, which nothing else does. The colon-less " +
@@ -278,8 +289,149 @@ func TestMatrixRecognizerAcceptsHeadingsAndRejectsProse(t *testing.T) {
 			"pins branch (2)'s {0,4} POST-word budget, the mirror of the row above and equally unpinned. " +
 				"`Matrix of states:` is an ACCEPTED row two blocks up, so the word alphabet, the leading " +
 				"position and the colon are all satisfied here — the only thing refusing this line is the " +
-				"count of words after `matrix`, nine of them. Widen {0,4} and a sentence saying the matrix " +
-				"was REJECTED reads as a matrix section"},
+				"count of words after `matrix`, eleven of them. Widen {0,4} and a sentence saying the " +
+				"matrix was REJECTED reads as a matrix section. ELEVEN is too far past the bound to pin " +
+				"the bound itself — see the five-word row in the finding-267 block below, which is what " +
+				"actually holds the number"},
+
+		// ==== ROUND 3 — FINDING 265: a label must OPEN with a letter or a digit ====
+		// labelWord's alphabet is "no sentence punctuation", and a COMMENT MARKER is
+		// punctuation-free by that definition — so `//`, `--` and `/*` each counted as
+		// the label's first word and every line below cleared the gate. Design
+		// evidence quotes source with file:line facts as a matter of course, so these
+		// are valid, contract-honouring pastes and not crafted strings. labelWordOpen
+		// constrains the FIRST word only; its tail stays `*`, so a one-character word
+		// ("a") is still a word and the pre-word budget still bites.
+		{"go line comment as the label",
+			"// matrix: rebuilt on Stop\n", false, false,
+			"finding 265's first listed paste. A `//` comment is the most-quoted shape in this repo's " +
+				"design evidence, and under labelWord it is a punctuation-free word — so the line reads " +
+				"as `LABEL: content` and clears the gate with no matrix under it"},
+		{"sql line comment as the label",
+			"-- matrix: one row per pair\n", false, false,
+			"finding 265 verbatim. The same defect in the migrations' own comment syntax — and this one " +
+				"cleared TWICE over, because the leading-marker group eats the first `-` as a list bullet " +
+				"and labelWord ate the second"},
+		{"block comment opener as the label",
+			"/* matrix: see paper */\n", false, false,
+			"finding 265 verbatim. Distinct from the block-comment BODY row in the residuals block below " +
+				"(` * matrix: …`), which stays TOLERATED because `*` is a real markdown list marker — " +
+				"`/*` is not, and nothing else in this table refuses it"},
+		{"go short variable declaration",
+			"matrix := make(map[state][]op)\n", false, false,
+			"finding 265 verbatim, and the one sub-case the opener rule does NOT reach: `matrix` opens " +
+				"the line legitimately, the post-word budget takes zero words, and `:` is the marker — so " +
+				"DECLARING a variable named matrix reads as a matrix section. Its own fix is the " +
+				"`:(?:[^=\\n]|$)` guard: a colon that is half of `:=` is an assignment operator, not a " +
+				"label terminator. Pasting the implementation under CHOSEN APPROACH is ordinary practice"},
+		{"the lane's own comment line, fc2d01a verbatim",
+			"// matrix:` — four words before the word, a branch-2 candidate whose only\n", false, false,
+			"finding 265's decisive evidence, and the reason the class is not hypothetical: this is " +
+				"riskclass.go:114 exactly as commit fc2d01a wrote it — a line of the comment block that " +
+				"DOCUMENTS this recognizer, matched by the shipped recognizer, in this lane, in this " +
+				"round. It was fixed by rewrapping the prose (1242e41) rather than by fixing the " +
+				"recognizer, and the whole-file guard read only CLAUDE.md, so the file where it fired " +
+				"stayed unguarded. Pinned verbatim so the RECOGNIZER is what has to hold, not the wrap"},
+
+		// ==== ROUND 3 — FINDING 267: the post-word budget, pinned AT its boundary ====
+		{"label-shaped line with a five-word trailer",
+			"Matrix of states we then rejected:\n", false, false,
+			"finding 267: the eleven-word row above is refused by {0,4} and by {0,12} alike, so it pins " +
+				"the INTENT and not the NUMBER — mutations {0,5} through {0,10} all left the suite green, " +
+				"and at {0,8} the recognizer newly accepted three denial-prose shapes. Five words after " +
+				"the word is exactly one past the bound, so widening {0,4} by one flips this row and " +
+				"nothing else. Both rows stay: the long one says why the bound exists, this one says " +
+				"where it is"},
+
+		// ==== ROUND 3 — FINDING 266: branch (3) carries NO length cap ====
+		// The shipped branch (3) admitted a bounded run either side of MATRIX, which
+		// is a LENGTH BOUND — the exact discriminator riskclass.go's own comment says
+		// it does not use, and which every doc surface denied existed. Measured over
+		// the store's real evidence blobs the caps bought zero fail-open value (the
+		// capitals do that work), so they were pure fail-closed cost.
+		{"allcaps label with a long axis run before the word",
+			"WINNER-INTENT X LOSER-INTENT X SHUTDOWN-LATCH MATRIX\n", true, false,
+			"finding 266's flagship, and not a synthetic string: it is task 139's three axes spelled out " +
+				"— the very matrix this gate exists to force. 44 runes run before ` MATRIX`, past the " +
+				"first cap, so the shipped recognizer answered no-matrix on the most likely real heading " +
+				"while a shorter six-word label passed"},
+		{"allcaps label with a long parenthetical after the word",
+			"INTERLEAVING MATRIX (WINNER-INTENT X LOSER-INTENT X SHUTDOWN-LATCH)\n", true, false,
+			"finding 266's mirror: 48 runes TRAIL `MATRIX`, past the second cap. `INTERLEAVING MATRIX " +
+				"(3 x 2 x 2)` is an accepted row two blocks up, so naming the axes instead of their sizes " +
+				"is the same shape — and labelParen is documented as unbounded, which it was under branch " +
+				"(2) and was not under branch (3)"},
+		{"generated: unbounded run BEFORE the word",
+			strings.Repeat("LONG-AXIS-NAME ", 40) + "MATRIX", true, false,
+			"GENERATED, ~600 runes, and it pins what the two measured rows cannot. Those pin only that " +
+				"the cap is at least 44 and at least 48 — a fix that answered finding 266 by widening the " +
+				"cap instead of dropping it passes both and leaves the same defect one longer heading " +
+				"away. This row pins the ABSENCE of a cap, so re-introducing one at ANY width goes red"},
+		{"generated: unbounded run AFTER the word",
+			"MATRIX " + strings.Repeat("(AXIS-A X AXIS-B) ", 40), true, false,
+			"the same absence-of-a-cap pin on the TRAILING repeat, because the cap appeared twice and a " +
+				"fix that unbounded only one of them would leave the other in place. Go's regexp is RE2 — " +
+				"linear time, no backtracking — so an unbounded repeat here is a size question, never a " +
+				"ReDoS one"},
+
+		// ==== ROUND 3 — FINDING 268: the carried residuals, one row each ====
+		// A residual named in prose and pinned by nothing is how three of this task's
+		// findings shipped. riskclass.go's ACCEPTED LIMIT paragraph names five; the
+		// first three had no row at all, and the last two are finding 268's N1 and N3
+		// — structurally undecidable, therefore permanent.
+		{"the LONG shouted denial",
+			"THIS DESIGN HAS ABSOLUTELY NOTHING WHATSOEVER TO DO WITH ANY KIND OF MATRIX\n", true, true,
+			"TOLERATED RESIDUAL, and the row that shows the length cap was never a defence: the SHORT " +
+				"shouted denial two blocks up was accepted and this LONG one was refused — by the cap, " +
+				"purely by accident of length. Dropping the cap (finding 266) accepts both, which is " +
+				"consistent rather than worse: ALL-CAPS is branch (3)'s whole marker, and shouting a " +
+				"denial in capitals defeats it deliberately. Tighten it later by finding a better marker " +
+				"than capitals — never by re-capping the length, which refuses the two honest long " +
+				"headings above in order to catch this one"},
+		{"block-comment body line",
+			" * matrix: rebuilt on Stop\n", true, true,
+			"TOLERATED RESIDUAL. ` * ` is a block-comment continuation AND `*` is a legitimate markdown " +
+				"list marker; the leading-marker group cannot tell them apart, so this clears the gate " +
+				"where the `/* matrix: …` opener row above does not. Refusing it means dropping `*` from " +
+				"the marker set and losing a real bullet style — a trade nobody has measured, so it is " +
+				"recorded as tolerated rather than taken blind"},
+		{"unified diff added line",
+			"+\tmatrix: buildMatrix(),\n", true, true,
+			"TOLERATED RESIDUAL, and the most reachable of the three: `+` is a markdown list marker, so " +
+				"a diff's added line is indistinguishable from a bulleted label, and pasting a diff into " +
+				"design evidence is ordinary. The same trade as the row above, at `+` instead of `*`"},
+		{"bare '#' comment line — finding 268 N1",
+			"# matrix: rebuilt on Stop\n", true, true,
+			"TOLERATED RESIDUAL and PERMANENTLY latent: `# matrix: …` in a shell script or a YAML file " +
+				"is byte-identical to a markdown ATX h1 containing the word. No line-shaped rule can " +
+				"separate them, so branch (1) admits it by construction — which is why finding 265 put " +
+				"this sub-case out of scope. The row exists so the tolerance is recorded rather than " +
+				"rediscovered by a later round"},
+		{"bare YAML strategy key — finding 268 N3",
+			"      matrix:\n        go: [1.22, 1.23]\n", true, true,
+			"TOLERATED RESIDUAL, the last one riskclass.go's ACCEPTED LIMIT paragraph names. A GitHub " +
+				"Actions `matrix:` key is indistinguishable from a legitimate bare label: `Matrix of " +
+				"states:` and this differ only in what follows the colon, and the recognizer never reads " +
+				"what follows the colon. Latent by the same undecidability as the row above"},
+
+		// ==== ROUND 3 — DECISION: unicode list markers are REFUSED ====
+		{"unicode bullet before a real label",
+			"• State matrix: winner x loser\n", false, false,
+			"A DECISION, taken in the tightening direction, and recorded because it is a real cost: `•` " +
+				"(U+2022, category So) is neither \\p{L} nor \\p{N}, so the opener rule refuses a genuine " +
+				"matrix label carried under a unicode bullet. The alternative was widening the " +
+				"leading-marker alternation to `•·–—‣▪` and accepting these lines. The REFUSAL is what is " +
+				"pinned: it fails CLOSED — the lead reads no-matrix, rewrites `•` as `-`, and advances, " +
+				"loud and recoverable in one edit — where widening adds new ACCEPT surface in a final " +
+				"round on no measurement, and every accept this task added on no measurement became a " +
+				"finding. If a real lane hits this, flip the row and widen the alternation: a decision " +
+				"somebody makes, not a gap nobody noticed"},
+		{"en-dash bullet before a real label",
+			"– State matrix: winner x loser\n", false, false,
+			"the same decision at the other bullet a lead actually produces — U+2013 EN DASH, what an " +
+				"editor autocorrects a leading `-` into. One row per character rather than one for the " +
+				"set, because `•` is category So and `–` is category Pd: \\p{L}\\p{N} excludes them for " +
+				"different reasons, so a widening that admitted only one would leave the other row red"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -303,46 +455,102 @@ func TestMatrixRecognizerAcceptsHeadingsAndRejectsProse(t *testing.T) {
 	}
 }
 
-// TestWholeLaneClaudeMdIsNotAMatrixSection is finding 254's measured case as a
-// whole-artifact assertion rather than a single quoted line: CLAUDE.md is the
-// document that SPECIFIES this gate, it is the most likely thing a lead pastes
-// into design evidence as context, and under the shipped recognizer it PASSES
-// the gate.
+// laneGuardExclusions are the only files in the lane allowed to satisfy the
+// recognizer, because their content IS matrix fixtures: the two test files that
+// carry accepted-shape strings on purpose.
 //
-// A whole-file row belongs here rather than in the table above because the
-// defect is not any one line — it is that a long ordinary document reliably
-// contains SOME line ending on the word, and a single quoted line can be dodged
-// by a fix that special-cases it while the document still passes. The pre-mortem
-// demonstrated exactly that: a candidate regex cleared CLAUDE.md:81 by a length
-// bound and newly matched CLAUDE.md:70 and :72 instead, so the file as a whole
-// still satisfied the gate while the quoted-line row went green.
+// THE COST OF THIS LIST, stated because it is a real one and will be paid: a
+// future document with a LEGITIMATE matrix heading in it — a design note, a
+// README section that walks a state matrix, an ADR — joins this list, and
+// somebody has to notice the red and decide that. That is the price of asserting
+// over the whole tree instead of one file. It is worth paying, because the
+// alternative is what round 2 shipped: a single-file assertion is dodged by a
+// fix that special-cases that file, and the file where the defect ACTUALLY fired
+// (riskclass.go, finding 265) was not the file being guarded.
+var laneGuardExclusions = []string{
+	"internal/store/riskclass_test.go",
+	"tests/risk_class_test.go",
+}
+
+// TestNoLaneFileIsAMatrixSection is finding 254's measured case widened to
+// finding 265's: not "CLAUDE.md must not satisfy the gate" but "NOTHING a lead
+// might paste out of this repo may satisfy it".
+//
+// Round 2 guarded CLAUDE.md alone. In the same round, riskclass.go:114 — a line
+// of the comment block documenting this very recognizer — began `// matrix:` and
+// matched, and the guard could not see it. The repair shipped as a REWRAP of the
+// prose (1242e41), which is fixing the document to fit the regex. This walk is
+// the guard that makes the regex fit the documents: every .go, .md, .sql and .sh
+// file in the lane, which is the only corpus of real, un-cherry-picked prose the
+// suite has.
 //
 // On failure it names every offending line, because "the file matches" is not
-// actionable and "line 70 matches, here it is" is.
-func TestWholeLaneClaudeMdIsNotAMatrixSection(t *testing.T) {
-	// go test runs with CWD = the package dir, so the repo root is two up.
-	const path = "../../CLAUDE.md"
-	body, err := os.ReadFile(path)
-	if err != nil {
-		// A hard failure, never a skip: a guard that quietly disappears when the
-		// file moves is the guard not being there at all.
-		t.Fatalf("read %s: %v — this test's whole subject is the lane's own CLAUDE.md; "+
-			"if the path changed, fix the path, do not drop the assertion", path, err)
-	}
-	if !HasMatrixSection(string(body)) {
-		return
-	}
-	var offending []string
-	for i, line := range strings.Split(string(body), "\n") {
-		if HasMatrixSection(line) {
-			offending = append(offending, fmt.Sprintf("  %s:%d  %q", path, i+1, line))
+// actionable and "riskclass.go:114 matches, here it is" is.
+func TestNoLaneFileIsAMatrixSection(t *testing.T) {
+	// go test runs with CWD = the package dir, so the lane root is two up.
+	const root = "../.."
+	scanned := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
+		if d.IsDir() {
+			// In a worktree .git is a FILE, in a clone it is a directory; skip
+			// either, and never read whatever git has staged in there.
+			if d.Name() == ".git" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		switch filepath.Ext(path) {
+		case ".go", ".md", ".sql", ".sh":
+		default:
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return relErr
+		}
+		rel = filepath.ToSlash(rel)
+		if slices.Contains(laneGuardExclusions, rel) {
+			return nil
+		}
+		body, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		scanned++
+		if !HasMatrixSection(string(body)) {
+			return nil
+		}
+		var offending []string
+		for i, line := range strings.Split(string(body), "\n") {
+			if HasMatrixSection(line) {
+				offending = append(offending, fmt.Sprintf("  %s:%d  %q", rel, i+1, line))
+			}
+		}
+		t.Errorf("HasMatrixSection(<whole %s>) = true — a file in this lane satisfies the gate "+
+			"(findings 254, 265). Any lead who pastes this text into design evidence as context clears "+
+			"the gate with no matrix enumerated anywhere, and the green gate then reads as positive "+
+			"evidence that the walk happened. Fix the RECOGNIZER, not the file — rewrapping the prose "+
+			"is what round 2 did and what finding 265 caught. If the file genuinely carries a real "+
+			"matrix heading, add it to laneGuardExclusions and say why.\n%d offending line(s):\n%s",
+			rel, len(offending), strings.Join(offending, "\n"))
+		return nil
+	})
+	if err != nil {
+		// A hard failure, never a skip: a guard that quietly walks nothing when the
+		// layout moves is the guard not being there at all.
+		t.Fatalf("walk %s: %v — this test's subject is the whole lane; if the layout changed, "+
+			"fix the walk, do not drop the assertion", root, err)
 	}
-	t.Errorf("HasMatrixSection(<whole %s>) = true — the document that SPECIFIES this gate PASSES it "+
-		"(finding 254). Any lead who pastes the convention text into design evidence as context clears "+
-		"the gate with no matrix enumerated anywhere, and the green gate then reads as positive evidence "+
-		"that the walk happened.\n%d offending line(s):\n%s",
-		path, len(offending), strings.Join(offending, "\n"))
+	// A floor, for the same reason: a wrong root or an over-broad exclusion list
+	// turns this into a test that reads zero files and passes. The lane carries
+	// ~190 matching files, so 50 is a floor that only a broken walk trips.
+	if scanned < 50 {
+		t.Fatalf("the lane walk scanned only %d file(s) from %q — expected the whole tree. "+
+			"A guard that reads nothing passes for the wrong reason", scanned, root)
+	}
 }
 
 // TestRequiresMatrixCoversExactlyConcurrentAndDestructive pins which classes owe
