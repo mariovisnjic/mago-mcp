@@ -109,30 +109,6 @@ func reportsHeadAt(ctx context.Context, tx *sql.Tx, id int64, round int, head in
 	return reportsHead, err
 }
 
-// ReportsHeadAt is the out-of-transaction sibling of reportsHeadAt: the same
-// watermark, for a reader outside a writer transaction (task_read, to say
-// whether a recorded consolidation still speaks for the round's report pile).
-// It opens a read-only transaction and CALLS the expression above rather than
-// restating it, the way RequiredRosterCurrent calls requiredRoster — so this
-// joins the single-source ledger the 0009/0013/0019 migration comments keep
-// rather than adding another copy to it. A second copy of a freshness
-// expression is what those comments warn silently splits the gate.
-func (s *Store) ReportsHeadAt(ctx context.Context, id int64, round int, head int64) (int64, error) {
-	// ReadOnly is what keeps this DEFERRED under the DSN's _txlock=immediate, so a
-	// read never takes the write lock. The flag is purely ADVISORY, verified: a
-	// ReadOnly transaction accepted an INSERT, committed, and wrote the row, with no
-	// error at any step. So a write added inside here would compile, run, and
-	// silently reinstate the deferred read-then-write defect — move any writer added
-	// here to a non-ReadOnly transaction.
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback() // read-only; rollback is the cheap close
-
-	return reportsHeadAt(ctx, tx, id, round, head)
-}
-
 // consolidationAt returns the newest consolidation proposal for the round at
 // the given head, or ErrNoConsolidation when there is none — or when its
 // watermark trails the round's current report pile (a report landed after
@@ -170,14 +146,6 @@ func scanReviewConsolidation(row rowScanner) (ReviewConsolidation, error) {
 	return c, err
 }
 
-// scanReviewConsolidationState is scanReviewConsolidation without the report
-// column — ConsolidationStates' shape.
-func scanReviewConsolidationState(row rowScanner) (ReviewConsolidation, error) {
-	var c ReviewConsolidation
-	err := row.Scan(&c.Round, &c.Proposal, &c.StageLogID, &c.ReportsHead, &c.CreatedAt)
-	return c, err
-}
-
 // ConsolidationLog returns a task's consolidations in the order they were
 // recorded — task_read's audit trail for the seat, and the read surface the
 // consolidator's caller uses alongside the review reports.
@@ -185,13 +153,4 @@ func (s *Store) ConsolidationLog(ctx context.Context, id int64) ([]ReviewConsoli
 	return queryAll(ctx, s.db,
 		`SELECT round, proposal, report, stage_log_id, reports_head, created_at FROM review_consolidations WHERE task_id = ? ORDER BY id`,
 		[]any{id}, scanReviewConsolidation)
-}
-
-// ConsolidationStates returns the consolidations without their report text —
-// the dashboard's read: it renders only round/proposal/freshness, so the
-// heaviest column stays out of the per-poll query.
-func (s *Store) ConsolidationStates(ctx context.Context, id int64) ([]ReviewConsolidation, error) {
-	return queryAll(ctx, s.db,
-		`SELECT round, proposal, stage_log_id, reports_head, created_at FROM review_consolidations WHERE task_id = ? ORDER BY id`,
-		[]any{id}, scanReviewConsolidationState)
 }

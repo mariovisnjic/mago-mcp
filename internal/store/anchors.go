@@ -56,7 +56,7 @@ type TaskAnchors struct {
 // Each anchor is computed by CALLING the in-transaction helper the gates themselves
 // use — stageHead, requiredRoster, shipCurrent, currentRound, reviewLogManifest,
 // reportsHeadAt, openFindingCount, reviewLog — never by restating its expression
-// here. That is the RequiredRosterCurrent / ReportsHeadAt pattern: this joins the
+// here. That is the RequiredRosterCurrent / ShipCurrent pattern: this joins the
 // single-source ledger the 0009/0013/0019 migration comments keep rather than
 // adding another copy to it, which is also why the exported readers the dashboard
 // holds keep their signatures untouched — they simply stop being what task_read

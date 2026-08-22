@@ -79,9 +79,9 @@ func TestTimelineAtRed(t *testing.T) {
 		`<span class="step done">plan</span>`,
 		`<span class="step done">design</span>`,
 		`<span class="step current">red</span>`,
-		`<span class="step todo">green</span>`,
-		`<span class="step todo">review</span>`,
-		`<span class="step todo">done</span>`,
+		`<span class="step ">green</span>`,
+		`<span class="step ">review</span>`,
+		`<span class="step ">done</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("timeline at red missing %q", want)
@@ -206,5 +206,40 @@ func TestFragmentETagChangesOnReview(t *testing.T) {
 	report(t, st, "security", "pass", "no findings")
 	if getFragmentETag(t, s) == etag {
 		t.Error("fingerprint unchanged after a review report landed")
+	}
+}
+
+// TestPendingStepsRenderEmptyClassNotTodo — task 165 item 6: a pending step
+// gets Class = "todo" (progress.go), but no CSS rule targets `.step.todo`
+// (only `.step.done` and `.step.current` exist in templates/page.html) — the
+// base `.step` rule alone already gives it its look, so the "todo" class name
+// is dead weight on the wire. The fix emits "" instead, which the template
+// (`<span class="step {{$s.Class}}">`, templates/lanes.html:7) renders as
+// `class="step "` — a bare, no-op class list.
+//
+// This currently FAILS: the pending steps below render `class="step todo"`
+// today. TestTimelineAtRed (this file) and TestTimelineAdvancesThenDrifts
+// (drift_test.go) pin that same literal string for other pending steps and
+// must be updated alongside progress.go at GREEN — they are not touched here
+// because changing them now would make this red assertion's failure the only
+// signal, rather than pre-emptively silencing the very pins this task means
+// to retire.
+func TestPendingStepsRenderEmptyClassNotTodo(t *testing.T) {
+	st := newStoreWithLane(t)
+	advance(t, st, "design", "red") // green, review, done are all still pending
+	s := New(st)
+	noDiff(s)
+	body := getBody(t, s)
+	for _, want := range []string{
+		`<span class="step ">green</span>`,
+		`<span class="step ">review</span>`,
+		`<span class="step ">done</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("pending step missing %q — want an empty (no-op) class, not \"todo\"", want)
+		}
+	}
+	if strings.Contains(body, `class="step todo"`) {
+		t.Error(`a pending step still renders class="step todo" — no CSS rule targets it, emit "" instead`)
 	}
 }

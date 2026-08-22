@@ -83,8 +83,8 @@ var multibyteSections = []string{
 // unguarded (task 142).
 //
 // An em-dash inside a numstat FILENAME is accepted by review_scope — the path is
-// tab-delimited and only its extension is classified (store.DeriveScope) — which
-// is what makes declared_bytes and name_status_bytes reachable at all. All three
+// tab-delimited and only its extension is classified (store's classifyDiff) —
+// which is what makes declared_bytes and name_status_bytes reachable at all. All three
 // checkers report so the round closes whatever roster the declaration derives;
 // extra reports outside the roster are allowed, and they land BEFORE the
 // consolidation so none of them voids it.

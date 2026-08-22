@@ -32,18 +32,18 @@ import (
 // behavioural test cannot pin this invariant, because the runtime does not
 // enforce it. Reading the source does.
 
-// readOnlyTxFuncs are the eleven functions that must hold a READ-ONLY
-// transaction (task 86 added the two mutation_runs section readers to task 94's
-// original eight; task 157 added task_list's own bounded/paged reader). Keyed
-// by NAME, deliberately not by file:line: the fix edits every one of these
-// lines (and anchors.go gains a "database/sql" import that shifts the rest of
-// its file), so a line-keyed assertion would break on the very change it is
-// meant to check.
+// readOnlyTxFuncs are the nine functions that must hold a READ-ONLY
+// transaction (task 94 added the original eight; task 86 added the two
+// mutation_runs section readers; task 157 added task_list's own bounded/paged
+// reader — eleven in total. Task 165 then deleted two of task 94's original
+// eight, ReviewLogManifest and ReportsHeadAt, as dead surface with no caller
+// left outside their own tests, leaving nine). Keyed by NAME, deliberately not
+// by file:line: the fix edits every one of these lines (and anchors.go gains a
+// "database/sql" import that shifts the rest of its file), so a line-keyed
+// assertion would break on the very change it is meant to check.
 var readOnlyTxFuncs = []string{
 	"ReadAnchors",              // anchors.go   — the task_read hot path
-	"ReportsHeadAt",            // consolidation.go
 	"ListFindings",             // findings.go
-	"ReviewLogManifest",        // manifest.go
 	"ListFindingsManifest",     // manifest.go
 	"ListMutationRunsManifest", // manifest.go  — task 86's mutation_runs section (manifest)
 	"ShipCurrent",              // review.go
@@ -225,15 +225,22 @@ func TestReadOnlyTxContainNoWrites(t *testing.T) {
 // above. Both of them are "we found no writes" assertions, which a broken
 // detector satisfies trivially — a typo in writeSQL, or an AST walk that stops
 // early, would turn the guard into a no-op that passes forever. So prove the
-// detector fires on three functions that are KNOWN writers and must stay
-// writers, one per statement form.
+// detector fires on functions that are KNOWN writers and must stay writers,
+// one per statement form.
+//
+// The DELETE FROM form used to have a specimen here too (ReleaseDashboard,
+// consolidation.go) — task 165 deleted it as dead surface (ClaimDashboard's
+// claim is now sticky, never released), which was the package's only DELETE
+// FROM writer. That branch of the detector is consequently unproven again
+// until a real DELETE FROM writer exists to specimen it — writeSQL's pattern
+// itself is untouched, so this is a coverage gap in the positive control, not
+// a claim the regex stopped matching DELETE FROM.
 func TestWriteSQLDetectorActuallyFires(t *testing.T) {
 	_, funcs := storeFuncs(t)
 
 	for _, c := range []struct{ name, form string }{
 		{"RecordFinding", "INSERT INTO"},
 		{"ResolveFinding", "UPDATE ... SET"},
-		{"ReleaseDashboard", "DELETE FROM"},
 	} {
 		fd, ok := funcs[c.name]
 		if !ok {

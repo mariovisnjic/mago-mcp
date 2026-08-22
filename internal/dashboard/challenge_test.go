@@ -17,7 +17,11 @@ import (
 // These tests close round 1's revise: the /healthz marker must PROVE
 // possession of the nonce via a per-request challenge without disclosing it,
 // so a local process that polled /healthz can't replay the secret after a
-// port-swap; and the nonce is cleared when the holder's listener dies.
+// port-swap. The claim itself is sticky — it is never cleared when the
+// holder's listener dies, only ever superseded by a newer bind's own claim
+// (task 165 deleted the compare-and-clear release: a stale claim with no
+// process behind it can't answer a live HMAC challenge, so it authenticates
+// nothing on its own).
 
 func httpGet(t *testing.T, url string) string {
 	t.Helper()
@@ -66,35 +70,6 @@ func TestChallengeResponseAdoptsRealDashboardOnly(t *testing.T) {
 	replay := markerPeer(t, "N") // a plaintext-era attacker's captured nonce
 	if isMagoDashboard(st, replay) {
 		t.Error("a peer replaying the raw nonce must NOT be adopted")
-	}
-}
-
-// TestNonceClearedWhenListenerDies: when the holder's listener dies, its nonce
-// is cleared so a stale value can't authenticate anything.
-func TestNonceClearedWhenListenerDies(t *testing.T) {
-	st := newStoreWithLane(t)
-	e := NewEnsurer(st, "127.0.0.1:0")
-	if _, started, err := e.Ensure(); err != nil || !started {
-		t.Fatalf("bind: started=%v err=%v", started, err)
-	}
-	if n, _ := st.DashboardNonce(context.Background()); n == "" {
-		t.Fatal("binding should claim a nonce")
-	}
-
-	e.mu.Lock()
-	ln := e.ln
-	e.mu.Unlock()
-	ln.Close() // the listener dies; serve() must clear our nonce
-
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		if n, _ := st.DashboardNonce(context.Background()); n == "" {
-			return // cleared
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("nonce not cleared after the holder's listener died")
-		}
-		time.Sleep(20 * time.Millisecond)
 	}
 }
 

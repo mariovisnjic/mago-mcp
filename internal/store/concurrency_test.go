@@ -489,8 +489,8 @@ func pollOnce(ctx context.Context, st *Store, taskID int64) error {
 	if _, _, err := st.ReviewLog(ctx, taskID); err != nil {
 		return fmt.Errorf("ReviewLog: %w", err)
 	}
-	if _, err := st.ConsolidationStates(ctx, taskID); err != nil {
-		return fmt.Errorf("ConsolidationStates: %w", err)
+	if _, err := st.ConsolidationLogManifest(ctx, taskID); err != nil {
+		return fmt.Errorf("ConsolidationLogManifest: %w", err)
 	}
 	if _, err := st.DriftPassCurrent(ctx, taskID); err != nil {
 		return fmt.Errorf("DriftPassCurrent: %w", err)

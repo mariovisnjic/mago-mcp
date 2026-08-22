@@ -97,7 +97,6 @@ type Ensurer struct {
 	owned bool         // this process holds the listener
 	ln    net.Listener // our listener while owned
 	url   string       // last known base URL; "" = unavailable
-	nonce string       // the nonce we claimed while owned (for compare-and-clear on death)
 }
 
 // NewEnsurer builds an Ensurer for the dashboard at addr, backed by st.
@@ -151,7 +150,6 @@ func (e *Ensurer) Ensure() (url string, started bool, err error) {
 // changed at the address itself.
 type bindResult struct {
 	ln       net.Listener
-	nonce    string
 	bindErr  error
 	claimErr error
 }
@@ -176,7 +174,7 @@ func listenAndClaim(ctx context.Context, st *store.Store, addr string) bindResul
 		ln.Close()
 		return bindResult{claimErr: fmt.Errorf("claim dashboard nonce: %w", cerr)}
 	}
-	return bindResult{ln: ln, nonce: nonce}
+	return bindResult{ln: ln}
 }
 
 // attempt binds addr or adopts a live mago dashboard already holding it.
@@ -191,12 +189,12 @@ func (e *Ensurer) attempt() (string, bool, error) {
 
 	res := listenAndClaim(context.Background(), e.store, addr)
 	if res.claimErr != nil {
-		e.owned, e.ln, e.url, e.nonce = false, nil, "", ""
+		e.owned, e.ln, e.url = false, nil, ""
 		return "", false, res.claimErr
 	}
 	if res.bindErr == nil {
 		// ln.Addr() resolves a ":0" port to the real one.
-		e.owned, e.ln, e.nonce = true, res.ln, res.nonce
+		e.owned, e.ln = true, res.ln
 		e.url = "http://" + res.ln.Addr().String()
 		go e.serve(res.ln)
 		return e.url, true, nil
@@ -213,21 +211,15 @@ func (e *Ensurer) attempt() (string, bool, error) {
 
 // serve runs the dashboard on ln and, when the listener dies for any reason,
 // records that death — so a later Ensure can heal instead of handing out a
-// dead link.
+// dead link. The claimed nonce itself is left alone: a claim is never
+// released, only ever superseded by a newer bind's ClaimDashboard call (see
+// that function's doc comment) — there is nothing left here to compare-and-
+// clear.
 func (e *Ensurer) serve(ln net.Listener) {
 	err := http.Serve(ln, New(e.store))
 	e.mu.Lock()
-	nonce := e.nonce
-	e.owned, e.ln, e.url, e.nonce = false, nil, "", ""
+	e.owned, e.ln, e.url = false, nil, ""
 	e.mu.Unlock()
-	// Compare-and-clear our claim so a stale nonce can't linger; a concurrent
-	// rebind that already re-claimed keeps its nonce (the delete matches only
-	// our own row).
-	if nonce != "" {
-		if rerr := e.store.ReleaseDashboard(context.Background(), nonce); rerr != nil {
-			log.Printf("dashboard: release nonce: %v", rerr)
-		}
-	}
 	log.Printf("dashboard: %v", err)
 }
 

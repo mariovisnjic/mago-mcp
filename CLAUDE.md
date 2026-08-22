@@ -373,6 +373,11 @@ you can fix the file and refresh again.
   consults a finding — an open one never blocks a ship or a completion, which is
   what keeps it a record and not a second `review_close(revise)`. A revise round's
   required items are readable at `finding_list(task_id=N, required=true)`.
+- Findings sweep — the latent tier does not stay a record on its own: at each
+  deep-dive/retro, or every ~20 completed tasks (whichever comes first), triage
+  every open finding for the touched repo to resolved / withdrawn / kept-open
+  via finding_resolve, so finding_list stays an honest answer to "what is
+  outstanding" instead of accumulating write-only.
 - Worktree hygiene — build and verify in a scratch copy, never the lane: a
   checker or build agent that runs `go build`, `go test -c`, or
   revert-verification (`git show main:file > file`; re-run; restore) does it in

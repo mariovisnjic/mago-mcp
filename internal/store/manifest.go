@@ -8,10 +8,11 @@ import (
 
 // This file is task_read's MANIFEST projection: for every history, the same
 // query minus its heaviest column, plus that column's size in bytes. It
-// follows ConsolidationStates (consolidation.go) — the dashboard's
-// body-omitting read, which keeps the report text out of the per-poll query —
-// and generalises it, so a caller can see the SHAPE of a task (counts, ids,
+// generalises the dashboard's body-omitting read — keeping the report text out
+// of the per-poll query — so a caller can see the SHAPE of a task (counts, ids,
 // rounds, checkers, verdicts, sizes) and then fetch only the bodies it needs.
+// ConsolidationLogManifest below is now that dashboard read too (task 165
+// folded the dashboard-only ConsolidationStates into it — one fewer near-twin).
 //
 // Each projection is a SEPARATE struct rather than the verbatim one with its
 // body left empty, because the verbatim structs cannot say "absent":
@@ -112,8 +113,8 @@ type PremortemManifest struct {
 
 // PremortemLogManifest is PremortemLog without the two bodies. The dashboard
 // reads it too — the chip renders only round/verdict/head, so the per-poll query
-// never carries a sketch (ConsolidationStates' reason, served here by the
-// manifest twin rather than by a third reader).
+// never carries a sketch (the same reason ConsolidationLogManifest below serves
+// the dashboard's consolidation chip, rather than a third reader).
 func (s *Store) PremortemLogManifest(ctx context.Context, id int64) ([]PremortemManifest, error) {
 	return queryAll(ctx, s.db,
 		`SELECT round, verdict, LENGTH(CAST(sketch AS BLOB)), LENGTH(CAST(report AS BLOB)), stage_log_id, created_at
@@ -166,14 +167,19 @@ type ReviewScopeManifest struct {
 	// so it stays — only bodies project to byte counts. omitempty on BOTH
 	// shapes, so an untagged row drops the key on each side alike and the
 	// verbatim/manifest key parity holds row by row.
-	OptionalRoster       []string `json:"optional_roster,omitempty"`
-	DeclaredBytes        int      `json:"declared_bytes"`
-	NameStatusBytes      int      `json:"name_status_bytes"`
-	DeltaBytes           int      `json:"delta_bytes"`
-	DeltaNameStatusBytes int      `json:"delta_name_status_bytes"`
-	Round                int      `json:"round"`
-	StageLogID           int64    `json:"stage_log_id"`
-	CreatedAt            string   `json:"created_at"`
+	OptionalRoster []string `json:"optional_roster,omitempty"`
+	// ForcedFull mirrors the stored review_scopes.forced_full column verbatim
+	// (task 165): whether the caller passed ScopeOptions{ForceFullRoster: true}
+	// for this declaration — the escape hatch's audit trail, previously written
+	// but unreachable through any Go read.
+	ForcedFull           bool   `json:"forced_full"`
+	DeclaredBytes        int    `json:"declared_bytes"`
+	NameStatusBytes      int    `json:"name_status_bytes"`
+	DeltaBytes           int    `json:"delta_bytes"`
+	DeltaNameStatusBytes int    `json:"delta_name_status_bytes"`
+	Round                int    `json:"round"`
+	StageLogID           int64  `json:"stage_log_id"`
+	CreatedAt            string `json:"created_at"`
 	Freshness
 }
 
@@ -186,12 +192,13 @@ type scopeLogManifestRow struct {
 }
 
 // scanScopeLogManifestRow reads one row (id, class, why, optional_roster,
-// declared_bytes, name_status_bytes, delta_bytes, delta_name_status_bytes,
-// round, stage_log_id, created_at order) into a scopeLogManifestRow.
+// forced_full, declared_bytes, name_status_bytes, delta_bytes,
+// delta_name_status_bytes, round, stage_log_id, created_at order) into a
+// scopeLogManifestRow.
 func scanScopeLogManifestRow(row rowScanner) (scopeLogManifestRow, error) {
 	var r scopeLogManifestRow
 	var optional string
-	if err := row.Scan(&r.id, &r.sc.Class, &r.sc.Why, &optional, &r.sc.DeclaredBytes, &r.sc.NameStatusBytes,
+	if err := row.Scan(&r.id, &r.sc.Class, &r.sc.Why, &optional, &r.sc.ForcedFull, &r.sc.DeclaredBytes, &r.sc.NameStatusBytes,
 		&r.sc.DeltaBytes, &r.sc.DeltaNameStatusBytes, &r.sc.Round,
 		&r.sc.StageLogID, &r.sc.CreatedAt); err != nil {
 		return scopeLogManifestRow{}, err
@@ -205,7 +212,7 @@ func scanScopeLogManifestRow(row rowScanner) (scopeLogManifestRow, error) {
 // table.
 func (s *Store) ScopeLogManifest(ctx context.Context, id int64) ([]ReviewScopeManifest, error) {
 	rows, err := queryAll(ctx, s.db, `
-		SELECT s.id, s.class, s.why, s.optional_roster, LENGTH(CAST(s.declared AS BLOB)), LENGTH(CAST(s.name_status AS BLOB)),
+		SELECT s.id, s.class, s.why, s.optional_roster, s.forced_full, LENGTH(CAST(s.declared AS BLOB)), LENGTH(CAST(s.name_status AS BLOB)),
 		       LENGTH(CAST(s.delta AS BLOB)), LENGTH(CAST(s.delta_name_status AS BLOB)), s.round,
 		       s.stage_log_id, s.created_at
 		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, []any{id}, scanScopeLogManifestRow)
@@ -286,33 +293,6 @@ type ReviewDecisionManifest struct {
 	CreatedAt       string `json:"created_at"`
 }
 
-// ReviewLogManifest is ReviewLog without the report and notes bodies. task_read
-// reads it at EVERY detail level, not just manifest: the round arithmetic needs
-// each report's (round, stage head) pair and the number of closed rounds even
-// when the caller asked for neither section, and this projection carries no
-// bodies to pay for.
-//
-// The out-of-transaction sibling of reviewLogManifest, in the RequiredRosterCurrent
-// / ReportsHeadAt shape: it opens the read transaction and CALLS the expression
-// below rather than restating it, so the signature the dashboard-era callers hold
-// is unchanged while ReadAnchors can read the same two queries inside its own
-// snapshot.
-func (s *Store) ReviewLogManifest(ctx context.Context, id int64) ([]ReviewReportManifest, []ReviewDecisionManifest, error) {
-	// ReadOnly is what keeps this DEFERRED under the DSN's _txlock=immediate, so a
-	// read never takes the write lock. The flag is purely ADVISORY, verified: a
-	// ReadOnly transaction accepted an INSERT, committed, and wrote the row, with no
-	// error at any step. So a write added inside here would compile, run, and
-	// silently reinstate the deferred read-then-write defect — move any writer added
-	// here to a non-ReadOnly transaction.
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, nil, err
-	}
-	defer tx.Rollback() // read-only; rollback is the cheap close
-
-	return reviewLogManifest(ctx, tx, id)
-}
-
 // scanReviewReportManifest reads one row (id, round, checker, verdict,
 // report_bytes, stage_log_id, created_at order) into a ReviewReportManifest.
 func scanReviewReportManifest(row rowScanner) (ReviewReportManifest, error) {
@@ -365,8 +345,9 @@ type ReviewConsolidationManifest struct {
 }
 
 // ConsolidationLogManifest is ConsolidationLog without the report bodies — the
-// same shape ConsolidationStates gives the dashboard, plus the byte count and
-// the freshness field, and without the empty "report" that struct emits.
+// dashboard's per-poll read (task 165 folded the dashboard-only
+// ConsolidationStates into this one projection), plus the byte count and the
+// freshness field, and without the empty "report" the verbatim struct emits.
 func (s *Store) ConsolidationLogManifest(ctx context.Context, id int64) ([]ReviewConsolidationManifest, error) {
 	return queryAll(ctx, s.db,
 		`SELECT round, proposal, LENGTH(CAST(report AS BLOB)), stage_log_id, reports_head, created_at

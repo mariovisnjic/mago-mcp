@@ -90,14 +90,30 @@ func TestPremortemDoesNotMoveTheReportPile(t *testing.T) {
 	if _, _, err := st.RecordConsolidation(ctx, 1, "ship", "screened, nothing survives"); err != nil {
 		t.Fatalf("consolidate round 2: %v", err)
 	}
-	pileBefore, err := st.ReportsHeadAt(ctx, 1, 2, head)
+	// reportsHeadAt is unexported (task 165 dropped the out-of-transaction
+	// ReportsHeadAt wrapper, which had no caller left outside this test) — open
+	// a scoped tx to call it directly, the queryAll[T]-via-Tx pattern
+	// (queryall_test.go's TestQueryAllReturnsRowsInOrderViaTx). Rolled back
+	// immediately: it's a pure read and st.db's _txlock=immediate would
+	// otherwise hold the write lock across the writes that follow.
+	tx, err := st.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	pileBefore, err := reportsHeadAt(ctx, tx, 1, 2, head)
+	tx.Rollback()
 	if err != nil {
 		t.Fatalf("reports head: %v", err)
 	}
 
 	insertPremortem(t, st, ctx, "fail")
 
-	pileAfter, err := st.ReportsHeadAt(ctx, 1, 2, head)
+	tx, err = st.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	pileAfter, err := reportsHeadAt(ctx, tx, 1, 2, head)
+	tx.Rollback()
 	if err != nil {
 		t.Fatalf("reports head: %v", err)
 	}
