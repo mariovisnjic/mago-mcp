@@ -51,27 +51,42 @@ func watchCommand(worktree string) string {
 }
 
 // cleanRepoArg validates an OPTIONAL target-repo path for task_create/task_update.
-// A blank value means "no repo / leave unchanged" and returns ("", true). A
+// A blank value means "no repo / leave unchanged" and returns ("", true, false). A
 // non-blank value is canonicalised with filepath.Clean — so the stored key
 // matches the one task_start writes, which finding_list scopes on by exact
 // string equality ("/repo" and "/repo/." must not be two repos) — and must be
-// ABSOLUTE; a relative path returns ("", false) for the caller to refuse.
+// ABSOLUTE; a relative path returns ("", false, false) for the caller to refuse.
 //
 // Unlike task_start it does NOT stat the path for existence: this records an
 // INTENDED target (a pending task's future lane repo) that need not exist on disk
 // yet — the directory check happens at task_start when the worktree is actually
 // cut there. Mirrors the trim→Clean-when-non-empty→absolute shape of
 // task_start's repo_path validation, minus that stat.
-func cleanRepoArg(raw string) (repo string, ok bool) {
+//
+// The third return, `over`, is task 158 / finding 66's fix: repo was the one
+// free-text field with no 64KB length screen (subject/brief/name all have one
+// via tooLong; task_start's own repo_path is separately bounded by the os.Stat
+// it runs, which fails fast on an over-length path — cleanRepoArg's callers
+// skip that stat, so nothing else bounded it here). "too long" and "not
+// absolute" are different failures and must not share one message — a 70KB
+// absolute path is not "not a path", and a bad relative path is not "too
+// long" — so a plain two-value bool cannot carry which one fired; `over`
+// says so explicitly rather than leaving the two callers to guess or
+// duplicate the length check themselves (and risk one of them forgetting it,
+// reopening the exact asymmetry this fix exists to close).
+func cleanRepoArg(raw string) (repo string, ok bool, over bool) {
 	repo = strings.TrimSpace(raw)
 	if repo == "" {
-		return "", true
+		return "", true, false
+	}
+	if tooLong(repo) {
+		return "", false, true
 	}
 	repo = filepath.Clean(repo)
 	if !filepath.IsAbs(repo) {
-		return "", false
+		return "", false, false
 	}
-	return repo, true
+	return repo, true, false
 }
 
 // laneURL is the clickable dashboard deep link for a task's lane — the page

@@ -3395,6 +3395,43 @@ func TestFindingResolveRefusesToOverwriteAResolution(t *testing.T) {
 	}
 }
 
+// TestFindingListByIDFindsAClosedFindingRegardlessOfStatus is task 158(c):
+// finding_resolve's (finding_resolve.go:43) and finding_correct's
+// (finding_correct.go:102-103) own not-found remedies both say "verify the
+// finding id with finding_list" — but store.FindingFilter (findings.go:
+// 176-191) has no id axis at all, and finding_list's `status` defaults to
+// "open" (finding_list.go:397-399). finding_correct acts only on CLOSED
+// findings, so a caller chasing ITS not-found refusal is, by construction,
+// trying to verify an id that is most likely already resolved or withdrawn —
+// exactly the set the bare remedy's default excludes. The remedy as written
+// returns zero actionable rows for the case it exists to serve.
+func TestFindingListByIDFindsAClosedFindingRegardlessOfStatus(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t)
+	callEnvelope(t, cs, "task_create", map[string]any{"subject": "x", "brief": "the ask."})
+	id := openFinding(t, cs, 1, "closed, and looked up by id alone", nil)
+	if env := resolveFinding(t, cs, map[string]any{
+		"finding_id": id, "status": "resolved", "resolution": "fixed by task 158"}); env["ok"] != true {
+		t.Fatalf("finding_resolve not ok: %v", env)
+	}
+
+	// The literal remedy: finding_list with no status argument at all — the
+	// default is "open", and the finding above is now resolved.
+	env := callEnvelope(t, cs, "finding_list", map[string]any{"finding_id": id})
+	if env["ok"] != true {
+		t.Fatalf("finding_list(finding_id=%v) not ok: %v — the not-found remedy this fixes must return the row "+
+			"it names, regardless of the finding's status", id, env)
+	}
+	rows := rowsOf(t, env, "findings")
+	if len(rows) != 1 {
+		t.Fatalf("finding_list(finding_id=%v) returned %d rows, want exactly the one resolved finding it names: %v",
+			id, len(rows), rows)
+	}
+	if got := num(t, rows[0], "id"); got != id {
+		t.Errorf("finding_list(finding_id=%v) returned finding %v, want %v", id, got, id)
+	}
+}
+
 // sameInts compares a task-id sequence against the expected pattern — the
 // ORDERED form of the assertions above, where order is the property under test.
 func sameInts(got []int, want ...int) bool {

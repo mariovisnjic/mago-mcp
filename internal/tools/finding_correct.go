@@ -99,7 +99,10 @@ func (h *handlers) findingCorrect(ctx context.Context, _ *mcp.CallToolRequest, i
 	f, err := h.store.RecordFindingCorrection(ctx, in.FindingID, author, text)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return reply.Emit(reply.Fail("not-found", "verify the finding id with finding_list",
+		return reply.Emit(reply.Fail("not-found",
+			fmt.Sprintf("verify with finding_list(finding_id=%d) — it looks up by id alone, regardless of status "+
+				"(finding_correct only ever acts on a CLOSED finding, which finding_list's own default excludes)",
+				in.FindingID),
 			fmt.Sprintf("no finding with id %d", in.FindingID)))
 	case errors.Is(err, store.ErrFindingOpen):
 		// Composed from the row the store read: the refusal names the state it

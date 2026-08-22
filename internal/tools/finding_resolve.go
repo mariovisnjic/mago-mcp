@@ -40,7 +40,9 @@ func (h *handlers) findingResolve(ctx context.Context, _ *mcp.CallToolRequest, i
 	f, err := h.store.ResolveFinding(ctx, in.FindingID, status, resolution, in.ResolvedByTask)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return reply.Emit(reply.Fail("not-found", "verify the finding id with finding_list", fmt.Sprintf("no finding with id %d", in.FindingID)))
+		return reply.Emit(reply.Fail("not-found",
+			fmt.Sprintf("verify with finding_list(finding_id=%d) — it looks up by id alone, regardless of status", in.FindingID),
+			fmt.Sprintf("no finding with id %d", in.FindingID)))
 	case errors.Is(err, store.ErrNoResolvingTask):
 		// The other id in this call. Named separately from the finding's, because
 		// "not found" with the wrong id in it is a refusal the caller cannot act on.

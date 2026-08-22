@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,24 +61,49 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 	}
 
 	// Idempotent: if a lane is already open, return it instead of clobbering.
+	// It returns the SAME lane contract the fresh path does — worktree_add_command
+	// and base_ref included — because mago is git-blind: if the worktree
+	// directory was deleted, the composed command is the only route back, and a
+	// lead re-calling task_start on an already-open lane must not be left
+	// without it (task 158). base_ref is never persisted (there is no column for
+	// it — StartLane takes no base parameter), so there is nothing stored to
+	// compare THIS call's base against; it is simply used, exactly as the fresh
+	// path already does every time. repo_path IS stored (task.RepoPath), so a
+	// caller passing a DIFFERENT repo_path here gets a declared no-op instead of
+	// a silent one: a git worktree's administrative data lives under the
+	// ORIGINALLY recorded repo's .git and cannot be relocated by mago, so the
+	// recorded repo is what composes worktree_add_command/repo_path below,
+	// never the caller's fresh (and possibly stale or mistaken) argument.
 	if task.WorktreePath != "" {
 		env := reply.Envelope{
-			"task_id":       task.ID,
-			"name":          task.DisplayName(),
-			"subject":       task.Subject,
-			"status":        task.Status,
-			"stage":         task.Stage,
-			"branch":        task.Branch,
-			"worktree_path": task.WorktreePath,
-			"repo_path":     task.RepoPath,
-			"watch_command": watchCommand(task.WorktreePath),
+			"task_id":              task.ID,
+			"name":                 task.DisplayName(),
+			"subject":              task.Subject,
+			"status":               task.Status,
+			"stage":                task.Stage,
+			"branch":               task.Branch,
+			"base_ref":             base,
+			"worktree_path":        task.WorktreePath,
+			"repo_path":            task.RepoPath,
+			"worktree_add_command": worktreeAddCommand(task.RepoPath, task.Branch, task.WorktreePath, base),
+			"watch_command":        watchCommand(task.WorktreePath),
 		}
 		next := "lane already open — run watch_command to track it (the dashboard link is unavailable right now)"
+		var issues []string
 		if u := laneURL(h.dashBase(), task.ID); u != "" {
 			env["dashboard_url"] = u
 			next = "lane already open — its link is in the status line (dashboard_url is the fallback — don't repeat it in chat)"
 		} else {
-			env["issues"] = []string{"dashboard unavailable — dashboard_url omitted; check the mago server logs"}
+			issues = append(issues, "dashboard unavailable — dashboard_url omitted; check the mago server logs")
+		}
+		if repo != task.RepoPath {
+			issues = append(issues, fmt.Sprintf(
+				"repo_path=%s was not used — this lane is recorded at repo_path=%s; a git worktree can't be "+
+					"relocated by mago, so worktree_add_command and repo_path above use the recorded repo",
+				truncEcho(repo), task.RepoPath))
+		}
+		if len(issues) > 0 {
+			env["issues"] = issues
 		}
 		return reply.Emit(reply.OK(next, env))
 	}

@@ -353,12 +353,21 @@ func (p findingPosition) limitRefusal() string {
 // findingListInput is the argument schema for finding_list. Every field is
 // optional: no scope reads every task's findings, bounded by the limit.
 type findingListInput struct {
-	TaskID   int64  `json:"task_id,omitempty" jsonschema:"scope to one task's findings"`
-	RepoPath string `json:"repo_path,omitempty" jsonschema:"scope to every task that opened a lane in this repo (absolute path, as passed to task_start) — the cross-task what-is-outstanding-here query"`
-	Status   string `json:"status,omitempty" jsonschema:"open (the default) | resolved | withdrawn"`
-	Required bool   `json:"required,omitempty" jsonschema:"only the items a review_close(revise) demanded — with status=open, the next round's check-off list"`
-	Detail   string `json:"detail,omitempty" jsonschema:"lean (the default — every field except the narrative, which is the heavy one) | full (adds the narrated failure)"`
-	Limit    int    `json:"limit,omitempty" jsonschema:"max rows to return (default 50; ceiling is per projection — 120 at detail=lean, 50 at detail=full, the narrative being the heavy column, so at full the default IS the ceiling and the next rows are read at detail=lean); when more match, total says how many and issues says what is reachable and what is not"`
+	// FindingID is task 158's pasteable-true fix: finding_resolve's and
+	// finding_correct's own not-found remedies say "verify with finding_list",
+	// but neither caller necessarily knows the finding's task_id or status —
+	// especially finding_correct, which acts only on CLOSED findings, exactly
+	// the set `status`'s default (open) excludes. Set, it looks up ONE finding
+	// by id and `status` is left UNFILTERED (any status matches) unless the
+	// caller also passes one explicitly — a status guess is not needed to
+	// verify an id.
+	FindingID int64  `json:"finding_id,omitempty" jsonschema:"look up ONE finding by id, regardless of status — the id finding_record (or any finding read) returned. status is left unfiltered unless you also pass one"`
+	TaskID    int64  `json:"task_id,omitempty" jsonschema:"scope to one task's findings"`
+	RepoPath  string `json:"repo_path,omitempty" jsonschema:"scope to every task that opened a lane in this repo (absolute path, as passed to task_start) — the cross-task what-is-outstanding-here query"`
+	Status    string `json:"status,omitempty" jsonschema:"open (the default) | resolved | withdrawn — unless finding_id is set, in which case the default is unfiltered (any status)"`
+	Required  bool   `json:"required,omitempty" jsonschema:"only the items a review_close(revise) demanded — with status=open, the next round's check-off list"`
+	Detail    string `json:"detail,omitempty" jsonschema:"lean (the default — every field except the narrative, which is the heavy one) | full (adds the narrated failure)"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"max rows to return (default 50; ceiling is per projection — 120 at detail=lean, 50 at detail=full, the narrative being the heavy column, so at full the default IS the ceiling and the next rows are read at detail=lean); when more match, total says how many and issues says what is reachable and what is not"`
 	// The keyset cursor. When total > count the reply hands back next_cursor =
 	// {after_task_id, after_id} (the last returned row's (task_id, id)); pass BOTH back
 	// to read the next page. They are applied together as one anchor — a half cursor
@@ -395,10 +404,15 @@ func findingListDescription() string {
 // task of one repo, which is the query no other tool can answer.
 func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in findingListInput) (*mcp.CallToolResult, any, error) {
 	status := strings.TrimSpace(in.Status)
-	if status == "" {
+	// The "open" default is skipped for an id-scoped lookup (task 158): a
+	// point lookup by finding_id needs no status guess to land on the right
+	// row, and finding_correct's not-found remedy — the caller this exists
+	// for — acts only on CLOSED findings, exactly what the default excludes.
+	// An explicitly-passed status still narrows further either way.
+	if status == "" && in.FindingID == 0 {
 		status = "open" // a resolved finding is history, not an answer to what is outstanding
 	}
-	if !store.IsValidFindingStatus(status) {
+	if status != "" && !store.IsValidFindingStatus(status) {
 		return reply.Emit(reply.Fail("invalid-argument", "use one of: "+strings.Join(store.ValidFindingStatuses, ", ")+" (or omit for open)", "unknown status: "+truncEcho(status)))
 	}
 	detail := strings.TrimSpace(in.Detail)
@@ -467,6 +481,7 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 	}
 
 	filter := store.FindingFilter{
+		ID:          in.FindingID,
 		TaskID:      in.TaskID,
 		RepoPath:    repo,
 		Status:      status,
@@ -656,9 +671,17 @@ func (h *handlers) findingList(ctx context.Context, _ *mcp.CallToolRequest, in f
 			count, total, limit, total-count, pos.capRemedy(total-count)))
 	}
 
-	next := fmt.Sprintf("%d of %d %s finding(s)", count, total, status)
+	// statusLabel names the scope in prose: `status` itself is "" when a
+	// finding_id lookup left it unfiltered (task 158), and interpolating that
+	// blank directly would read as "1 of 1  finding(s)" — grammatically silent
+	// about the very thing that made this read different from the default.
+	statusLabel := status
+	if statusLabel == "" {
+		statusLabel = "any-status"
+	}
+	next := fmt.Sprintf("%d of %d %s finding(s)", count, total, statusLabel)
 	if total == 0 {
-		next = "no " + status + " findings in this scope"
+		next = "no " + statusLabel + " findings in this scope"
 	}
 	// The projection worth naming is the one the caller is NOT on — telling it to
 	// pass the `detail` it already passed is a no-op dressed as an action — and only

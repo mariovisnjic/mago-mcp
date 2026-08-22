@@ -174,6 +174,19 @@ var ErrCorrectionLimit = errors.New("the finding already carries the maximum num
 // which is why ListFindings returns the TOTAL matching count alongside the capped
 // rows: a caller can always tell what it did not get.
 type FindingFilter struct {
+	// ID scopes to exactly one finding by its primary key — task 158's
+	// pasteable-true fix: finding_resolve's and finding_correct's own
+	// not-found remedies point a caller here, and unlike every other axis a
+	// point lookup by id needs no `status` guess to land on the right row.
+	// Deliberately NOT a findingAxis (the same reasoning AfterTaskID/AfterID
+	// gets below): a findingAxis is a PARTITION a caller narrows BETWEEN when
+	// a cap drops rows, and "narrow by id" is not a real remedy — a caller
+	// does not already hold the id it would narrow to, that is what it is
+	// looking UP. So it is applied directly in where(), never through
+	// findingAxes/Axes(), which keeps it out of the narrowing/route prose
+	// entirely rather than surfacing as a nonsensical "split the read by
+	// `id`" suggestion.
+	ID       int64
 	TaskID   int64
 	RepoPath string
 	Status   string
@@ -321,6 +334,13 @@ func scanFinding(row interface{ Scan(...any) error }) (Finding, error) {
 func (f FindingFilter) where() (string, []any) {
 	clauses := []string{}
 	args := []any{}
+	// The id point-lookup, applied in the SAME conjunction as the axes but not
+	// as one of them (see FindingFilter.ID's own comment) — a single-row scope
+	// that bypasses the whole partition-and-narrow machinery below it.
+	if f.ID != 0 {
+		clauses = append(clauses, "f.id = ?")
+		args = append(args, f.ID)
+	}
 	for _, a := range findingAxes {
 		if !a.set(f) {
 			continue

@@ -34,7 +34,10 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	// (absolute, canonicalised with filepath.Clean, not stat'd), blank leaves it
 	// unchanged. A repo-only update is a legitimate change — the backfill path —
 	// so the "nothing to update" guard must count it too, not just subject/status.
-	repo, ok := cleanRepoArg(in.Repo)
+	repo, ok, repoOver := cleanRepoArg(in.Repo)
+	if repoOver {
+		return reply.Emit(reply.Fail("invalid-argument", "keep repo under 64KB — it is a filesystem path, not free text", "repo exceeds the 64KB limit"))
+	}
 	if !ok {
 		return reply.Emit(reply.Fail("invalid-argument", "pass repo as an absolute path to the target git repo, or omit it", "repo must be an absolute path"))
 	}
@@ -58,12 +61,22 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		}
 		subject = &s
 	}
-	if in.Status != nil && !store.IsValidStatus(*in.Status) {
-		return reply.Emit(reply.Fail(
-			"invalid-argument",
-			"use one of: "+strings.Join(store.ValidStatuses, ", "),
-			"unknown status: "+*in.Status,
-		))
+	// Trimmed before validating — mirroring task_list's identical vocabulary
+	// check (task_list.go) — and the TRIMMED pointer is what flows to every use
+	// below (the completed-gate check and the store write), never in.Status
+	// itself: passing the untrimmed pointer through would store a value like
+	// " completed" that this very check just accepted as meaning "completed".
+	var status *string
+	if in.Status != nil {
+		s := strings.TrimSpace(*in.Status)
+		if !store.IsValidStatus(s) {
+			return reply.Emit(reply.Fail(
+				"invalid-argument",
+				"use one of: "+strings.Join(store.ValidStatuses, ", "),
+				"unknown status: "+truncEcho(s),
+			))
+		}
+		status = &s
 	}
 	// The risk class, normalized through the same validator task_create uses so
 	// the two entry points cannot disagree about what is storable. A pointer to ""
@@ -80,7 +93,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 
 	// The TDD gate, pre-checked here for a friendly refusal (the CHECK
 	// constraint in the DB is the backstop): completion requires green.
-	if in.Status != nil && *in.Status == "completed" {
+	if status != nil && *status == "completed" {
 		task, err := h.store.GetTask(ctx, in.TaskID)
 		if errors.Is(err, store.ErrNotFound) {
 			return reply.Emit(reply.NotFound(in.TaskID))
@@ -151,7 +164,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	if repo != "" {
 		repoPtr = &repo
 	}
-	task, err := h.store.UpdateTask(ctx, in.TaskID, subject, in.Status, repoPtr, riskClass)
+	task, err := h.store.UpdateTask(ctx, in.TaskID, subject, status, repoPtr, riskClass)
 	if errors.Is(err, store.ErrNotFound) {
 		return reply.Emit(reply.NotFound(in.TaskID))
 	}

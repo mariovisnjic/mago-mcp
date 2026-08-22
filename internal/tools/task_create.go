@@ -81,7 +81,10 @@ func (h *handlers) taskCreate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 	// repo_path — absolute, canonicalised with filepath.Clean — but not stat'd:
 	// this records an intended target that need not exist on disk yet. Omitted
 	// (blank) stores '' (no repo), exactly as before this field existed.
-	repo, ok := cleanRepoArg(in.Repo)
+	repo, ok, repoOver := cleanRepoArg(in.Repo)
+	if repoOver {
+		return reply.Emit(reply.Fail("invalid-argument", "keep repo under 64KB — it is a filesystem path, not free text", "repo exceeds the 64KB limit"))
+	}
 	if !ok {
 		return reply.Emit(reply.Fail("invalid-argument", "pass repo as an absolute path to the target git repo, or omit it", "repo must be an absolute path"))
 	}
