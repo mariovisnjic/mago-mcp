@@ -46,22 +46,17 @@ func (s *Store) RecordDrift(ctx context.Context, id int64, verdict, report strin
 		return DriftCheck{}, err
 	}
 
-	res, err := tx.ExecContext(ctx,
+	_, createdAt, err := recordAtHead(ctx, tx, "drift_checks",
 		`INSERT INTO drift_checks (task_id, stage_log_id, verdict, report) VALUES (?, ?, ?, ?)`,
 		id, head, verdict, report)
 	if err != nil {
 		return DriftCheck{}, err
 	}
-	rowID, err := res.LastInsertId()
-	if err != nil {
+	dc := DriftCheck{Verdict: verdict, Report: report, StageLogID: head, CreatedAt: createdAt}
+	if err := tx.Commit(); err != nil {
 		return DriftCheck{}, err
 	}
-	dc := DriftCheck{Verdict: verdict, Report: report, StageLogID: head}
-	if err := tx.QueryRowContext(ctx,
-		`SELECT created_at FROM drift_checks WHERE id = ?`, rowID).Scan(&dc.CreatedAt); err != nil {
-		return DriftCheck{}, err
-	}
-	return dc, tx.Commit()
+	return dc, nil
 }
 
 // driftPassAt reports whether the newest drift check at the given head is a
@@ -88,22 +83,17 @@ func (s *Store) DriftPassCurrent(ctx context.Context, id int64) (bool, error) {
 	return ok, err
 }
 
+// scanDriftCheck reads one row (verdict, report, stage_log_id, created_at
+// order) into a DriftCheck.
+func scanDriftCheck(row rowScanner) (DriftCheck, error) {
+	var c DriftCheck
+	err := row.Scan(&c.Verdict, &c.Report, &c.StageLogID, &c.CreatedAt)
+	return c, err
+}
+
 // DriftLog returns a task's drift checks in the order they ran.
 func (s *Store) DriftLog(ctx context.Context, id int64) ([]DriftCheck, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT verdict, report, stage_log_id, created_at FROM drift_checks WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	checks := []DriftCheck{}
-	for rows.Next() {
-		var c DriftCheck
-		if err := rows.Scan(&c.Verdict, &c.Report, &c.StageLogID, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		checks = append(checks, c)
-	}
-	return checks, rows.Err()
+	return queryAll(ctx, s.db,
+		`SELECT verdict, report, stage_log_id, created_at FROM drift_checks WHERE task_id = ? ORDER BY id`,
+		[]any{id}, scanDriftCheck)
 }

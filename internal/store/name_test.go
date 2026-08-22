@@ -79,18 +79,6 @@ func TestDisplayNameDerivedWhenUnset(t *testing.T) {
 	}
 }
 
-// newNameStore opens a fresh temp-file store for the collision tests below,
-// registering cleanup — the same open dance the other store tests use inline.
-func newNameStore(t *testing.T) (*Store, context.Context) {
-	t.Helper()
-	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
-	return st, context.Background()
-}
-
 // TestDeriveNameWordBoundary pins the word-boundary rule (criterion 5): on a
 // len>25 slug, prefer the last hyphen within the 25-char budget over a mid-word
 // cut where one exists, hard-cutting only when the budget lands mid a single
@@ -154,7 +142,8 @@ func TestDeriveNameWordBoundary(t *testing.T) {
 // the suffix is STORED (not re-derived at read, which would collide again).
 func TestCreateTaskDisambiguatesCollidingNames(t *testing.T) {
 	t.Run("auto-named subjects colliding in first 25 chars", func(t *testing.T) {
-		st, ctx := newNameStore(t)
+		st := newStore(t)
+		ctx := context.Background()
 		// Both subjects derive to the same 22-char slug "statusline-surface-the"
 		// under the word-boundary rule; auto-naming (name="") stores name=''
 		// for both, so without a collision pass both DisplayName the same.
@@ -189,7 +178,8 @@ func TestCreateTaskDisambiguatesCollidingNames(t *testing.T) {
 	})
 
 	t.Run("explicit names colliding", func(t *testing.T) {
-		st, ctx := newNameStore(t)
+		st := newStore(t)
+		ctx := context.Background()
 		a, err := st.CreateTask(ctx, "first subject", "", "shared-name", "", "")
 		if err != nil {
 			t.Fatalf("create A: %v", err)
@@ -207,7 +197,8 @@ func TestCreateTaskDisambiguatesCollidingNames(t *testing.T) {
 	})
 
 	t.Run("suffix respects the 25-char budget", func(t *testing.T) {
-		st, ctx := newNameStore(t)
+		st := newStore(t)
+		ctx := context.Background()
 		// Both subjects derive to the FULL 25-char slug — the suffix must trim
 		// the base so the final name still fits the budget.
 		const base = "step-12-consolidator-seat"
@@ -240,7 +231,8 @@ func TestCreateTaskDisambiguatesCollidingNames(t *testing.T) {
 // row with an empty name column keeps it (deriving at read); only the
 // newly-created colliding task carries the suffix.
 func TestCollisionLeavesExistingRowsUntouched(t *testing.T) {
-	st, ctx := newNameStore(t)
+	st := newStore(t)
+	ctx := context.Background()
 	// A pre-0010 legacy row (name=''), inserted past the app layer, whose
 	// subject derives to "shared-subject" — the slug the new task collides on.
 	res, err := st.db.ExecContext(ctx,

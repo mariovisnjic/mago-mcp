@@ -20,15 +20,9 @@ import (
 // (round, head) pair round N+1's own roster reports use. Every collision this
 // feature could cause happens at that one key, so every test here writes there.
 
-// revisedWithPremortem is the collision fixture: round 1 closed revise, and one
-// pre-mortem sits at (round 2, head H) — the same key round 2's roster reports
-// will use, since nothing has advanced.
-func revisedWithPremortem(t *testing.T, verdict string) (*Store, context.Context) {
-	t.Helper()
-	st, ctx := revisedTask(t)
-	insertPremortem(t, st, ctx, verdict)
-	return st, ctx
-}
+// revisedWithPremortem lives in helpers_test.go now — one of the "genuinely
+// distinct higher-order fixtures" task 162's design evidence moved there
+// (criterion 2).
 
 // distinctCheckersAtHead is the literal subquery the no-scope fallback in
 // review_decisions_fresh_reports / review_consolidations_fresh_reports runs

@@ -3,8 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -51,55 +49,14 @@ var tasksTriggers = []string{
 //     not a rebuild" — and the assertion the next author needs, because a rebuild
 //     that forgets to recreate them is silent (0005_design.sql:14-15).
 func TestRiskClassMigrationIsAdditive(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "pre-risk-class.db")
+	// Selected by CONTENT rather than by number, so the test does not have to
+	// guess which slot the implementation picks.
+	stop := func(_, body string) bool { return strings.Contains(body, "risk_class") }
+	path := applyThrough(t, "pre-risk-class.db", stop)
 
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(ON)")
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
-	}
-
-	// Recreate the schema as production has it just BEFORE this task: the real
-	// migration files, in order, stopping before the one that introduces
-	// risk_class. Selected by CONTENT rather than by number, so the test does not
-	// have to guess which slot the implementation picks.
-	entries, err := os.ReadDir("migrations")
-	if err != nil {
-		t.Fatalf("read migrations dir: %v", err)
-	}
-	var files, skipped []string
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		body, err := os.ReadFile(filepath.Join("migrations", e.Name()))
-		if err != nil {
-			t.Fatalf("read %s: %v", e.Name(), err)
-		}
-		if strings.Contains(string(body), "risk_class") {
-			skipped = append(skipped, e.Name())
-			continue
-		}
-		files = append(files, e.Name())
-	}
-	sort.Strings(files)
-	sort.Strings(skipped)
-
-	if _, err := db.Exec(`CREATE TABLE schema_migrations (
-		version TEXT PRIMARY KEY,
-		applied_at TEXT NOT NULL DEFAULT (datetime('now')))`); err != nil {
-		t.Fatalf("create schema_migrations: %v", err)
-	}
-	for _, name := range files {
-		body, err := os.ReadFile(filepath.Join("migrations", name))
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
-		if _, err := db.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, name); err != nil {
-			t.Fatalf("record %s: %v", name, err)
-		}
 	}
 
 	// Two rows written before risk_class existed: one mid-flight with a lane, one
@@ -126,9 +83,9 @@ func TestRiskClassMigrationIsAdditive(t *testing.T) {
 	}
 	defer st.Close()
 
-	if len(skipped) == 0 {
-		t.Errorf("no migration introduces tasks.risk_class yet (applied all of %v). Criterion 1 "+
-			"round-trips risk_class through create/update/read/list, and there is nowhere to store it", files)
+	if skipped := migrationsMatching(t, stop); len(skipped) == 0 {
+		t.Error("no migration introduces tasks.risk_class yet. Criterion 1 " +
+			"round-trips risk_class through create/update/read/list, and there is nowhere to store it")
 	}
 
 	// --- the column's declared shape -------------------------------------

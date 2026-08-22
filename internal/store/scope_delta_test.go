@@ -142,34 +142,10 @@ func TestDeriveScopeBadDeltaRefused(t *testing.T) {
 	}
 }
 
-// revisedRoundCoverageFailed builds a task whose round 1 is fully satisfied and
-// closed REVISE, with COVERAGE returning fail — the state that must carry the
-// coverage seat forward into round 2 (criterion 11). Sibling of revisedRound
-// (round_guard_test.go), which closes all-pass.
-func revisedRoundCoverageFailed(t *testing.T) *Store {
-	t.Helper()
-	st := scopedGreenTask(t) // green + passing drift check
-	ctx := context.Background()
-	if _, _, err := st.RecordReview(ctx, 1, "security", "pass", "no findings"); err != nil {
-		t.Fatalf("security report: %v", err)
-	}
-	if _, _, err := st.RecordReview(ctx, 1, "validity", "pass", "no findings"); err != nil {
-		t.Fatalf("validity report: %v", err)
-	}
-	if _, _, err := st.RecordReview(ctx, 1, "coverage", "fail", "criterion 3 uncovered"); err != nil {
-		t.Fatalf("coverage report: %v", err)
-	}
-	if _, _, err := st.RecordReview(ctx, 1, "refuter", "pass", "tried and could not"); err != nil {
-		t.Fatalf("refuter report: %v", err)
-	}
-	if _, _, err := st.RecordConsolidation(ctx, 1, "revise", "coverage failed — fix and re-review"); err != nil {
-		t.Fatalf("consolidation: %v", err)
-	}
-	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "close criterion 3", RoundMeta{}); err != nil {
-		t.Fatalf("close revise: %v", err)
-	}
-	return st
-}
+// revisedRoundCoverageFailed lives in helpers_test.go now — one of the
+// "genuinely distinct higher-order fixtures" task 162's design evidence moved
+// there (criterion 2). Sibling of revisedRound (round_guard_test.go), which
+// closes all-pass.
 
 // TestRecordScopeCarriesForwardFailedSeat — criterion 11 through the store: a
 // round-2 delta that classes small (security+validity) must still carry the

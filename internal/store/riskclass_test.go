@@ -47,23 +47,12 @@ import (
 // classedTask returns a store holding one task with the given risk class,
 // standing at 'plan' with an open lane — the exact state a design advance is
 // made from. An empty riskClass means unset, which is what every pre-0028 row
-// carries.
+// carries. Implemented in terms of the newTaskFixture family (helpers_test.go):
+// StopAt:"lane" is exactly this stopping point, and StopAt/RiskClass are
+// independent, so a risk class here never silently advances further.
 func classedTask(t *testing.T, riskClass string) (*Store, context.Context) {
 	t.Helper()
-	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
-	ctx := context.Background()
-
-	if _, err := st.CreateTask(ctx, "class me", "", "", "", riskClass); err != nil {
-		t.Fatalf("create task (risk_class %q): %v", riskClass, err)
-	}
-	if _, err := st.StartLane(ctx, 1, "mago/1-lane", "/tmp/lane-1", ""); err != nil {
-		t.Fatalf("start lane: %v", err)
-	}
-	return st, ctx
+	return newTaskFixture(t, taskFixtureOpts{Subject: "class me", RiskClass: riskClass, StopAt: "lane"})
 }
 
 // noMatrixEvidence is design evidence in the shape this repo actually writes it

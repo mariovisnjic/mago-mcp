@@ -318,7 +318,7 @@ const findingColumns = `f.id, f.task_id, f.round, f.seat, f.title, f.narrative, 
 	f.required, f.status, f.resolution, COALESCE(f.resolved_by, 0), COALESCE(f.resolved_at, ''), f.created_at`
 
 // scanFinding reads one row (in findingColumns order) into a Finding.
-func scanFinding(row interface{ Scan(...any) error }) (Finding, error) {
+func scanFinding(row rowScanner) (Finding, error) {
 	var f Finding
 	err := row.Scan(&f.ID, &f.TaskID, &f.Round, &f.Seat, &f.Title, &f.Narrative, &f.Citation, &f.Class,
 		&f.Required, &f.Status, &f.Resolution, &f.ResolvedBy, &f.ResolvedAt, &f.CreatedAt)
@@ -661,22 +661,9 @@ func (s *Store) ListFindings(ctx context.Context, f FindingFilter) ([]Finding, i
 
 	where, args := f.where()
 	limit, limitArgs := f.limitClause()
-	rows, err := tx.QueryContext(ctx,
-		`SELECT `+findingColumns+findingsFrom+where+findingsOrder+limit, append(args, limitArgs...)...)
+	findings, err := queryAll(ctx, tx,
+		`SELECT `+findingColumns+findingsFrom+where+findingsOrder+limit, append(args, limitArgs...), scanFinding)
 	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-
-	findings := []Finding{} // non-nil so it serializes as [] not null when empty
-	for rows.Next() {
-		fi, err := scanFinding(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		findings = append(findings, fi)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
 

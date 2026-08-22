@@ -91,22 +91,17 @@ func (s *Store) RecordPremortem(ctx context.Context, id int64, verdict, sketch, 
 		return Premortem{}, err
 	}
 
-	res, err := tx.ExecContext(ctx,
+	_, createdAt, err := recordAtHead(ctx, tx, "premortems",
 		`INSERT INTO premortems (task_id, round, verdict, sketch, report, stage_log_id) VALUES (?, ?, ?, ?, ?, ?)`,
 		id, round, verdict, sketch, report, head)
 	if err != nil {
 		return Premortem{}, err
 	}
-	rowID, err := res.LastInsertId()
-	if err != nil {
+	p := Premortem{Round: round, Verdict: verdict, Sketch: sketch, Report: report, StageLogID: head, CreatedAt: createdAt}
+	if err := tx.Commit(); err != nil {
 		return Premortem{}, err
 	}
-	p := Premortem{Round: round, Verdict: verdict, Sketch: sketch, Report: report, StageLogID: head}
-	if err := tx.QueryRowContext(ctx,
-		`SELECT created_at FROM premortems WHERE id = ?`, rowID).Scan(&p.CreatedAt); err != nil {
-		return Premortem{}, err
-	}
-	return p, tx.Commit()
+	return p, nil
 }
 
 // premortemAtHead reports whether a pre-mortem for THIS round is pinned to the
@@ -136,23 +131,17 @@ func premortemAtHead(ctx context.Context, tx *sql.Tx, id, head int64, round int)
 	return ok, err
 }
 
+// scanPremortem reads one row (round, verdict, sketch, report, stage_log_id,
+// created_at order) into a Premortem.
+func scanPremortem(row rowScanner) (Premortem, error) {
+	var p Premortem
+	err := row.Scan(&p.Round, &p.Verdict, &p.Sketch, &p.Report, &p.StageLogID, &p.CreatedAt)
+	return p, err
+}
+
 // PremortemLog returns a task's pre-mortems in the order they were recorded.
 func (s *Store) PremortemLog(ctx context.Context, id int64) ([]Premortem, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryAll(ctx, s.db,
 		`SELECT round, verdict, sketch, report, stage_log_id, created_at
-		 FROM premortems WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	items := []Premortem{}
-	for rows.Next() {
-		var p Premortem
-		if err := rows.Scan(&p.Round, &p.Verdict, &p.Sketch, &p.Report, &p.StageLogID, &p.CreatedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, p)
-	}
-	return items, rows.Err()
+		 FROM premortems WHERE task_id = ? ORDER BY id`, []any{id}, scanPremortem)
 }

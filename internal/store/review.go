@@ -273,7 +273,10 @@ func (s *Store) RecordReview(ctx context.Context, id int64, checker, verdict, re
 	if missing, err = missingCheckers(ctx, tx, id, round, head); err != nil {
 		return 0, nil, err
 	}
-	return round, missing, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, nil, err
+	}
+	return round, missing, nil
 }
 
 // CloseReview records the closing step's decision for the current round.
@@ -413,7 +416,10 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 	if err != nil {
 		return 0, nil, "", ActiveRoundMeta{}, err
 	}
-	return round, nil, proposal, active, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, nil, "", ActiveRoundMeta{}, err
+	}
+	return round, nil, proposal, active, nil
 }
 
 // activeRoundMeta is the task's ACTIVE round metadata: the newest NON-EMPTY
@@ -558,46 +564,39 @@ func (s *Store) ReviewLog(ctx context.Context, id int64) ([]ReviewReport, []Revi
 	return reviewLog(ctx, tx, id)
 }
 
+// scanReviewReport reads one row (id, round, checker, verdict, report,
+// stage_log_id, created_at order) into a ReviewReport.
+func scanReviewReport(row rowScanner) (ReviewReport, error) {
+	var r ReviewReport
+	err := row.Scan(&r.ID, &r.Round, &r.Checker, &r.Verdict, &r.Report, &r.StageLogID, &r.CreatedAt)
+	return r, err
+}
+
+// scanReviewDecision reads one row (round, decision, notes, termination_rule,
+// round_commit, stage_log_id, created_at order) into a ReviewDecision.
+func scanReviewDecision(row rowScanner) (ReviewDecision, error) {
+	var d ReviewDecision
+	err := row.Scan(&d.Round, &d.Decision, &d.Notes, &d.TerminationRule, &d.RoundCommit, &d.StageLogID, &d.CreatedAt)
+	return d, err
+}
+
 // reviewLog is the in-transaction twin: every report and every decision, read in
 // the caller's snapshot. Reading the decisions HERE is what keeps the read path's
 // `round` (COUNT of decisions + 1) from being a different observation than the
 // decision rows returned beside it — the same reason reviewLogManifest exists.
 func reviewLog(ctx context.Context, tx *sql.Tx, id int64) ([]ReviewReport, []ReviewDecision, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id, round, checker, verdict, report, stage_log_id, created_at FROM review_reports WHERE task_id = ? ORDER BY id`, id)
+	reports, err := queryAll(ctx, tx,
+		`SELECT id, round, checker, verdict, report, stage_log_id, created_at FROM review_reports WHERE task_id = ? ORDER BY id`,
+		[]any{id}, scanReviewReport)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
 
-	reports := []ReviewReport{}
-	for rows.Next() {
-		var r ReviewReport
-		if err := rows.Scan(&r.ID, &r.Round, &r.Checker, &r.Verdict, &r.Report, &r.StageLogID, &r.CreatedAt); err != nil {
-			return nil, nil, err
-		}
-		reports = append(reports, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-
-	drows, err := tx.QueryContext(ctx,
+	decisions, err := queryAll(ctx, tx,
 		`SELECT round, decision, notes, termination_rule, round_commit, stage_log_id, created_at
-		 FROM review_decisions WHERE task_id = ? ORDER BY id`, id)
+		 FROM review_decisions WHERE task_id = ? ORDER BY id`, []any{id}, scanReviewDecision)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer drows.Close()
-
-	decisions := []ReviewDecision{}
-	for drows.Next() {
-		var d ReviewDecision
-		if err := drows.Scan(&d.Round, &d.Decision, &d.Notes, &d.TerminationRule, &d.RoundCommit,
-			&d.StageLogID, &d.CreatedAt); err != nil {
-			return nil, nil, err
-		}
-		decisions = append(decisions, d)
-	}
-	return reports, decisions, drows.Err()
+	return reports, decisions, nil
 }

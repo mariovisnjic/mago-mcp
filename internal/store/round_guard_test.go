@@ -14,19 +14,14 @@ import (
 // ship decision passed every older trigger and unlocked completion.
 
 // revisedRound builds a task whose round 1 is fully satisfied and closed
-// REVISE with no stage move since — the replayable state.
+// REVISE with no stage move since — the replayable state. Delegates its round
+// setup to closeableReviseRound (reround_test.go) — confirmed an exact
+// duplicate of what this function used to reimplement inline.
 func revisedRound(t *testing.T) *Store {
 	t.Helper()
 	st := scopedGreenTask(t) // green + passing drift check
 	ctx := context.Background()
-	for _, c := range ValidCheckers {
-		if _, _, err := st.RecordReview(ctx, 1, c, "pass", "no findings"); err != nil {
-			t.Fatalf("record %s: %v", c, err)
-		}
-	}
-	if _, _, err := st.RecordConsolidation(ctx, 1, "revise", "one finding survives"); err != nil {
-		t.Fatalf("record consolidation: %v", err)
-	}
+	closeableReviseRound(t, st, ctx)
 	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "fix it", RoundMeta{}); err != nil {
 		t.Fatalf("close revise: %v", err)
 	}

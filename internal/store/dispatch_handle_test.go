@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 )
 
@@ -16,16 +15,11 @@ import (
 
 // dispatchTaskStore is a fresh store with one un-started task — enough setup
 // for a dispatch, which tracks a running subagent and needs no lane.
+// Implemented in terms of the newTaskFixture family (helpers_test.go):
+// StopAt:"created" is exactly "create the task, nothing else".
 func dispatchTaskStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
-	if _, err := st.CreateTask(context.Background(), "dispatch handle me", "", "", "", ""); err != nil {
-		t.Fatalf("create task: %v", err)
-	}
+	st, _ := newTaskFixture(t, taskFixtureOpts{Subject: "dispatch handle me", StopAt: "created"})
 	return st
 }
 

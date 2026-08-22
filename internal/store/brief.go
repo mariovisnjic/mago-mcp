@@ -73,25 +73,20 @@ func (s *Store) AmendBrief(ctx context.Context, id int64, text string) (int64, s
 	return seq, composed, nil
 }
 
+// scanBriefAddendum reads one row (seq, text, created_at order) into a
+// BriefAddendum.
+func scanBriefAddendum(row rowScanner) (BriefAddendum, error) {
+	var a BriefAddendum
+	err := row.Scan(&a.Seq, &a.Text, &a.CreatedAt)
+	return a, err
+}
+
 // BriefAddenda returns a task's addenda in append order (empty slice, not nil,
 // so it serializes as [] not null when there are none).
 func (s *Store) BriefAddenda(ctx context.Context, id int64) ([]BriefAddendum, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT seq, text, created_at FROM brief_addenda WHERE task_id = ? ORDER BY seq`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	addenda := []BriefAddendum{}
-	for rows.Next() {
-		var a BriefAddendum
-		if err := rows.Scan(&a.Seq, &a.Text, &a.CreatedAt); err != nil {
-			return nil, err
-		}
-		addenda = append(addenda, a)
-	}
-	return addenda, rows.Err()
+	return queryAll(ctx, s.db,
+		`SELECT seq, text, created_at FROM brief_addenda WHERE task_id = ? ORDER BY seq`,
+		[]any{id}, scanBriefAddendum)
 }
 
 // ComposedBrief renders a task's full brief: the original (tasks.brief)
@@ -126,22 +121,10 @@ func composeBrief(ctx context.Context, q txQueryer, id int64) (string, error) {
 		return "", err
 	}
 
-	rows, err := q.QueryContext(ctx,
-		`SELECT seq, text, created_at FROM brief_addenda WHERE task_id = ? ORDER BY seq`, id)
+	addenda, err := queryAll(ctx, q,
+		`SELECT seq, text, created_at FROM brief_addenda WHERE task_id = ? ORDER BY seq`,
+		[]any{id}, scanBriefAddendum)
 	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-
-	addenda := []BriefAddendum{}
-	for rows.Next() {
-		var a BriefAddendum
-		if err := rows.Scan(&a.Seq, &a.Text, &a.CreatedAt); err != nil {
-			return "", err
-		}
-		addenda = append(addenda, a)
-	}
-	if err := rows.Err(); err != nil {
 		return "", err
 	}
 	if len(addenda) == 0 {

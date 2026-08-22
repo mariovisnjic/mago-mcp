@@ -3,9 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -34,39 +31,11 @@ import (
 // 147's 0027.
 func TestPremortemMigrationAddsTableAndTrigger(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "pre0026.db")
+	path := applyThrough(t, "pre0026.db", func(name, _ string) bool { return name >= "0026" })
 
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(ON)")
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
-	}
-	entries, err := os.ReadDir("migrations")
-	if err != nil {
-		t.Fatalf("read migrations dir: %v", err)
-	}
-	var files []string
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".sql") && e.Name() < "0026" {
-			files = append(files, e.Name())
-		}
-	}
-	sort.Strings(files)
-	if _, err := db.Exec(`CREATE TABLE schema_migrations (
-		version TEXT PRIMARY KEY,
-		applied_at TEXT NOT NULL DEFAULT (datetime('now')))`); err != nil {
-		t.Fatalf("create schema_migrations: %v", err)
-	}
-	for _, name := range files {
-		body, err := os.ReadFile(filepath.Join("migrations", name))
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
-		if _, err := db.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, name); err != nil {
-			t.Fatalf("record %s: %v", name, err)
-		}
 	}
 
 	// A green task with a lane and one recorded checker report. The drift row

@@ -43,20 +43,8 @@ import (
 // its own gap: the trigger's abort message also contains "premortem", so a
 // text-matching test passed while the Go predicate was reverted to head-only.
 
-// revisedTask returns a task standing at green whose round 1 just closed
-// 'revise' — the exact between-rounds state the gate arms in. The head has NOT
-// moved: a revise close writes no stage_log row, which is what makes the
-// window head-stable.
-func revisedTask(t *testing.T) (*Store, context.Context) {
-	t.Helper()
-	st := scopedGreenTask(t)
-	ctx := context.Background()
-	closeableReviseRound(t, st, ctx)
-	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); err != nil {
-		t.Fatalf("close round as revise: %v", err)
-	}
-	return st, ctx
-}
+// revisedTask lives in helpers_test.go now — one of the "genuinely distinct
+// higher-order fixtures" task 162's design evidence moved there (criterion 2).
 
 // insertPremortem writes one pre-mortem row at the task's CURRENT head by raw
 // SQL. Raw rather than through a store method on purpose: it proves the gate is

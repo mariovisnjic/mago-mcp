@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 )
 
@@ -14,21 +13,16 @@ import (
 // accepts a task whose repo_path is already set (it confirms/overwrites the
 // lane's repo, never conflicts). The tools layer owns validation/canonicalisation
 // (tools/repo_target_test.go); the store stores the value verbatim.
-
-func newRepoStore(t *testing.T) (*Store, context.Context) {
-	t.Helper()
-	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
-	return st, context.Background()
-}
+//
+// newRepoStore's body was byte-identical to newStore's (helpers_test.go), so
+// these tests now call newStore directly, pairing it with a plain
+// context.Background() the way newStore's own callers do.
 
 // CreateTask stores the repo at insert, so a brand-new PENDING task already
 // carries its target repo (criterion 1).
 func TestCreateTaskStoresRepoAtInsert(t *testing.T) {
-	st, ctx := newRepoStore(t)
+	st := newStore(t)
+	ctx := context.Background()
 	const repo = "/home/mario/Code/Projects/go-torrent"
 	task, err := st.CreateTask(ctx, "carries a repo", "", "", repo, "")
 	if err != nil {
@@ -53,7 +47,8 @@ func TestCreateTaskStoresRepoAtInsert(t *testing.T) {
 // An empty repo at create stores the empty string — the same "unknown repo"
 // value as before the feature (criterion 4: existing behavior untouched).
 func TestCreateTaskEmptyRepoStaysEmpty(t *testing.T) {
-	st, ctx := newRepoStore(t)
+	st := newStore(t)
+	ctx := context.Background()
 	task, err := st.CreateTask(ctx, "no repo", "", "", "", "")
 	if err != nil {
 		t.Fatalf("create task: %v", err)
@@ -67,7 +62,8 @@ func TestCreateTaskEmptyRepoStaysEmpty(t *testing.T) {
 // this feature can be tagged (criterion 1). repo is nil-tri-state like the
 // subject/status pointers: nil leaves it unchanged.
 func TestUpdateTaskSetsRepo(t *testing.T) {
-	st, ctx := newRepoStore(t)
+	st := newStore(t)
+	ctx := context.Background()
 	if _, err := st.CreateTask(ctx, "tag me later", "", "", "", ""); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
@@ -95,7 +91,8 @@ func TestUpdateTaskSetsRepo(t *testing.T) {
 // touches neither. The fixture-validity guard (repo_path actually stored) makes
 // this the pending-WITH-repo case, not a vacuous pass.
 func TestRepoSetPendingIsNotLaneOpen(t *testing.T) {
-	st, ctx := newRepoStore(t)
+	st := newStore(t)
+	ctx := context.Background()
 	const repo = "/home/mario/Code/Projects/go-torrent"
 	task, err := st.CreateTask(ctx, "pending with a repo", "", "", repo, "")
 	if err != nil {
@@ -116,7 +113,8 @@ func TestRepoSetPendingIsNotLaneOpen(t *testing.T) {
 // records/confirms the lane's repo, never conflicts or errors, and the task
 // becomes an open lane only THEN.
 func TestStartLaneAcceptsPresetRepo(t *testing.T) {
-	st, ctx := newRepoStore(t)
+	st := newStore(t)
+	ctx := context.Background()
 	const repo = "/home/mario/Code/Projects/go-torrent"
 	if _, err := st.CreateTask(ctx, "preset then start", "", "", repo, ""); err != nil {
 		t.Fatalf("create task: %v", err)

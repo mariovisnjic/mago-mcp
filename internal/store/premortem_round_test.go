@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -34,48 +33,13 @@ import (
 // TestPremortemAtOlderHeadDoesNotSatisfyGate moves the head between the two
 // revises, which is precisely why it missed this case.
 
-// twiceRevisedAtOneHead is the fixture the whole file turns on: round 1 closes
-// revise, its pre-mortem lands, and then round 2 ALSO closes revise without any
-// stage move — the shape a revise whose fix needed no code change produces.
-// Returns the head both revises share.
+// twiceRevisedAtOneHead lives in helpers_test.go now — one of the "genuinely
+// distinct higher-order fixtures" task 162's design evidence moved there
+// (criterion 2).
 //
-// The premise is asserted, not assumed: if the head moved between the two
-// closes, every test below would be testing the already-covered case instead of
-// this one, and would pass vacuously.
-func twiceRevisedAtOneHead(t *testing.T) (*Store, context.Context, int64) {
-	t.Helper()
-	st, ctx := revisedTask(t) // round 1 closed revise
-	head, err := st.StageHead(ctx, 1)
-	if err != nil {
-		t.Fatalf("stage head: %v", err)
-	}
-	insertPremortem(t, st, ctx, "fail") // round 1's pre-mortem: round 2, this head
-
-	// Round 2 runs and closes revise at the SAME head — no advance, because the
-	// fix it asked for needed no code change.
-	closeableReviseRound(t, st, ctx)
-	if _, _, _, _, err := st.CloseReview(ctx, 1, "revise", "", RoundMeta{}); err != nil {
-		t.Fatalf("close round 2 as revise: %v", err)
-	}
-
-	after, err := st.StageHead(ctx, 1)
-	if err != nil {
-		t.Fatalf("stage head: %v", err)
-	}
-	if after != head {
-		t.Fatalf("the head moved across two revise closes (%d -> %d) — this fixture exists because it does "+
-			"NOT, and with a moved head every assertion in this file tests the already-covered case", head, after)
-	}
-	var decisions int
-	if err := st.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM review_decisions WHERE task_id = 1`).Scan(&decisions); err != nil {
-		t.Fatalf("count decisions: %v", err)
-	}
-	if decisions != 2 {
-		t.Fatalf("review_decisions = %d, want 2 — the fixture needs two revise closes on the record", decisions)
-	}
-	return st, ctx, head
-}
+// The premise it asserts, not assumes: if the head moved between the two
+// closes, every test below would be testing the already-covered case instead
+// of this one, and would pass vacuously.
 
 // R2a — the defect itself. Round 1's pre-mortem must not clear round 2's gate.
 func TestSecondReviseAtOneHeadStillNeedsItsOwnPremortem(t *testing.T) {

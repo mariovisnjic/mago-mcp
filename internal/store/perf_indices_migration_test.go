@@ -3,10 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -35,53 +33,15 @@ import (
 // negative case (a never-shipped task must still be refused completion).
 func TestPerfIndicesMigrationAddsIndices(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "pre-perf-indices.db")
+
+	// idx_stage_log_task_id appears in no other migration, so it identifies
+	// this task's file without naming its number.
+	stop := func(_, body string) bool { return strings.Contains(body, "idx_stage_log_task_id") }
+	path := applyThrough(t, "pre-perf-indices.db", stop)
 
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(ON)")
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
-	}
-
-	entries, err := os.ReadDir("migrations")
-	if err != nil {
-		t.Fatalf("read migrations dir: %v", err)
-	}
-	var files, skipped []string
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		body, err := os.ReadFile(filepath.Join("migrations", e.Name()))
-		if err != nil {
-			t.Fatalf("read %s: %v", e.Name(), err)
-		}
-		// idx_stage_log_task_id appears in no other migration, so it identifies
-		// this task's file without naming its number.
-		if strings.Contains(string(body), "idx_stage_log_task_id") {
-			skipped = append(skipped, e.Name())
-			continue
-		}
-		files = append(files, e.Name())
-	}
-	sort.Strings(files)
-	sort.Strings(skipped)
-
-	if _, err := db.Exec(`CREATE TABLE schema_migrations (
-		version TEXT PRIMARY KEY,
-		applied_at TEXT NOT NULL DEFAULT (datetime('now')))`); err != nil {
-		t.Fatalf("create schema_migrations: %v", err)
-	}
-	for _, name := range files {
-		body, err := os.ReadFile(filepath.Join("migrations", name))
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
-		if _, err := db.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, name); err != nil {
-			t.Fatalf("record %s: %v", name, err)
-		}
 	}
 
 	// The nine tables the migration indexes, and the index name each gets.
@@ -179,12 +139,13 @@ func TestPerfIndicesMigrationAddsIndices(t *testing.T) {
 	}
 	defer st.Close()
 
+	skipped := migrationsMatching(t, stop)
 	if len(skipped) == 0 {
-		t.Fatalf("no migration adds the nine perf indices yet (applied all of %v). Task 153's design calls for "+
-			"an additive 0032_perf_indices.sql with nine CREATE INDEX statements over stage_log/findings/"+
-			"review_scopes/drift_checks/verify_runs/premortems/dispatches/review_decisions/review_consolidations "+
-			"— see the task's design evidence for the exact statements and the EXPLAIN QUERY PLAN before/after "+
-			"that justifies them", files)
+		t.Fatal("no migration adds the nine perf indices yet. Task 153's design calls for " +
+			"an additive 0032_perf_indices.sql with nine CREATE INDEX statements over stage_log/findings/" +
+			"review_scopes/drift_checks/verify_runs/premortems/dispatches/review_decisions/review_consolidations " +
+			"— see the task's design evidence for the exact statements and the EXPLAIN QUERY PLAN before/after " +
+			"that justifies them")
 	}
 	if len(skipped) != 1 {
 		t.Fatalf("expected exactly one migration file to add the perf indices, found %v", skipped)

@@ -57,25 +57,19 @@ type StageEventManifest struct {
 	CreatedAt     string `json:"created_at"`
 }
 
+// scanStageEventManifest reads one row (id, from_stage, to_stage,
+// evidence_bytes, created_at order) into a StageEventManifest.
+func scanStageEventManifest(row rowScanner) (StageEventManifest, error) {
+	var e StageEventManifest
+	err := row.Scan(&e.ID, &e.FromStage, &e.ToStage, &e.EvidenceBytes, &e.CreatedAt)
+	return e, err
+}
+
 // StageLogManifest is StageLog without the evidence bodies.
 func (s *Store) StageLogManifest(ctx context.Context, id int64) ([]StageEventManifest, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryAll(ctx, s.db,
 		`SELECT id, from_stage, to_stage, LENGTH(CAST(evidence AS BLOB)), created_at
-		 FROM stage_log WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	events := []StageEventManifest{}
-	for rows.Next() {
-		var e StageEventManifest
-		if err := rows.Scan(&e.ID, &e.FromStage, &e.ToStage, &e.EvidenceBytes, &e.CreatedAt); err != nil {
-			return nil, err
-		}
-		events = append(events, e)
-	}
-	return events, rows.Err()
+		 FROM stage_log WHERE task_id = ? ORDER BY id`, []any{id}, scanStageEventManifest)
 }
 
 // DriftCheckManifest is one drift check without its report.
@@ -87,25 +81,19 @@ type DriftCheckManifest struct {
 	Freshness
 }
 
+// scanDriftCheckManifest reads one row (verdict, report_bytes, stage_log_id,
+// created_at order) into a DriftCheckManifest.
+func scanDriftCheckManifest(row rowScanner) (DriftCheckManifest, error) {
+	var c DriftCheckManifest
+	err := row.Scan(&c.Verdict, &c.ReportBytes, &c.StageLogID, &c.CreatedAt)
+	return c, err
+}
+
 // DriftLogManifest is DriftLog without the report bodies.
 func (s *Store) DriftLogManifest(ctx context.Context, id int64) ([]DriftCheckManifest, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryAll(ctx, s.db,
 		`SELECT verdict, LENGTH(CAST(report AS BLOB)), stage_log_id, created_at
-		 FROM drift_checks WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	checks := []DriftCheckManifest{}
-	for rows.Next() {
-		var c DriftCheckManifest
-		if err := rows.Scan(&c.Verdict, &c.ReportBytes, &c.StageLogID, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		checks = append(checks, c)
-	}
-	return checks, rows.Err()
+		 FROM drift_checks WHERE task_id = ? ORDER BY id`, []any{id}, scanDriftCheckManifest)
 }
 
 // PremortemManifest is one pre-mortem without its sketch or attack text — the
@@ -127,23 +115,17 @@ type PremortemManifest struct {
 // never carries a sketch (ConsolidationStates' reason, served here by the
 // manifest twin rather than by a third reader).
 func (s *Store) PremortemLogManifest(ctx context.Context, id int64) ([]PremortemManifest, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryAll(ctx, s.db,
 		`SELECT round, verdict, LENGTH(CAST(sketch AS BLOB)), LENGTH(CAST(report AS BLOB)), stage_log_id, created_at
-		 FROM premortems WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+		 FROM premortems WHERE task_id = ? ORDER BY id`, []any{id}, scanPremortemManifest)
+}
 
-	items := []PremortemManifest{}
-	for rows.Next() {
-		var p PremortemManifest
-		if err := rows.Scan(&p.Round, &p.Verdict, &p.SketchBytes, &p.ReportBytes, &p.StageLogID, &p.CreatedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, p)
-	}
-	return items, rows.Err()
+// scanPremortemManifest reads one row (round, verdict, sketch_bytes,
+// report_bytes, stage_log_id, created_at order) into a PremortemManifest.
+func scanPremortemManifest(row rowScanner) (PremortemManifest, error) {
+	var p PremortemManifest
+	err := row.Scan(&p.Round, &p.Verdict, &p.SketchBytes, &p.ReportBytes, &p.StageLogID, &p.CreatedAt)
+	return p, err
 }
 
 // VerifyRunManifest is one verify run without its evidence or residual.
@@ -157,25 +139,19 @@ type VerifyRunManifest struct {
 	Freshness
 }
 
+// scanVerifyRunManifest reads one row (tier, evidence_bytes, residual_bytes,
+// verdict, stage_log_id, created_at order) into a VerifyRunManifest.
+func scanVerifyRunManifest(row rowScanner) (VerifyRunManifest, error) {
+	var v VerifyRunManifest
+	err := row.Scan(&v.Tier, &v.EvidenceBytes, &v.ResidualBytes, &v.Verdict, &v.StageLogID, &v.CreatedAt)
+	return v, err
+}
+
 // VerifyLogManifest is VerifyLog without the evidence and residual bodies.
 func (s *Store) VerifyLogManifest(ctx context.Context, id int64) ([]VerifyRunManifest, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryAll(ctx, s.db,
 		`SELECT tier, LENGTH(CAST(evidence AS BLOB)), LENGTH(CAST(residual AS BLOB)), verdict, stage_log_id, created_at
-		 FROM verify_runs WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	runs := []VerifyRunManifest{}
-	for rows.Next() {
-		var v VerifyRunManifest
-		if err := rows.Scan(&v.Tier, &v.EvidenceBytes, &v.ResidualBytes, &v.Verdict, &v.StageLogID, &v.CreatedAt); err != nil {
-			return nil, err
-		}
-		runs = append(runs, v)
-	}
-	return runs, rows.Err()
+		 FROM verify_runs WHERE task_id = ? ORDER BY id`, []any{id}, scanVerifyRunManifest)
 }
 
 // ReviewScopeManifest is one scope declaration without the declared numstat,
@@ -201,41 +177,46 @@ type ReviewScopeManifest struct {
 	Freshness
 }
 
+// scopeLogManifestRow is one ScopeLogManifest row paired with its own id —
+// the FK the roster fetch below needs but ReviewScopeManifest itself does not
+// carry.
+type scopeLogManifestRow struct {
+	sc ReviewScopeManifest
+	id int64
+}
+
+// scanScopeLogManifestRow reads one row (id, class, why, optional_roster,
+// declared_bytes, name_status_bytes, delta_bytes, delta_name_status_bytes,
+// round, stage_log_id, created_at order) into a scopeLogManifestRow.
+func scanScopeLogManifestRow(row rowScanner) (scopeLogManifestRow, error) {
+	var r scopeLogManifestRow
+	var optional string
+	if err := row.Scan(&r.id, &r.sc.Class, &r.sc.Why, &optional, &r.sc.DeclaredBytes, &r.sc.NameStatusBytes,
+		&r.sc.DeltaBytes, &r.sc.DeltaNameStatusBytes, &r.sc.Round,
+		&r.sc.StageLogID, &r.sc.CreatedAt); err != nil {
+		return scopeLogManifestRow{}, err
+	}
+	r.sc.OptionalRoster = strings.Fields(optional)
+	return r, nil
+}
+
 // ScopeLogManifest is ScopeLog without the declaration bodies. Like ScopeLog it
 // reads each row's roster in a second pass, since the checkers live in their own
 // table.
 func (s *Store) ScopeLogManifest(ctx context.Context, id int64) ([]ReviewScopeManifest, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := queryAll(ctx, s.db, `
 		SELECT s.id, s.class, s.why, s.optional_roster, LENGTH(CAST(s.declared AS BLOB)), LENGTH(CAST(s.name_status AS BLOB)),
 		       LENGTH(CAST(s.delta AS BLOB)), LENGTH(CAST(s.delta_name_status AS BLOB)), s.round,
 		       s.stage_log_id, s.created_at
-		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, id)
+		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, []any{id}, scanScopeLogManifestRow)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
-	scopes := []ReviewScopeManifest{}
-	ids := []int64{}
-	for rows.Next() {
-		var sc ReviewScopeManifest
-		var scopeID int64
-		var optional string
-		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &optional, &sc.DeclaredBytes, &sc.NameStatusBytes,
-			&sc.DeltaBytes, &sc.DeltaNameStatusBytes, &sc.Round,
-			&sc.StageLogID, &sc.CreatedAt); err != nil {
-			return nil, err
-		}
-		sc.OptionalRoster = strings.Fields(optional)
-		scopes = append(scopes, sc)
-		ids = append(ids, scopeID)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	for i, scopeID := range ids {
-		roster, err := s.scopeRoster(ctx, scopeID)
+	scopes := make([]ReviewScopeManifest, len(rows))
+	for i, r := range rows {
+		scopes[i] = r.sc
+		roster, err := s.scopeRoster(ctx, r.id)
 		if err != nil {
 			return nil, err
 		}
@@ -332,49 +313,42 @@ func (s *Store) ReviewLogManifest(ctx context.Context, id int64) ([]ReviewReport
 	return reviewLogManifest(ctx, tx, id)
 }
 
+// scanReviewReportManifest reads one row (id, round, checker, verdict,
+// report_bytes, stage_log_id, created_at order) into a ReviewReportManifest.
+func scanReviewReportManifest(row rowScanner) (ReviewReportManifest, error) {
+	var r ReviewReportManifest
+	err := row.Scan(&r.ID, &r.Round, &r.Checker, &r.Verdict, &r.ReportBytes, &r.StageLogID, &r.CreatedAt)
+	return r, err
+}
+
+// scanReviewDecisionManifest reads one row (round, decision, notes_bytes,
+// termination_rule, round_commit, stage_log_id, created_at order) into a
+// ReviewDecisionManifest.
+func scanReviewDecisionManifest(row rowScanner) (ReviewDecisionManifest, error) {
+	var d ReviewDecisionManifest
+	err := row.Scan(&d.Round, &d.Decision, &d.NotesBytes, &d.TerminationRule, &d.RoundCommit, &d.StageLogID, &d.CreatedAt)
+	return d, err
+}
+
 // reviewLogManifest is the in-transaction twin: every report's and decision's
 // shape, read in the caller's snapshot. Reading both here is what makes `round`
 // (COUNT of decisions + 1) agree with the decision rows returned beside it.
 func reviewLogManifest(ctx context.Context, tx *sql.Tx, id int64) ([]ReviewReportManifest, []ReviewDecisionManifest, error) {
-	rows, err := tx.QueryContext(ctx,
+	reports, err := queryAll(ctx, tx,
 		`SELECT id, round, checker, verdict, LENGTH(CAST(report AS BLOB)), stage_log_id, created_at
-		 FROM review_reports WHERE task_id = ? ORDER BY id`, id)
+		 FROM review_reports WHERE task_id = ? ORDER BY id`, []any{id}, scanReviewReportManifest)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
 
-	reports := []ReviewReportManifest{}
-	for rows.Next() {
-		var r ReviewReportManifest
-		if err := rows.Scan(&r.ID, &r.Round, &r.Checker, &r.Verdict, &r.ReportBytes, &r.StageLogID, &r.CreatedAt); err != nil {
-			return nil, nil, err
-		}
-		reports = append(reports, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-
-	drows, err := tx.QueryContext(ctx,
+	decisions, err := queryAll(ctx, tx,
 		`SELECT round, decision, LENGTH(CAST(notes AS BLOB)), termination_rule, round_commit,
 		        stage_log_id, created_at
-		 FROM review_decisions WHERE task_id = ? ORDER BY id`, id)
+		 FROM review_decisions WHERE task_id = ? ORDER BY id`, []any{id}, scanReviewDecisionManifest)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer drows.Close()
-
-	decisions := []ReviewDecisionManifest{}
-	for drows.Next() {
-		var d ReviewDecisionManifest
-		if err := drows.Scan(&d.Round, &d.Decision, &d.NotesBytes, &d.TerminationRule, &d.RoundCommit,
-			&d.StageLogID, &d.CreatedAt); err != nil {
-			return nil, nil, err
-		}
-		decisions = append(decisions, d)
-	}
-	return reports, decisions, drows.Err()
+	return reports, decisions, nil
 }
 
 // ReviewConsolidationManifest is one consolidation without its synthesis text.
@@ -394,23 +368,18 @@ type ReviewConsolidationManifest struct {
 // same shape ConsolidationStates gives the dashboard, plus the byte count and
 // the freshness field, and without the empty "report" that struct emits.
 func (s *Store) ConsolidationLogManifest(ctx context.Context, id int64) ([]ReviewConsolidationManifest, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryAll(ctx, s.db,
 		`SELECT round, proposal, LENGTH(CAST(report AS BLOB)), stage_log_id, reports_head, created_at
-		 FROM review_consolidations WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+		 FROM review_consolidations WHERE task_id = ? ORDER BY id`, []any{id}, scanReviewConsolidationManifest)
+}
 
-	cons := []ReviewConsolidationManifest{}
-	for rows.Next() {
-		var c ReviewConsolidationManifest
-		if err := rows.Scan(&c.Round, &c.Proposal, &c.ReportBytes, &c.StageLogID, &c.ReportsHead, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		cons = append(cons, c)
-	}
-	return cons, rows.Err()
+// scanReviewConsolidationManifest reads one row (round, proposal,
+// report_bytes, stage_log_id, reports_head, created_at order) into a
+// ReviewConsolidationManifest.
+func scanReviewConsolidationManifest(row rowScanner) (ReviewConsolidationManifest, error) {
+	var c ReviewConsolidationManifest
+	err := row.Scan(&c.Round, &c.Proposal, &c.ReportBytes, &c.StageLogID, &c.ReportsHead, &c.CreatedAt)
+	return c, err
 }
 
 // BriefAddendumManifest is one brief addendum without its text.
@@ -456,6 +425,19 @@ type FindingManifest struct {
 	Corrections []FindingCorrection `json:"corrections"`
 }
 
+// scanFindingManifest reads one row (id, task_id, round, seat, title,
+// narrative_bytes, citation, class, required, status, resolution,
+// resolved_by, resolved_at, created_at order) into a FindingManifest.
+// Corrections is left unset — attached by the caller in a second pass, the
+// same as the verbatim scanFinding leaves it for getFinding to fill.
+func scanFindingManifest(row rowScanner) (FindingManifest, error) {
+	var fi FindingManifest
+	err := row.Scan(&fi.ID, &fi.TaskID, &fi.Round, &fi.Seat, &fi.Title, &fi.NarrativeBytes,
+		&fi.Citation, &fi.Class, &fi.Required, &fi.Status, &fi.Resolution,
+		&fi.ResolvedBy, &fi.ResolvedAt, &fi.CreatedAt)
+	return fi, err
+}
+
 // ListFindingsManifest is ListFindings without the narrative bodies — same
 // filter, same order, same total, so the lean and the full list can never
 // disagree about which rows match.
@@ -479,27 +461,12 @@ func (s *Store) ListFindingsManifest(ctx context.Context, f FindingFilter) ([]Fi
 
 	where, args := f.where()
 	limit, limitArgs := f.limitClause()
-	rows, err := tx.QueryContext(ctx, `
+	findings, err := queryAll(ctx, tx, `
 		SELECT f.id, f.task_id, f.round, f.seat, f.title, LENGTH(CAST(f.narrative AS BLOB)),
 		       f.citation, f.class, f.required, f.status, f.resolution,
 		       COALESCE(f.resolved_by, 0), COALESCE(f.resolved_at, ''), f.created_at`+
-		findingsFrom+where+findingsOrder+limit, append(args, limitArgs...)...)
+		findingsFrom+where+findingsOrder+limit, append(args, limitArgs...), scanFindingManifest)
 	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-
-	findings := []FindingManifest{}
-	for rows.Next() {
-		var fi FindingManifest
-		if err := rows.Scan(&fi.ID, &fi.TaskID, &fi.Round, &fi.Seat, &fi.Title, &fi.NarrativeBytes,
-			&fi.Citation, &fi.Class, &fi.Required, &fi.Status, &fi.Resolution,
-			&fi.ResolvedBy, &fi.ResolvedAt, &fi.CreatedAt); err != nil {
-			return nil, 0, err
-		}
-		findings = append(findings, fi)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
 
@@ -560,43 +527,36 @@ func (s *Store) ListMutationRunsManifest(ctx context.Context, taskID int64, curr
 	}
 
 	lim, limArgs := mutationLimitClause(limit)
-	rows, err := tx.QueryContext(ctx, `
+	runs, err := queryAll(ctx, tx, `
 		SELECT id, task_id, round, mutant, location, edit, verdict, LENGTH(CAST(evidence AS BLOB)), created_at
-		FROM mutation_runs`+where+mutationRunsOrder+lim, append(args, limArgs...)...)
+		FROM mutation_runs`+where+mutationRunsOrder+lim, append(args, limArgs...), scanMutationRunManifest)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	return runs, total, nil
+}
 
-	runs := []MutationRunManifest{}
-	for rows.Next() {
-		var m MutationRunManifest
-		if err := rows.Scan(&m.ID, &m.TaskID, &m.Round, &m.Mutant, &m.Location, &m.Edit, &m.Verdict,
-			&m.EvidenceBytes, &m.CreatedAt); err != nil {
-			return nil, 0, err
-		}
-		runs = append(runs, m)
-	}
-	return runs, total, rows.Err()
+// scanMutationRunManifest reads one row (id, task_id, round, mutant,
+// location, edit, verdict, evidence_bytes, created_at order) into a
+// MutationRunManifest.
+func scanMutationRunManifest(row rowScanner) (MutationRunManifest, error) {
+	var m MutationRunManifest
+	err := row.Scan(&m.ID, &m.TaskID, &m.Round, &m.Mutant, &m.Location, &m.Edit, &m.Verdict,
+		&m.EvidenceBytes, &m.CreatedAt)
+	return m, err
+}
+
+// scanBriefAddendumManifest reads one row (seq, text_bytes, created_at
+// order) into a BriefAddendumManifest.
+func scanBriefAddendumManifest(row rowScanner) (BriefAddendumManifest, error) {
+	var a BriefAddendumManifest
+	err := row.Scan(&a.Seq, &a.TextBytes, &a.CreatedAt)
+	return a, err
 }
 
 // BriefAddendaManifest is BriefAddenda without the addendum text.
 func (s *Store) BriefAddendaManifest(ctx context.Context, id int64) ([]BriefAddendumManifest, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryAll(ctx, s.db,
 		`SELECT seq, LENGTH(CAST(text AS BLOB)), created_at
-		 FROM brief_addenda WHERE task_id = ? ORDER BY seq`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	addenda := []BriefAddendumManifest{}
-	for rows.Next() {
-		var a BriefAddendumManifest
-		if err := rows.Scan(&a.Seq, &a.TextBytes, &a.CreatedAt); err != nil {
-			return nil, err
-		}
-		addenda = append(addenda, a)
-	}
-	return addenda, rows.Err()
+		 FROM brief_addenda WHERE task_id = ? ORDER BY seq`, []any{id}, scanBriefAddendumManifest)
 }

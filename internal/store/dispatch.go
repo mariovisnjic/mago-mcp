@@ -170,22 +170,18 @@ func (s *Store) CloseDispatch(ctx context.Context, id int64, tokens, durationMS 
 // join that list rather than changing it. A running row has no cost to read
 // anyway: only CloseDispatch writes one.
 func (s *Store) ActiveDispatches(ctx context.Context, taskID int64) ([]Dispatch, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, label, started_at FROM dispatches WHERE task_id = ? AND ended_at IS NULL ORDER BY id`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	return queryAll(ctx, s.db,
+		`SELECT id, label, started_at FROM dispatches WHERE task_id = ? AND ended_at IS NULL ORDER BY id`,
+		[]any{taskID}, scanActiveDispatch)
+}
 
-	dispatches := []Dispatch{}
-	for rows.Next() {
-		var d Dispatch
-		if err := rows.Scan(&d.ID, &d.Label, &d.StartedAt); err != nil {
-			return nil, err
-		}
-		dispatches = append(dispatches, d)
-	}
-	return dispatches, rows.Err()
+// scanActiveDispatch reads one row (id, label, started_at order) into a
+// Dispatch — ActiveDispatches' partial shape (see its own comment for why
+// TaskID, Handle, EndedAt, Tokens and DurationMS stay zero).
+func scanActiveDispatch(row rowScanner) (Dispatch, error) {
+	var d Dispatch
+	err := row.Scan(&d.ID, &d.Label, &d.StartedAt)
+	return d, err
 }
 
 // ListDispatches returns a filtered set of dispatch records with their handle
@@ -218,20 +214,14 @@ func (s *Store) ListDispatches(ctx context.Context, f DispatchFilter) ([]Dispatc
 	}
 	q += " ORDER BY id"
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	return queryAll(ctx, s.db, q, args, scanDispatch)
+}
 
-	dispatches := []Dispatch{}
-	for rows.Next() {
-		var d Dispatch
-		if err := rows.Scan(&d.ID, &d.TaskID, &d.Label, &d.Handle, &d.StartedAt, &d.EndedAt,
-			&d.Tokens, &d.DurationMS); err != nil {
-			return nil, err
-		}
-		dispatches = append(dispatches, d)
-	}
-	return dispatches, rows.Err()
+// scanDispatch reads one row (id, task_id, label, handle, started_at,
+// ended_at, tokens, duration_ms order) into a Dispatch — ListDispatches' full
+// shape.
+func scanDispatch(row rowScanner) (Dispatch, error) {
+	var d Dispatch
+	err := row.Scan(&d.ID, &d.TaskID, &d.Label, &d.Handle, &d.StartedAt, &d.EndedAt, &d.Tokens, &d.DurationMS)
+	return d, err
 }

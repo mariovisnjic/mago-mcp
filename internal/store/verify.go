@@ -58,22 +58,17 @@ func (s *Store) RecordVerify(ctx context.Context, id int64, tier, evidence, resi
 		return VerifyRun{}, err
 	}
 
-	res, err := tx.ExecContext(ctx,
+	_, createdAt, err := recordAtHead(ctx, tx, "verify_runs",
 		`INSERT INTO verify_runs (task_id, stage_log_id, tier, evidence, residual, verdict) VALUES (?, ?, ?, ?, ?, ?)`,
 		id, head, tier, evidence, residual, verdict)
 	if err != nil {
 		return VerifyRun{}, err
 	}
-	rowID, err := res.LastInsertId()
-	if err != nil {
+	vr := VerifyRun{Tier: tier, Evidence: evidence, Residual: residual, Verdict: verdict, StageLogID: head, CreatedAt: createdAt}
+	if err := tx.Commit(); err != nil {
 		return VerifyRun{}, err
 	}
-	vr := VerifyRun{Tier: tier, Evidence: evidence, Residual: residual, Verdict: verdict, StageLogID: head}
-	if err := tx.QueryRowContext(ctx,
-		`SELECT created_at FROM verify_runs WHERE id = ?`, rowID).Scan(&vr.CreatedAt); err != nil {
-		return VerifyRun{}, err
-	}
-	return vr, tx.Commit()
+	return vr, nil
 }
 
 // verifyPassAt reports whether the newest verify run at the given head is a
@@ -101,22 +96,17 @@ func (s *Store) VerifyPassCurrent(ctx context.Context, id int64) (bool, error) {
 	return ok, err
 }
 
+// scanVerifyRun reads one row (tier, evidence, residual, verdict,
+// stage_log_id, created_at order) into a VerifyRun.
+func scanVerifyRun(row rowScanner) (VerifyRun, error) {
+	var v VerifyRun
+	err := row.Scan(&v.Tier, &v.Evidence, &v.Residual, &v.Verdict, &v.StageLogID, &v.CreatedAt)
+	return v, err
+}
+
 // VerifyLog returns a task's verify runs in the order they ran.
 func (s *Store) VerifyLog(ctx context.Context, id int64) ([]VerifyRun, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT tier, evidence, residual, verdict, stage_log_id, created_at FROM verify_runs WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	runs := []VerifyRun{}
-	for rows.Next() {
-		var v VerifyRun
-		if err := rows.Scan(&v.Tier, &v.Evidence, &v.Residual, &v.Verdict, &v.StageLogID, &v.CreatedAt); err != nil {
-			return nil, err
-		}
-		runs = append(runs, v)
-	}
-	return runs, rows.Err()
+	return queryAll(ctx, s.db,
+		`SELECT tier, evidence, residual, verdict, stage_log_id, created_at FROM verify_runs WHERE task_id = ? ORDER BY id`,
+		[]any{id}, scanVerifyRun)
 }

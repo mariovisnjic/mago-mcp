@@ -85,22 +85,17 @@ func (s *Store) RecordConsolidation(ctx context.Context, id int64, proposal, rep
 		return ReviewConsolidation{}, nil, err
 	}
 
-	res, err := tx.ExecContext(ctx,
+	_, createdAt, err := recordAtHead(ctx, tx, "review_consolidations",
 		`INSERT INTO review_consolidations (task_id, round, proposal, report, stage_log_id, reports_head) VALUES (?, ?, ?, ?, ?, ?)`,
 		id, round, proposal, report, head, reportsHead)
 	if err != nil {
 		return ReviewConsolidation{}, nil, err
 	}
-	rowID, err := res.LastInsertId()
-	if err != nil {
+	rc = ReviewConsolidation{Round: round, Proposal: proposal, Report: report, StageLogID: head, ReportsHead: reportsHead, CreatedAt: createdAt}
+	if err := tx.Commit(); err != nil {
 		return ReviewConsolidation{}, nil, err
 	}
-	rc = ReviewConsolidation{Round: round, Proposal: proposal, Report: report, StageLogID: head, ReportsHead: reportsHead}
-	if err := tx.QueryRowContext(ctx,
-		`SELECT created_at FROM review_consolidations WHERE id = ?`, rowID).Scan(&rc.CreatedAt); err != nil {
-		return ReviewConsolidation{}, nil, err
-	}
-	return rc, nil, tx.Commit()
+	return rc, nil, nil
 }
 
 // reportsHeadAt returns MAX(review_reports.id) for the round at the given
@@ -167,46 +162,36 @@ func consolidationAt(ctx context.Context, tx *sql.Tx, id int64, round int, head 
 	return proposal, nil
 }
 
+// scanReviewConsolidation reads one row (round, proposal, report,
+// stage_log_id, reports_head, created_at order) into a ReviewConsolidation.
+func scanReviewConsolidation(row rowScanner) (ReviewConsolidation, error) {
+	var c ReviewConsolidation
+	err := row.Scan(&c.Round, &c.Proposal, &c.Report, &c.StageLogID, &c.ReportsHead, &c.CreatedAt)
+	return c, err
+}
+
+// scanReviewConsolidationState is scanReviewConsolidation without the report
+// column — ConsolidationStates' shape.
+func scanReviewConsolidationState(row rowScanner) (ReviewConsolidation, error) {
+	var c ReviewConsolidation
+	err := row.Scan(&c.Round, &c.Proposal, &c.StageLogID, &c.ReportsHead, &c.CreatedAt)
+	return c, err
+}
+
 // ConsolidationLog returns a task's consolidations in the order they were
 // recorded — task_read's audit trail for the seat, and the read surface the
 // consolidator's caller uses alongside the review reports.
 func (s *Store) ConsolidationLog(ctx context.Context, id int64) ([]ReviewConsolidation, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT round, proposal, report, stage_log_id, reports_head, created_at FROM review_consolidations WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	cons := []ReviewConsolidation{}
-	for rows.Next() {
-		var c ReviewConsolidation
-		if err := rows.Scan(&c.Round, &c.Proposal, &c.Report, &c.StageLogID, &c.ReportsHead, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		cons = append(cons, c)
-	}
-	return cons, rows.Err()
+	return queryAll(ctx, s.db,
+		`SELECT round, proposal, report, stage_log_id, reports_head, created_at FROM review_consolidations WHERE task_id = ? ORDER BY id`,
+		[]any{id}, scanReviewConsolidation)
 }
 
 // ConsolidationStates returns the consolidations without their report text —
 // the dashboard's read: it renders only round/proposal/freshness, so the
 // heaviest column stays out of the per-poll query.
 func (s *Store) ConsolidationStates(ctx context.Context, id int64) ([]ReviewConsolidation, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT round, proposal, stage_log_id, reports_head, created_at FROM review_consolidations WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	cons := []ReviewConsolidation{}
-	for rows.Next() {
-		var c ReviewConsolidation
-		if err := rows.Scan(&c.Round, &c.Proposal, &c.StageLogID, &c.ReportsHead, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		cons = append(cons, c)
-	}
-	return cons, rows.Err()
+	return queryAll(ctx, s.db,
+		`SELECT round, proposal, stage_log_id, reports_head, created_at FROM review_consolidations WHERE task_id = ? ORDER BY id`,
+		[]any{id}, scanReviewConsolidationState)
 }

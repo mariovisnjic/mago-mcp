@@ -821,7 +821,10 @@ func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, 
 		`SELECT created_at FROM review_scopes WHERE id = ?`, scopeID).Scan(&sc.CreatedAt); err != nil {
 		return ReviewScope{}, err
 	}
-	return sc, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return ReviewScope{}, err
+	}
+	return sc, nil
 }
 
 // requiredRoster returns the checkers the current round must hear from at the
@@ -890,36 +893,40 @@ func (s *Store) RequiredRosterCurrent(ctx context.Context, id int64) ([]string, 
 	return requiredRoster(ctx, tx, id, head)
 }
 
+// scopeLogRow is one ScopeLog row paired with its own id — the FK the
+// roster fetch below needs but ReviewScope itself does not carry.
+type scopeLogRow struct {
+	sc ReviewScope
+	id int64
+}
+
+// scanScopeLogRow reads one row (id, class, why, optional_roster, declared,
+// name_status, delta, delta_name_status, round, stage_log_id, created_at
+// order) into a scopeLogRow.
+func scanScopeLogRow(row rowScanner) (scopeLogRow, error) {
+	var r scopeLogRow
+	var optional string
+	if err := row.Scan(&r.id, &r.sc.Class, &r.sc.Why, &optional, &r.sc.Declared, &r.sc.NameStatus,
+		&r.sc.Delta, &r.sc.DeltaNameStatus, &r.sc.Round, &r.sc.StageLogID, &r.sc.CreatedAt); err != nil {
+		return scopeLogRow{}, err
+	}
+	r.sc.OptionalRoster = strings.Fields(optional) // "" stores "none": zero fields, omitempty drops the key
+	return r, nil
+}
+
 // ScopeLog returns a task's scope declarations in the order they were made.
 func (s *Store) ScopeLog(ctx context.Context, id int64) ([]ReviewScope, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := queryAll(ctx, s.db, `
 		SELECT s.id, s.class, s.why, s.optional_roster, s.declared, s.name_status, s.delta, s.delta_name_status, s.round, s.stage_log_id, s.created_at
-		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, id)
+		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, []any{id}, scanScopeLogRow)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
-	scopes := []ReviewScope{}
-	ids := []int64{}
-	for rows.Next() {
-		var sc ReviewScope
-		var scopeID int64
-		var optional string
-		if err := rows.Scan(&scopeID, &sc.Class, &sc.Why, &optional, &sc.Declared, &sc.NameStatus,
-			&sc.Delta, &sc.DeltaNameStatus, &sc.Round, &sc.StageLogID, &sc.CreatedAt); err != nil {
-			return nil, err
-		}
-		sc.OptionalRoster = strings.Fields(optional) // "" stores "none": zero fields, omitempty drops the key
-		scopes = append(scopes, sc)
-		ids = append(ids, scopeID)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	for i, scopeID := range ids {
-		roster, err := s.scopeRoster(ctx, scopeID)
+	scopes := make([]ReviewScope, len(rows))
+	for i, r := range rows {
+		scopes[i] = r.sc
+		roster, err := s.scopeRoster(ctx, r.id)
 		if err != nil {
 			return nil, err
 		}

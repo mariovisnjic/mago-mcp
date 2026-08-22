@@ -2,8 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -25,55 +23,16 @@ import (
 // review_scope_checkers would have to drop and recreate both fresh_reports
 // triggers (the 0024 hazard list); this test refuses that shape.
 func TestOptionalRosterMigrationIsAdditive(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "pre-optional-roster.db")
-
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(ON)")
-	if err != nil {
-		t.Fatalf("open raw db: %v", err)
-	}
-
 	// Recreate the schema as production has it just BEFORE this task: the real
 	// migration files, in order, stopping before the one that introduces
 	// optional_roster. Selected by CONTENT rather than by number, so the test
 	// does not have to guess which slot the implementation picks.
-	entries, err := os.ReadDir("migrations")
-	if err != nil {
-		t.Fatalf("read migrations dir: %v", err)
-	}
-	var files, skipped []string
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		body, err := os.ReadFile(filepath.Join("migrations", e.Name()))
-		if err != nil {
-			t.Fatalf("read %s: %v", e.Name(), err)
-		}
-		if strings.Contains(string(body), "optional_roster") {
-			skipped = append(skipped, e.Name())
-			continue
-		}
-		files = append(files, e.Name())
-	}
-	sort.Strings(files)
-	sort.Strings(skipped)
+	stop := func(_, body string) bool { return strings.Contains(body, "optional_roster") }
+	path := applyThrough(t, "pre-optional-roster.db", stop)
 
-	if _, err := db.Exec(`CREATE TABLE schema_migrations (
-		version TEXT PRIMARY KEY,
-		applied_at TEXT NOT NULL DEFAULT (datetime('now')))`); err != nil {
-		t.Fatalf("create schema_migrations: %v", err)
-	}
-	for _, name := range files {
-		body, err := os.ReadFile(filepath.Join("migrations", name))
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
-		if _, err := db.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, name); err != nil {
-			t.Fatalf("record %s: %v", name, err)
-		}
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
 	}
 
 	// A scope row written before the columns existed, with its recorded roster:
@@ -103,10 +62,10 @@ func TestOptionalRosterMigrationIsAdditive(t *testing.T) {
 	}
 	defer st.Close()
 
-	if len(skipped) == 0 {
-		t.Errorf("no migration introduces review_scopes.optional_roster yet (applied all of %v). "+
-			"Criterion 1 tags seats optional on round >= 2 and the tags are recorded beside the "+
-			"declaration, so there is nowhere to store them", files)
+	if skipped := migrationsMatching(t, stop); len(skipped) == 0 {
+		t.Error("no migration introduces review_scopes.optional_roster yet. " +
+			"Criterion 1 tags seats optional on round >= 2 and the tags are recorded beside the " +
+			"declaration, so there is nowhere to store them")
 	}
 
 	// --- the columns' declared shapes -------------------------------------

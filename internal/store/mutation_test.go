@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -19,17 +18,11 @@ import (
 // mutationHostStore opens a store with one task (id 1) for the FK — a mutation
 // run REFERENCES tasks(id), and nothing else about the task's state matters:
 // RecordMutationRun mirrors RecordFinding/CloseDispatch and takes a task in any
-// status.
+// status. Implemented in terms of the newTaskFixture family (helpers_test.go):
+// StopAt:"created" is exactly "create the task, nothing else".
 func mutationHostStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
-	if _, err := st.CreateTask(context.Background(), "mutation host", "", "", "", ""); err != nil {
-		t.Fatalf("create task: %v", err)
-	}
+	st, _ := newTaskFixture(t, taskFixtureOpts{Subject: "mutation host", StopAt: "created"})
 	return st
 }
 

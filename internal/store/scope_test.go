@@ -3,36 +3,16 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 // scopedGreenTask builds a task at green with a lane and a passing drift
-// check — the state every scope scenario starts from.
+// check — the state every scope scenario starts from. Implemented in terms of
+// the newTaskFixture family (helpers_test.go): same subject, same StopAt.
 func scopedGreenTask(t *testing.T) *Store {
 	t.Helper()
-	st, err := OpenForTest(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
-	ctx := context.Background()
-
-	if _, err := st.CreateTask(ctx, "scope me", "", "", "", ""); err != nil {
-		t.Fatalf("create task: %v", err)
-	}
-	if _, err := st.StartLane(ctx, 1, "mago/1-lane", "/tmp/lane-1", ""); err != nil {
-		t.Fatalf("start lane: %v", err)
-	}
-	for _, stage := range []string{"design", "red", "green"} {
-		if _, err := st.AdvanceStage(ctx, 1, stage, "evidence: "+stage); err != nil {
-			t.Fatalf("advance %s: %v", stage, err)
-		}
-	}
-	if _, err := st.RecordDrift(ctx, 1, "pass", "no drift"); err != nil {
-		t.Fatalf("record drift: %v", err)
-	}
+	st, _ := newTaskFixture(t, taskFixtureOpts{Subject: "scope me", StopAt: "green"})
 	return st
 }
 

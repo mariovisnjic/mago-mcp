@@ -248,7 +248,7 @@ func (t Task) LaneOpen() bool {
 const taskColumns = `id, subject, name, brief, status, stage, branch, worktree_path, repo_path, risk_class, created_at, updated_at`
 
 // scanTask reads one row (in taskColumns order) into a Task.
-func scanTask(row interface{ Scan(...any) error }) (Task, error) {
+func scanTask(row rowScanner) (Task, error) {
 	var t Task
 	err := row.Scan(&t.ID, &t.Subject, &t.Name, &t.Brief, &t.Status, &t.Stage, &t.Branch, &t.WorktreePath, &t.RepoPath, &t.RiskClass, &t.CreatedAt, &t.UpdatedAt)
 	return t, err
@@ -1197,46 +1197,28 @@ func (s *Store) AdvanceStage(ctx context.Context, id int64, to, evidence string)
 	return t, nil
 }
 
+// scanStageEvent reads one row (id, from_stage, to_stage, evidence,
+// created_at order) into a StageEvent.
+func scanStageEvent(row rowScanner) (StageEvent, error) {
+	var e StageEvent
+	err := row.Scan(&e.ID, &e.FromStage, &e.ToStage, &e.Evidence, &e.CreatedAt)
+	return e, err
+}
+
 // StageLog returns a task's stage transitions in the order they happened.
 func (s *Store) StageLog(ctx context.Context, id int64) ([]StageEvent, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, from_stage, to_stage, evidence, created_at FROM stage_log WHERE task_id = ? ORDER BY id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	events := []StageEvent{}
-	for rows.Next() {
-		var e StageEvent
-		if err := rows.Scan(&e.ID, &e.FromStage, &e.ToStage, &e.Evidence, &e.CreatedAt); err != nil {
-			return nil, err
-		}
-		events = append(events, e)
-	}
-	return events, rows.Err()
+	return queryAll(ctx, s.db,
+		`SELECT id, from_stage, to_stage, evidence, created_at FROM stage_log WHERE task_id = ? ORDER BY id`,
+		[]any{id}, scanStageEvent)
 }
 
 // ListLanes returns every task with an open lane (a worktree path) that is
 // still being worked (in_progress), ordered by id. Completing or abandoning a
 // task therefore clears it from the dashboard even before any lane teardown.
 func (s *Store) ListLanes(ctx context.Context) ([]Task, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+taskColumns+` FROM tasks WHERE worktree_path <> '' AND status = 'in_progress' ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	lanes := []Task{}
-	for rows.Next() {
-		t, err := scanTask(rows)
-		if err != nil {
-			return nil, err
-		}
-		lanes = append(lanes, t)
-	}
-	return lanes, rows.Err()
+	return queryAll(ctx, s.db,
+		`SELECT `+taskColumns+` FROM tasks WHERE worktree_path <> '' AND status = 'in_progress' ORDER BY id`,
+		nil, scanTask)
 }
 
 // ErrStoreVersionAhead is returned by migrate (and so by Open) when

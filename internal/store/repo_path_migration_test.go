@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -37,55 +36,18 @@ import (
 //   - nothing else about an existing row changes. It is an ALTER TABLE ADD
 //     COLUMN plus an UPDATE, not a rebuild.
 func TestRepoPathMigrationBackfillsFromWorktreePath(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "pre-findings.db")
-
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(ON)")
-	if err != nil {
-		t.Fatalf("open raw db: %v", err)
-	}
-
 	// Recreate the schema as production has it just BEFORE this task: the real
 	// migration files, in order, stopping before the one that introduces
 	// repo_path/findings. Selected by CONTENT rather than by number, so the test
 	// does not have to guess which version the implementation picks.
-	entries, err := os.ReadDir("migrations")
-	if err != nil {
-		t.Fatalf("read migrations dir: %v", err)
+	stop := func(_, body string) bool {
+		return strings.Contains(body, "repo_path") || strings.Contains(body, "findings")
 	}
-	var files, skipped []string
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		body, err := os.ReadFile(filepath.Join("migrations", e.Name()))
-		if err != nil {
-			t.Fatalf("read %s: %v", e.Name(), err)
-		}
-		if strings.Contains(string(body), "repo_path") || strings.Contains(string(body), "findings") {
-			skipped = append(skipped, e.Name())
-			continue
-		}
-		files = append(files, e.Name())
-	}
-	sort.Strings(files)
-	sort.Strings(skipped)
+	path := applyThrough(t, "pre-findings.db", stop)
 
-	if _, err := db.Exec(`CREATE TABLE schema_migrations (
-		version TEXT PRIMARY KEY,
-		applied_at TEXT NOT NULL DEFAULT (datetime('now')))`); err != nil {
-		t.Fatalf("create schema_migrations: %v", err)
-	}
-	for _, name := range files {
-		body, err := os.ReadFile(filepath.Join("migrations", name))
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
-		if _, err := db.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, name); err != nil {
-			t.Fatalf("record %s: %v", name, err)
-		}
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
 	}
 
 	// Four lanes, three of them derivable and one not.
@@ -133,9 +95,9 @@ func TestRepoPathMigrationBackfillsFromWorktreePath(t *testing.T) {
 	}
 	defer st.Close()
 
-	if len(skipped) == 0 {
-		t.Errorf("no migration introduces tasks.repo_path or the findings table yet (applied all of %v). "+
-			"Criterion 2 lists findings ACROSS tasks for a repo, and the repo is not stored anywhere today", files)
+	if skipped := migrationsMatching(t, stop); len(skipped) == 0 {
+		t.Error("no migration introduces tasks.repo_path or the findings table yet. " +
+			"Criterion 2 lists findings ACROSS tasks for a repo, and the repo is not stored anywhere today")
 	}
 
 	type column struct {

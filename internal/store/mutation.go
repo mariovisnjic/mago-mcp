@@ -60,7 +60,7 @@ const mutationRunColumns = `id, task_id, round, mutant, location, edit, verdict,
 const mutationRunsOrder = ` ORDER BY mutant, round, id`
 
 // scanMutationRun reads one row (in mutationRunColumns order) into a MutationRun.
-func scanMutationRun(row interface{ Scan(...any) error }) (MutationRun, error) {
+func scanMutationRun(row rowScanner) (MutationRun, error) {
 	var m MutationRun
 	err := row.Scan(&m.ID, &m.TaskID, &m.Round, &m.Mutant, &m.Location, &m.Edit, &m.Verdict, &m.Evidence, &m.CreatedAt)
 	return m, err
@@ -169,23 +169,13 @@ func (s *Store) ListMutationRuns(ctx context.Context, taskID int64, currentRound
 	}
 
 	lim, limArgs := mutationLimitClause(limit)
-	rows, err := tx.QueryContext(ctx,
+	runs, err := queryAll(ctx, tx,
 		`SELECT `+mutationRunColumns+` FROM mutation_runs`+where+mutationRunsOrder+lim,
-		append(args, limArgs...)...)
+		append(args, limArgs...), scanMutationRun)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-
-	runs := []MutationRun{} // non-nil so it serializes as [] not null when empty
-	for rows.Next() {
-		m, err := scanMutationRun(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		runs = append(runs, m)
-	}
-	return runs, total, rows.Err()
+	return runs, total, nil
 }
 
 // MutationRegressionRuns returns the NEWEST run per (round, mutant) for a task, in
@@ -195,25 +185,11 @@ func (s *Store) ListMutationRuns(ctx context.Context, taskID int64, currentRound
 // corrected. There is no UNIQUE(task_id, round, mutant), which is exactly why this
 // dedupe is a query rather than a constraint.
 func (s *Store) MutationRegressionRuns(ctx context.Context, taskID int64) ([]MutationRun, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryAll(ctx, s.db,
 		`SELECT `+mutationRunColumns+` FROM mutation_runs
 		 WHERE task_id = ?
 		   AND id = (SELECT MAX(id) FROM mutation_runs sub
 		             WHERE sub.task_id = mutation_runs.task_id
 		               AND sub.round = mutation_runs.round
-		               AND sub.mutant = mutation_runs.mutant)`+mutationRunsOrder, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	runs := []MutationRun{}
-	for rows.Next() {
-		m, err := scanMutationRun(rows)
-		if err != nil {
-			return nil, err
-		}
-		runs = append(runs, m)
-	}
-	return runs, rows.Err()
+		               AND sub.mutant = mutation_runs.mutant)`+mutationRunsOrder, []any{taskID}, scanMutationRun)
 }
