@@ -165,6 +165,24 @@ func TestDispatchCloseAcceptsAndEchoesCost(t *testing.T) {
 // TestDispatchCloseWithoutCostStillWorks: the old call — dispatch_close with
 // nothing but the id — keeps working, the row reports an explicit null rather
 // than a fabricated zero, and the totals count it as a row that lacked a value.
+//
+// The row-level null check below is a SECOND deliberate exception to the
+// tests/ boundary rule (CLAUDE.md), alongside
+// TestDispatchListScopedTotalsSumOnlyReportedRows: it belongs HERE, not only at
+// the store layer, because a Go struct-pointer check and a JSON-wire-null check
+// of "the same" field are not interchangeable.
+// internal/store/dispatch_cost_test.go's TestCloseDispatchAbsentCostStaysNull
+// proves d.Tokens == nil in Go — a fact read straight off the struct, before it
+// ever crosses encoding/json. A `,omitempty` added to Dispatch.Tokens' /
+// DurationMS' struct tags (internal/store/dispatch.go) would leave that store
+// test green — the pointer is still nil in Go — while silently DROPPING the
+// "tokens"/"duration_ms" keys from the wire reply instead of nulling them: a
+// present-but-null key and an absent key are a different contract for any
+// caller decoding the envelope, and only a test that decodes the actual JSON,
+// as this one does via callEnvelope, can tell them apart. This is exactly the
+// regression class round 1 of this task's review found untested once the
+// equivalent check here was (wrongly) trimmed as a same-fact duplicate of the
+// store test; both presence and nilness are asserted below for that reason.
 func TestDispatchCloseWithoutCostStillWorks(t *testing.T) {
 	t.Parallel()
 	cs := oneTask(t)
@@ -175,6 +193,16 @@ func TestDispatchCloseWithoutCostStillWorks(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("dispatch_list rows = %v, want 1", rows)
 	}
+	row := rows[0].(map[string]any)
+	if v, present := row["tokens"]; !present || v != nil {
+		t.Errorf("row tokens = %v (present=%v), want an explicit JSON null — an unreported cost must "+
+			"serialize as null, the same shape handle and ended_at already use; present=false here would "+
+			"mean the key was omitted (an ,omitempty regression), not nulled", v, present)
+	}
+	if v, present := row["duration_ms"]; !present || v != nil {
+		t.Errorf("row duration_ms = %v (present=%v), want an explicit JSON null, same as tokens above", v, present)
+	}
+
 	tot := totalsOf(t, list)
 	if got := numField(t, tot, "tokens_missing"); got != 1 {
 		t.Errorf("totals.tokens_missing = %d, want 1 — the one dispatch closed without a cost is exactly "+

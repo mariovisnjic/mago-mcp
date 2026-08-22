@@ -79,9 +79,17 @@ you can fix the file and refresh again.
   rather than by default duplication: tests/dispatch_cost_test.go's
   TestDispatchListScopedTotalsSumOnlyReportedRows is the precedent — its
   comment argues why the zero-vs-absent fixture belongs at the tool layer too.
-  Absent such a stated reason, an assertion that merely repeats a fact
-  internal/store/internal/dashboard already pins is a duplicate to delete or
-  trim, not evidence of extra rigor.
+  A Go struct-pointer check and the JSON-wire shape of "the same" field are
+  never interchangeable evidence, and that asymmetry is its own class of
+  exception, not just this one field's: a store test reading `d.Field == nil`
+  passes unchanged if a `,omitempty` struct tag later makes the wire OMIT the
+  key instead of nulling it, so a tests/ assertion that decodes the actual
+  JSON and checks presence-and-null is pinning a fact the store test cannot
+  see, on any nullable field the tool serializes —
+  TestDispatchCloseWithoutCostStillWorks's tokens/duration_ms check is that
+  class's precedent. Absent such a stated reason, an assertion that merely
+  repeats a fact internal/store/internal/dashboard already pins is a duplicate
+  to delete or trim, not evidence of extra rigor.
 - Lane first, enforced by the server: a task's stage moves are refused
   (`no-lane`) until `task_start` opened its lane — the reply that carries the
   worktree command and the clickable `dashboard_url`. The link's home is the
