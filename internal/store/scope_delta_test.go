@@ -41,7 +41,7 @@ func TestDeriveScopeRound1Unchanged(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// round 1, empty delta, no carry-forward seats.
-			class, roster, why, err := DeriveScope(tc.numstat, tc.nameStatus, "", "", 1, nil)
+			class, roster, _, why, _, err := deriveScope(tc.numstat, tc.nameStatus, "", "", 1, nil, optionalInputs{})
 			if err != nil {
 				t.Fatalf("round-1 derive: unexpected err %v", err)
 			}
@@ -67,7 +67,7 @@ func TestDeriveScopeRound1Unchanged(t *testing.T) {
 func TestDeriveScopeDeltaNarrows(t *testing.T) {
 	cum := "120\t40\tinternal/store/store.go\n80\t10\tinternal/tools/lane.go\n30\t5\tinternal/dashboard/dashboard.go"
 	delta := "3\t1\tinternal/store/store.go" // path is a subset of the cumulative
-	class, roster, _, err := DeriveScope(cum, "", delta, "", 2, nil)
+	class, roster, _, _, _, err := deriveScope(cum, "", delta, "", 2, nil, optionalInputs{})
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestDeriveScopeDeltaNarrows(t *testing.T) {
 func TestDeriveScopeDeltaOutsideCumulativeWidens(t *testing.T) {
 	cum := "3\t1\tinternal/store/store.go"   // small on its own
 	delta := "3\t1\tinternal/tools/other.go" // path absent from the cumulative
-	class, roster, _, err := DeriveScope(cum, "", delta, "", 2, nil)
+	class, roster, _, _, _, err := deriveScope(cum, "", delta, "", 2, nil, optionalInputs{})
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestDeriveScopeDeltaOutsideCumulativeWidens(t *testing.T) {
 // classification, and must NEVER derive an empty roster.
 func TestDeriveScopeEmptyDeltaKeepsCumulative(t *testing.T) {
 	cum := "3\t1\tinternal/store/store.go" // small
-	class, roster, _, err := DeriveScope(cum, "", "", "", 2, nil)
+	class, roster, _, _, _, err := deriveScope(cum, "", "", "", 2, nil, optionalInputs{})
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestDeriveScopeEmptyDeltaKeepsCumulative(t *testing.T) {
 func TestDeriveScopeBadDeltaRefused(t *testing.T) {
 	cum := "3\t1\tinternal/store/store.go"
 
-	class, roster, why, err := DeriveScope(cum, "", "this is not numstat", "", 2, nil)
+	class, roster, _, why, _, err := deriveScope(cum, "", "this is not numstat", "", 2, nil, optionalInputs{})
 	if !errors.Is(err, ErrBadDeltaNumstat) {
 		t.Errorf("bad delta numstat: err = %v, want ErrBadDeltaNumstat", err)
 	}
@@ -137,7 +137,7 @@ func TestDeriveScopeBadDeltaRefused(t *testing.T) {
 
 	// A delta name_status that does not parse is refused the same way, tagged as
 	// the DELTA declaration so the tool can point at the right paste.
-	if _, _, _, err := DeriveScope(cum, "", "3\t1\tinternal/store/store.go", "Z\tinternal/store/store.go", 2, nil); !errors.Is(err, ErrBadDeltaNameStatus) {
+	if _, _, _, _, _, err := deriveScope(cum, "", "3\t1\tinternal/store/store.go", "Z\tinternal/store/store.go", 2, nil, optionalInputs{}); !errors.Is(err, ErrBadDeltaNameStatus) {
 		t.Errorf("bad delta name_status: err = %v, want ErrBadDeltaNameStatus", err)
 	}
 }

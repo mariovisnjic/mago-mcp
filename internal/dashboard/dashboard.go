@@ -214,7 +214,7 @@ func (s *Server) laneViews() ([]laneView, error) {
 		if err != nil {
 			return nil, err
 		}
-		consolidations, err := s.store.ConsolidationStates(context.Background(), t.ID)
+		consolidations, err := s.store.ConsolidationLogManifest(context.Background(), t.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -247,8 +247,8 @@ func (s *Server) laneViews() ([]laneView, error) {
 		}
 		// The pre-mortem chip's state. Read through the MANIFEST projection, not a
 		// third reader: the chip renders only round/verdict/head, so the per-poll
-		// query never carries a sketch (ConsolidationStates' reason, met here by the
-		// twin that already exists).
+		// query never carries a sketch (the same reason the consolidations read
+		// just above uses ConsolidationLogManifest rather than the verbatim log).
 		premortems, err := s.store.PremortemLogManifest(context.Background(), t.ID)
 		if err != nil {
 			return nil, err

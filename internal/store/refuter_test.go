@@ -80,7 +80,7 @@ func TestDeriveScopeRefuterPerClass(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			class, roster, why, err := DeriveScope(tc.numstat, tc.nameStatus, "", "", 1, nil)
+			class, roster, _, why, _, err := deriveScope(tc.numstat, tc.nameStatus, "", "", 1, nil, optionalInputs{})
 			if err != nil {
 				t.Fatalf("derive: unexpected err %v", err)
 			}

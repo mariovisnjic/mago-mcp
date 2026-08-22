@@ -51,9 +51,9 @@ type ReviewDecision struct {
 // round's consolidator judges new findings against it instead of re-deriving
 // ship/revise philosophy from scratch.
 //
-// ONE constant, substituted in ONE place (RoundMeta.EffectiveRule below) and
-// consumed by review_scope's reply, review_close's revise hint and task_read's
-// anchor. Restated in a jsonschema tag or a tool description it would drift from
+// ONE constant, substituted in ONE place (RoundMeta.EffectiveRuleWithSource
+// below) and consumed by review_scope's reply, review_close's revise hint and
+// task_read's anchor. Restated in a jsonschema tag or a tool description it would drift from
 // the text actually returned — tools.greenCloseProtocol is the same constant for
 // the same reason.
 // The wording avoids naming a round NUMBER and avoids the phrase "this/that
@@ -93,8 +93,8 @@ type RoundMeta struct {
 
 // ActiveRoundMeta is the RESOLVED view of a task's round metadata — what
 // activeRoundMeta reads back, as opposed to what one close wrote. It embeds
-// RoundMeta so EffectiveRule serves both, and adds the one fact only a read can
-// know: WHICH round's close recorded the commit.
+// RoundMeta so EffectiveRuleWithSource serves both, and adds the one fact only
+// a read can know: WHICH round's close recorded the commit.
 //
 // A distinct type rather than two more fields on RoundMeta, because RoundMeta is
 // the WRITE shape passed into CloseReview: a resolved-only field sitting on it
@@ -111,22 +111,15 @@ type ActiveRoundMeta struct {
 	RoundCommitRound int
 }
 
-// EffectiveRule is the ONE place the default substitutes for an undeclared rule.
-// review_scope and task_read both resolve through it, so the two surfaces can
-// never disagree about which floor is in force — which is the whole value of
-// recording one. A thin wrapper over EffectiveRuleWithSource for callers that
-// only need the resolved text.
-func (m RoundMeta) EffectiveRule() string {
-	rule, _ := m.EffectiveRuleWithSource()
-	return rule
-}
-
-// EffectiveRuleWithSource is EffectiveRule plus the one fact its plain string
-// return discards: whether TerminationRule was actually RECORDED by a close,
-// as opposed to the returned text being the substituted default. A caller
-// deciding the pointer-vs-full-echo branch (review_scope, task_read,
-// review_close's revise `next`) needs this, not content equality against
-// DefaultTerminationRule — that comparison misclassifies a caller who
+// EffectiveRuleWithSource is the ONE place the default substitutes for an
+// undeclared rule. review_scope and task_read both resolve through it, so the
+// two surfaces can never disagree about which floor is in force — which is the
+// whole value of recording one. It also returns the one fact a plain
+// resolved-string return would discard: whether TerminationRule was actually
+// RECORDED by a close, as opposed to the returned text being the substituted
+// default. A caller deciding the pointer-vs-full-echo branch (review_scope,
+// task_read, review_close's revise `next`) needs this, not content equality
+// against DefaultTerminationRule — that comparison misclassifies a caller who
 // explicitly records a termination_rule byte-identical to the default text as
 // "never recorded" (task 156 round 2, TestExplicitlyRecordedDefaultTextIsFencedNotPointered).
 func (m RoundMeta) EffectiveRuleWithSource() (rule string, recorded bool) {
@@ -443,7 +436,7 @@ func (s *Store) CloseReview(ctx context.Context, id int64, decision, notes strin
 // For round_commit "newest non-empty" IS "the previous round's snapshot" only
 // when the previous close actually recorded one; otherwise it reaches further
 // back, which yields a LARGER delta and therefore a WIDER roster — the direction
-// DeriveScope already commits to. That reach is why RoundCommitRound exists: the
+// deriveScope already commits to. That reach is why RoundCommitRound exists: the
 // hash alone cannot say WHICH close recorded it, and a message that guesses gets
 // it wrong on exactly the sticky path the field exists to serve (finding 258).
 //
@@ -544,10 +537,10 @@ func decisionCurrent(ctx context.Context, tx *sql.Tx, id int64, decision string)
 
 // ReviewLog returns a task's review history — every report and every decision,
 // each in the order they happened. The out-of-transaction sibling of reviewLog
-// below, in the ShipCurrent / ReviewLogManifest shape: it opens the read
-// transaction and CALLS the expression rather than restating it, so the signature
-// the dashboard holds is untouched while ReadAnchors can read the same two queries
-// inside its own snapshot.
+// below, in the ShipCurrent shape: it opens the read transaction and CALLS the
+// expression rather than restating it, so the signature the dashboard holds is
+// untouched while ReadAnchors can read the same two queries inside its own
+// snapshot.
 func (s *Store) ReviewLog(ctx context.Context, id int64) ([]ReviewReport, []ReviewDecision, error) {
 	// ReadOnly is what keeps this DEFERRED under the DSN's _txlock=immediate, so a
 	// read never takes the write lock. The flag is purely ADVISORY, verified: a

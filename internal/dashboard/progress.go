@@ -5,7 +5,7 @@ import "github.com/mariovisnjic/mago-mcp/internal/store"
 // stepView is one pill of the lane's step tracker.
 type stepView struct {
 	Name  string
-	Class string // done | current | todo
+	Class string // done | current | "" (pending — no CSS rule targets a bare .step)
 }
 
 // checkerChip is one checker's state for the lane's current review round.
@@ -49,7 +49,7 @@ type reviseView struct {
 // verdict. The consolidator seat gets the last chip: pending until its
 // proposal lands at the current head, then the proposal itself (ship|revise),
 // stale when the code moved since.
-func laneProgress(task store.Task, head int64, driftPassed bool, roster []string, reports []store.ReviewReport, consolidations []store.ReviewConsolidation, decisions []store.ReviewDecision, premortems []store.PremortemManifest) (steps []stepView, chips []checkerChip, revise *reviseView) {
+func laneProgress(task store.Task, head int64, driftPassed bool, roster []string, reports []store.ReviewReport, consolidations []store.ReviewConsolidationManifest, decisions []store.ReviewDecision, premortems []store.PremortemManifest) (steps []stepView, chips []checkerChip, revise *reviseView) {
 	round := len(decisions) + 1
 
 	shipped := false
@@ -100,7 +100,11 @@ func laneProgress(task store.Task, head int64, driftPassed bool, roster []string
 		}
 	}
 	for i, n := range names {
-		cls := "todo"
+		// A pending step renders with no class name at all (task 165): the base
+		// .step rule already gives it its look, and no CSS rule ever targeted
+		// .step.todo (only .step.done and .step.current exist in
+		// templates/page.html), so "todo" was dead weight on the wire.
+		cls := ""
 		if i < cur {
 			cls = "done"
 		} else if i == cur {

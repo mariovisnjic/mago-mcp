@@ -103,7 +103,18 @@ func TestRecordConsolidationDivergenceFromRecordAtHead(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stage head: %v", err)
 		}
-		wantHead, err := st.ReportsHeadAt(ctx, 1, 1, head)
+		// reportsHeadAt is unexported (task 165 dropped the out-of-transaction
+		// ReportsHeadAt wrapper, which had no caller left outside this test) —
+		// open a scoped tx to call it directly, the queryAll[T]-via-Tx pattern
+		// (queryall_test.go's TestQueryAllReturnsRowsInOrderViaTx). Rolled back
+		// immediately: it's a pure read and st.db's _txlock=immediate would
+		// otherwise hold the write lock across the RecordConsolidation call below.
+		tx, err := st.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("begin tx: %v", err)
+		}
+		wantHead, err := reportsHeadAt(ctx, tx, 1, 1, head)
+		tx.Rollback()
 		if err != nil {
 			t.Fatalf("reports head: %v", err)
 		}

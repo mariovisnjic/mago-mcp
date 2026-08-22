@@ -8,7 +8,11 @@
 -- challenge) rather than serving it — so a local process that polls /healthz
 -- learns nothing it could replay. The store is the one channel every mago
 -- instance (embedded + standalone) already opens, so no cross-binary file
--- protocol is needed. The nonce is cleared when the holder's listener dies.
+-- protocol is needed. A claim is never cleared when the holder's listener
+-- dies — it is only ever superseded by a newer bind's own claim (task 165):
+-- a stale row with no process behind it can't authenticate anything, since
+-- /healthz demands proof of possession (an HMAC over a live challenge), not
+-- just a matching value.
 -- Single row (id = 1); the newest binder's claim wins.
 
 CREATE TABLE dashboard_session (

@@ -29,6 +29,11 @@ type ReviewScope struct {
 	// review_scope_checkers keeps storing the required set alone, so every gate
 	// reads one table (0030's header states the invariant).
 	OptionalRoster []string `json:"optional_roster,omitempty"`
+	// ForcedFull mirrors the stored review_scopes.forced_full column verbatim
+	// (task 165): whether the caller passed ScopeOptions{ForceFullRoster: true}
+	// for this declaration — the escape hatch's audit trail, previously written
+	// but unreachable through any Go read.
+	ForcedFull bool `json:"forced_full"`
 	// RiskClass rides the RecordScope reply ONLY (RosterWhy's rule): the task's
 	// class, read in the same transaction, so the tool can advise a
 	// concurrent/destructive lead that force_full_roster exists. Never
@@ -160,7 +165,7 @@ func isDocsPath(p string) bool {
 // leaf and full. A docs-only round has no code to refute, so it stays
 // coverage-only.
 //
-// It also returns the SET of every path the numstat declared — DeriveScope
+// It also returns the SET of every path the numstat declared — deriveScope
 // uses it to prove a round delta is a subset of the cumulative before trusting
 // the delta to narrow the roster — plus the name-status facts the optional
 // tier proves against: whether a name-status was declared and cross-checked
@@ -264,32 +269,6 @@ func classifyDiff(numstat, nameStatus string) (class string, roster []string, wh
 	}
 }
 
-// DeriveScope is the pure classifier the review round's roster derives from. It
-// takes the verbatim CUMULATIVE declaration (numstat + optional name_status, the
-// whole lane against base) and — for round >= 2 — the round DELTA (the diff
-// since the previous round's commit), the round number, and the seats that
-// failed the previous round:
-//
-//   - round < 2, or no delta → classify the cumulative, exactly as before
-//     (criterion 3: round 1 is unchanged).
-//   - round >= 2 with a valid delta whose paths are a subset of the cumulative
-//     → classify the DELTA (the round's actual change), not the ever-growing
-//     cumulative.
-//   - round >= 2 with a delta touching a path OUTSIDE the cumulative (a wrong
-//     base, or a revert to base-identical) → unverifiable, so WIDEN to the full
-//     roster; never trust it to narrow.
-//   - a delta that does not parse → ErrBadDeltaNumstat / ErrBadDeltaNameStatus.
-//
-// The carry-forward seats (every checker that failed the previous round) are
-// then unioned onto whatever the scoped diff classified. Every branch only ever
-// widens or holds the roster, never narrows it below the scoped diff's class —
-// a narrowing bug silently skips a checker seat, the worst failure this
-// codebase can have.
-func DeriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string, round int, carrySeats []string) (class string, roster []string, why string, err error) {
-	class, roster, _, why, _, err = deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus, round, carrySeats, optionalInputs{})
-	return class, roster, why, err
-}
-
 // ScopeOptions are the caller's declarations beside the diff pastes — the
 // RoundMeta precedent: a struct named at every call site rather than a fifth
 // adjacent positional argument.
@@ -304,7 +283,7 @@ type ScopeOptions struct {
 // optionalInputs is the round-history evidence the optional tier derives from,
 // computed by RecordScope inside its transaction (like the carry-forward set)
 // and passed into the pure worker. The zero value means "no evidence": no seat
-// goes optional, which is the fail-safe and what DeriveScope's pure callers get.
+// goes optional, which is the fail-safe and what deriveScope's non-DB callers get.
 type optionalInputs struct {
 	// prevPassSeats holds the seats with an operative round-(N-1) PASS — the
 	// carriedSeats query with the opposite verdict, pinned to the same prior
@@ -323,10 +302,32 @@ type optionalInputs struct {
 	force bool
 }
 
-// deriveScope is DeriveScope's worker: it additionally returns the optional
-// tier and the per-seat roster reasons for the RecordScope reply. Pure and
-// DB-free — the round, the carry-forward set and the optional evidence are
-// computed by RecordScope and passed in.
+// deriveScope is the pure classifier the review round's roster derives from —
+// see classifyDiff's doc comment for the class/roster rules it composes. It
+// additionally returns the optional tier and the per-seat roster reasons for
+// the RecordScope reply. Pure and DB-free — the round, the carry-forward set
+// and the optional evidence are computed by RecordScope and passed in.
+//
+// It takes the verbatim CUMULATIVE declaration (numstat + optional
+// name_status, the whole lane against base) and — for round >= 2 — the round
+// DELTA (the diff since the previous round's commit), the round number, and
+// the seats that failed the previous round:
+//
+//   - round < 2, or no delta → classify the cumulative, exactly as before
+//     (criterion 3: round 1 is unchanged).
+//   - round >= 2 with a valid delta whose paths are a subset of the cumulative
+//     → classify the DELTA (the round's actual change), not the ever-growing
+//     cumulative.
+//   - round >= 2 with a delta touching a path OUTSIDE the cumulative (a wrong
+//     base, or a revert to base-identical) → unverifiable, so WIDEN to the full
+//     roster; never trust it to narrow.
+//   - a delta that does not parse → ErrBadDeltaNumstat / ErrBadDeltaNameStatus.
+//
+// The carry-forward seats (every checker that failed the previous round) are
+// then unioned onto whatever the scoped diff classified. Every branch only ever
+// widens or holds the roster, never narrows it below the scoped diff's class —
+// a narrowing bug silently skips a checker seat, the worst failure this
+// codebase can have.
 func deriveScope(cumNumstat, cumNameStatus, deltaNumstat, deltaNameStatus string, round int, carrySeats []string, opt optionalInputs) (class string, roster, optionalRoster []string, why string, rosterWhy map[string]string, err error) {
 	// The cumulative always classifies — it is the always-present declaration,
 	// and a parse failure here is the same ErrBadNumstat / ErrBadNameStatus as
@@ -809,6 +810,7 @@ func (s *Store) RecordScope(ctx context.Context, id int64, numstat, nameStatus, 
 	effectiveRule, ruleRecorded := meta.EffectiveRuleWithSource()
 	sc := ReviewScope{
 		Class: class, Roster: roster, OptionalRoster: optionalRoster, Why: why, RosterWhy: rosterWhy,
+		ForcedFull:              opts.ForceFullRoster,
 		RiskClass:               riskClass,
 		TerminationRule:         effectiveRule,
 		TerminationRuleRecorded: ruleRecorded,
@@ -900,13 +902,13 @@ type scopeLogRow struct {
 	id int64
 }
 
-// scanScopeLogRow reads one row (id, class, why, optional_roster, declared,
-// name_status, delta, delta_name_status, round, stage_log_id, created_at
-// order) into a scopeLogRow.
+// scanScopeLogRow reads one row (id, class, why, optional_roster,
+// forced_full, declared, name_status, delta, delta_name_status, round,
+// stage_log_id, created_at order) into a scopeLogRow.
 func scanScopeLogRow(row rowScanner) (scopeLogRow, error) {
 	var r scopeLogRow
 	var optional string
-	if err := row.Scan(&r.id, &r.sc.Class, &r.sc.Why, &optional, &r.sc.Declared, &r.sc.NameStatus,
+	if err := row.Scan(&r.id, &r.sc.Class, &r.sc.Why, &optional, &r.sc.ForcedFull, &r.sc.Declared, &r.sc.NameStatus,
 		&r.sc.Delta, &r.sc.DeltaNameStatus, &r.sc.Round, &r.sc.StageLogID, &r.sc.CreatedAt); err != nil {
 		return scopeLogRow{}, err
 	}
@@ -917,7 +919,7 @@ func scanScopeLogRow(row rowScanner) (scopeLogRow, error) {
 // ScopeLog returns a task's scope declarations in the order they were made.
 func (s *Store) ScopeLog(ctx context.Context, id int64) ([]ReviewScope, error) {
 	rows, err := queryAll(ctx, s.db, `
-		SELECT s.id, s.class, s.why, s.optional_roster, s.declared, s.name_status, s.delta, s.delta_name_status, s.round, s.stage_log_id, s.created_at
+		SELECT s.id, s.class, s.why, s.optional_roster, s.forced_full, s.declared, s.name_status, s.delta, s.delta_name_status, s.round, s.stage_log_id, s.created_at
 		FROM review_scopes s WHERE s.task_id = ? ORDER BY s.id`, []any{id}, scanScopeLogRow)
 	if err != nil {
 		return nil, err

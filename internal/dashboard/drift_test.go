@@ -21,7 +21,7 @@ func TestTimelineDriftCurrentAtGreen(t *testing.T) {
 	for _, want := range []string{
 		`<span class="step done">green</span>`,
 		`<span class="step current">drift</span>`,
-		`<span class="step todo">review</span>`,
+		`<span class="step ">review</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("timeline awaiting drift check missing %q", want)

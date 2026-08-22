@@ -98,9 +98,10 @@ func roundAtHead[T any](rows []T, round int, head int64, keyOf func(*T) (int, in
 
 // signedThePile marks the operative consolidation: the newest one for the round
 // at the head whose signed watermark still equals the round's live report pile
-// (store.ReportsHeadAt). Triple-keyed — a consolidation in the operative round
-// AT the current head is still superseded once a later report bumps the pile,
-// which is the condition store.consolidationAt refuses the close on.
+// (ReadAnchors' Pile field, the store's internal reportsHeadAt watermark).
+// Triple-keyed — a consolidation in the operative round AT the current head is
+// still superseded once a later report bumps the pile, which is the condition
+// store.consolidationAt refuses the close on.
 func signedThePile[T any](rows []T, round int, head, pile int64, keyOf func(*T) (int, int64, int64)) []bool {
 	mask := make([]bool, len(rows))
 	newest := -1
