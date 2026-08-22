@@ -110,7 +110,13 @@ func TestIsLoopbackAddr(t *testing.T) {
 		{"127.0.0.5:1", true},
 		{"[::1]:8787", true},
 		{"localhost:8787", true},
-		{":8787", true}, // host-less binds loopback-reachable; treated as local
+		// A raw ":port" binds ALL interfaces at the OS level — the exact same
+		// bind as "0.0.0.0:port" below — so by itself it is NOT loopback-safe.
+		// The "convenient shorthand" UX (scripts/mago-statusline.sh:16-17
+		// already rewrites ":port" to "127.0.0.1:port" before probing it)
+		// belongs to a separate normalizeHostlessAddr step that runs BEFORE
+		// this predicate, not to a special case inside it.
+		{":8787", false},
 		{"0.0.0.0:8787", false},
 		{"10.0.0.5:8787", false},
 		{"192.168.1.9:8787", false},
@@ -118,6 +124,32 @@ func TestIsLoopbackAddr(t *testing.T) {
 	} {
 		if got := isLoopbackAddr(c.addr); got != c.want {
 			t.Errorf("isLoopbackAddr(%q) = %v, want %v", c.addr, got, c.want)
+		}
+	}
+}
+
+// TestNormalizeHostlessAddr pins task 159's chosen fix for defect (b): a
+// host-less "(:port)" address is a documented, convenient shorthand for
+// loopback (scripts/mago-statusline.sh:16-17 already treats it that way) —
+// but it must be rewritten to an explicit "127.0.0.1:port" BEFORE it ever
+// reaches isLoopbackAddr/net.Listen, not silently treated as already-safe.
+// normalizeHostlessAddr does not exist yet (this is deliberate: it is the
+// green-stage symbol), so this test's mere presence fails the package build
+// today — that build failure IS the red evidence for this half of defect
+// (b), captured separately from the runtime-failing cases below because a
+// missing symbol blocks compilation of the whole package, not just this
+// test.
+func TestNormalizeHostlessAddr(t *testing.T) {
+	for _, c := range []struct{ addr, want string }{
+		{":8787", "127.0.0.1:8787"},
+		// Already explicit — passed through unchanged, not double-rewritten.
+		{"127.0.0.1:9000", "127.0.0.1:9000"},
+		// An explicit non-loopback host is not this helper's job to fix — it
+		// passes through unchanged and stays refused by isLoopbackAddr.
+		{"0.0.0.0:8787", "0.0.0.0:8787"},
+	} {
+		if got := normalizeHostlessAddr(c.addr); got != c.want {
+			t.Errorf("normalizeHostlessAddr(%q) = %q, want %q", c.addr, got, c.want)
 		}
 	}
 }

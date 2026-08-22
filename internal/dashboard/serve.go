@@ -51,19 +51,36 @@ func healthResponse(nonce, challenge string) string {
 
 // isLoopbackAddr reports whether a listen address is loopback-only. The
 // dashboard serves the source tree and working-tree diffs unauthenticated, so
-// a non-loopback bind is refused. A host-less ":port" binds all interfaces
-// but is the documented local form and reachable on loopback, so it counts as
-// local; an explicit 0.0.0.0 or any routable host does not.
+// a non-loopback bind is refused. A host-less ":port" binds ALL interfaces at
+// the OS level — identical to "0.0.0.0:port" below, which this function
+// correctly rejects — so it is NOT loopback-safe by itself; the documented
+// "convenient shorthand for loopback" meaning is normalizeHostlessAddr's job,
+// applied BEFORE an address ever reaches this predicate.
 func isLoopbackAddr(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return false
 	}
-	if host == "" || host == "localhost" {
+	if host == "localhost" {
 		return true
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// normalizeHostlessAddr rewrites a host-less ":port" address to the explicit
+// loopback address it is documented to mean (scripts/mago-statusline.sh:16-17
+// already does this before probing). net.Listen binds a host-less address to
+// ALL interfaces, so without this rewrite it would silently mean the same
+// thing as "0.0.0.0:port" — an already-explicit address, loopback or not, is
+// passed through unchanged; fixing an explicit non-loopback host is
+// isLoopbackAddr's refusal to make, not this helper's job.
+func normalizeHostlessAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host != "" {
+		return addr
+	}
+	return "127.0.0.1:" + port
 }
 
 // Ensurer owns the "dashboard is up while mago runs" guarantee. The MCP
@@ -125,39 +142,73 @@ func (e *Ensurer) Ensure() (url string, started bool, err error) {
 	return e.attempt()
 }
 
+// bindResult is what listenAndClaim discovered. Exactly one of ln (on
+// success) or one of the two error fields is set. bindErr and claimErr are
+// kept distinct rather than folded into one error because they call for
+// different reactions: a bindErr is worth probing for a live peer behind it
+// (the port is taken by *something*); a claimErr means WE just held the port
+// and released it again, so probing for a peer there is pointless — nothing
+// changed at the address itself.
+type bindResult struct {
+	ln       net.Listener
+	nonce    string
+	bindErr  error
+	claimErr error
+}
+
+// listenAndClaim binds addr and, only once that bind has actually succeeded,
+// claims a fresh nonce for this process — listen first, claim second, in that
+// order for BOTH the embedded Ensurer and the standalone binary, so neither
+// can clobber a live holder's claim the way the standalone used to (defect
+// (a): it used to claim before attempting to bind at all). What a listen
+// failure MEANS — a live mago peer to adopt or refuse, an ordinary squatter,
+// a dead port safe to reclaim — is left to the caller, since the embedded
+// Ensurer and the standalone ListenAndServe react to it differently.
+func listenAndClaim(ctx context.Context, st *store.Store, addr string) bindResult {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return bindResult{bindErr: err}
+	}
+	// This process now holds the port: claim an unforgeable nonce so an
+	// adopter can authenticate us via the /healthz challenge.
+	nonce := newNonce()
+	if cerr := st.ClaimDashboard(ctx, nonce); cerr != nil {
+		ln.Close()
+		return bindResult{claimErr: fmt.Errorf("claim dashboard nonce: %w", cerr)}
+	}
+	return bindResult{ln: ln, nonce: nonce}
+}
+
 // attempt binds addr or adopts a live mago dashboard already holding it.
 // Callers hold e.mu. A non-loopback addr is refused outright — the dashboard
 // exposes the source tree and diffs unauthenticated.
 func (e *Ensurer) attempt() (string, bool, error) {
-	if !isLoopbackAddr(e.addr) {
+	addr := normalizeHostlessAddr(e.addr)
+	if !isLoopbackAddr(addr) {
 		e.owned, e.ln, e.url = false, nil, ""
 		return "", false, fmt.Errorf("refusing non-loopback dashboard address %q: it would serve source and diffs unauthenticated (use a 127.0.0.0/8 or ::1 address)", e.addr)
 	}
 
-	ln, err := net.Listen("tcp", e.addr)
-	if err == nil {
-		// This process now holds the port: claim an unforgeable nonce so an
-		// adopter can authenticate us via the /healthz challenge. ln.Addr()
-		// resolves a ":0" port to the real one.
-		nonce := newNonce()
-		if cerr := e.store.ClaimDashboard(context.Background(), nonce); cerr != nil {
-			ln.Close()
-			e.owned, e.ln, e.url, e.nonce = false, nil, "", ""
-			return "", false, fmt.Errorf("claim dashboard nonce: %w", cerr)
-		}
-		e.owned, e.ln, e.nonce = true, ln, nonce
-		e.url = "http://" + ln.Addr().String()
-		go e.serve(ln)
+	res := listenAndClaim(context.Background(), e.store, addr)
+	if res.claimErr != nil {
+		e.owned, e.ln, e.url, e.nonce = false, nil, "", ""
+		return "", false, res.claimErr
+	}
+	if res.bindErr == nil {
+		// ln.Addr() resolves a ":0" port to the real one.
+		e.owned, e.ln, e.nonce = true, res.ln, res.nonce
+		e.url = "http://" + res.ln.Addr().String()
+		go e.serve(res.ln)
 		return e.url, true, nil
 	}
 
-	url := "http://" + e.addr
+	url := "http://" + addr
 	if e.probe(url) {
 		e.owned, e.ln, e.url = false, nil, url
 		return e.url, false, nil
 	}
 	e.owned, e.ln, e.url = false, nil, ""
-	return "", false, fmt.Errorf("listen %s: %w (and it is not a mago dashboard we could reuse)", e.addr, err)
+	return "", false, fmt.Errorf("listen %s: %w (and it is not a mago dashboard we could reuse)", addr, res.bindErr)
 }
 
 // serve runs the dashboard on ln and, when the listener dies for any reason,
@@ -181,17 +232,39 @@ func (e *Ensurer) serve(ln net.Listener) {
 }
 
 // ListenAndServe runs the standalone dashboard (the mago-dash binary): it
-// refuses a non-loopback address, claims the port-holder nonce so an embedded
-// mago can safely adopt it, then serves until the listener dies. It shares the
-// loopback guard and nonce claim with the embedded Ensurer above.
+// refuses a non-loopback address, binds it and claims the port-holder nonce
+// (via the same listenAndClaim helper attempt() above uses — listen first,
+// claim only once the bind has actually won), then serves until the listener
+// dies.
+//
+// Unlike the embedded Ensurer, which silently adopts a live peer it can't
+// bind past, the standalone binary is a caller who explicitly asked to START
+// a dashboard: when the address is already held by a live mago process, it
+// refuses with a distinguishable error instead of clobbering that process's
+// claim (defect (a) — the old code claimed BEFORE attempting to bind at all,
+// so a losing standalone start would overwrite the live holder's nonce even
+// though its own bind then failed). If the address is merely occupied by
+// something else (no live mago answers /healthz there), the honest
+// underlying bind error is surfaced instead — still without ever claiming.
 func ListenAndServe(st *store.Store, addr string) error {
+	addr = normalizeHostlessAddr(addr)
 	if !isLoopbackAddr(addr) {
 		return fmt.Errorf("refusing non-loopback dashboard address %q: it would serve source and diffs unauthenticated (use a 127.0.0.0/8 or ::1 address)", addr)
 	}
-	if err := st.ClaimDashboard(context.Background(), newNonce()); err != nil {
-		return fmt.Errorf("claim dashboard nonce: %w", err)
+
+	res := listenAndClaim(context.Background(), st, addr)
+	if res.claimErr != nil {
+		return res.claimErr
 	}
-	return http.ListenAndServe(addr, New(st))
+	if res.bindErr == nil {
+		return http.Serve(res.ln, New(st))
+	}
+
+	url := "http://" + addr
+	if isMagoDashboard(st, url) {
+		return fmt.Errorf("dashboard already served at %s by a live mago process — nothing to start", url)
+	}
+	return fmt.Errorf("listen %s: %w", addr, res.bindErr)
 }
 
 // isMagoDashboard reports whether base is serving OUR dashboard — it must
