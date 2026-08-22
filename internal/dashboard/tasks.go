@@ -110,8 +110,13 @@ func (s *Server) renderTasks(w http.ResponseWriter, r *http.Request) {
 		projects = append(projects, projectFacet{Name: "unassigned", Count: projCount["unassigned"]})
 	}
 
+	tmpl, _, err := s.template()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = s.tmpl.ExecuteTemplate(w, "tasks", tasksData{
+	_ = tmpl.ExecuteTemplate(w, "tasks", tasksData{
 		Active:   active,
 		Done:     done,
 		Total:    len(tasks),

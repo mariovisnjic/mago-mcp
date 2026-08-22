@@ -1,0 +1,49 @@
+{{define "lanes"}}
+{{if not .Lanes}}<p class="empty">No open lanes. Start one with task_start.</p>{{end}}
+{{range .Lanes}}
+<div class="lane" id="lane-{{.Task.ID}}">
+  <h2>{{.Task.DisplayName}} <span class="muted">#{{.Task.ID}}</span> — {{.Task.Subject}} <span class="muted">({{.Task.Status}})</span> <span class="stage {{.Task.Stage}}">{{.Task.Stage}}</span></h2>
+  <div class="muted"><span class="branch">{{.Task.Branch}}</span> · {{.Task.WorktreePath}}</div>
+  <div class="steps">{{range $i, $s := .Steps}}{{if $i}}<span class="arrow">→</span>{{end}}<span class="step {{$s.Class}}">{{$s.Name}}</span>{{end}}</div>
+  {{if .Dispatches}}<div class="chips">{{range .Dispatches}}{{if .Parked}}<span class="parked">⏸ {{.Label}}</span>{{else}}<span class="running">▶ {{.Label}}</span>{{end}}{{end}}</div>{{end}}
+  {{if .Chips}}<div class="chips">{{range .Chips}}<span class="checker {{.State}}">{{.Name}}</span>{{end}}</div>{{end}}
+  {{if .Revise}}
+  <div class="revise">
+    <div>round {{.Revise.Round}}: revise — {{.Revise.Notes}}</div>
+    {{range .Revise.Fails}}
+    <details><summary>{{.Checker}} denied</summary><pre>{{.Report}}</pre></details>
+    {{end}}
+  </div>
+  {{end}}
+  {{if .Err}}
+    <pre class="err">{{.Err}}</pre>
+  {{else}}
+    {{if .FileErrs}}
+    <div class="file-errs">{{range .FileErrs}}<p class="err">{{.Path}}: {{.Msg}}</p>{{end}}</div>
+    {{end}}
+    {{if and (not .Files) (not .FileErrs)}}<p class="empty">no changes</p>{{end}}
+    {{range .Files}}
+    <details class="file" open data-path="{{.Path}}">
+      <summary>{{.Path}} <span class="muted"><span class="stat-add">+{{.Added}}</span> <span class="stat-del">&minus;{{.Removed}}</span></span></summary>
+      {{if .Binary}}
+        <p class="empty" style="padding:.5rem .75rem">binary file</p>
+      {{else}}
+      <table class="diff">
+        {{range .Rows}}
+          {{if .IsHunk}}
+          <tr class="hunk"><td class="side" colspan="2">{{.HunkTxt}}</td></tr>
+          {{else}}
+          <tr class="{{.Class}}">
+            <td class="side old">{{if .ShowOld}}<div class="cell"><span class="ln">{{if .OldNum}}{{.OldNum}}{{end}}</span><span class="code">{{.OldText}}</span></div>{{end}}</td>
+            <td class="side new">{{if .ShowNew}}<div class="cell"><span class="ln">{{if .NewNum}}{{.NewNum}}{{end}}</span><span class="code">{{.NewText}}</span></div>{{end}}</td>
+          </tr>
+          {{end}}
+        {{end}}
+      </table>
+      {{end}}
+    </details>
+    {{end}}
+  {{end}}
+</div>
+{{end}}
+{{end}}

@@ -43,6 +43,24 @@ plain-text line for the Claude Code status line (see README "Status line";
 `scripts/mago-statusline.sh` is the command it wires in), which is the primary
 always-visible home for the lane link; chat replies stay the fallback.
 
+Dashboard template iteration is its own loop, separate from the rebuild above:
+`internal/dashboard/templates/*.html` is compiled in via `//go:embed` by
+default, so an edit there normally needs a rebuild + reconnect to show up —
+`MAGO_DASH_DEV=1` skips that. With it set, the dashboard re-parses those same
+files from disk on every request, so edit + refresh in the browser is the
+whole loop: no `go build`, no `/mcp` reconnect. Run it against a fixture
+store, never the live one you're actively dogfooding with:
+
+```sh
+MAGO_DASH_DEV=1 MAGO_DB=/tmp/fixture.db ./mago-dash
+```
+
+The default path (`MAGO_DASH_DEV` unset) is unchanged: templates parse once
+at startup from the embedded FS, and a template syntax error there is a
+build-time bug caught by `template.Must`. In dev mode a broken template
+instead surfaces as a 500 on the next request — the server keeps running so
+you can fix the file and refresh again.
+
 ## Conventions
 
 - Never write to stdout from server code — stdout is the MCP JSON-RPC channel. Log

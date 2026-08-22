@@ -1,0 +1,77 @@
+{{define "page"}}{{template "layout" "mago dashboard"}}
+  .branch { color: #8fbcff; }
+  .lane { border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+  .lane:target { border-color: #8fbcff; }
+  .steps { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; margin: .55rem 0 .2rem; font-size: .8rem; }
+  .step { padding: .02rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
+  .step.done { color: #7ee787; border-color: #3f5a46; }
+  .step.current { color: #8fbcff; border-color: #8fbcff; }
+  .arrow { color: var(--muted); }
+  .chips { display: flex; gap: .35rem; flex-wrap: wrap; margin: .2rem 0 .4rem; font-size: .8rem; }
+  .checker { padding: .02rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
+  .checker.pass, .checker.ship { color: #7ee787; border-color: #7ee787; }
+  .checker.fail, .checker.revise { color: #ff7b72; border-color: #ff7b72; }
+  .checker.stale { color: #d29922; border-color: #d29922; }
+  .running { padding: .02rem .55rem; border: 1px solid #d29922; border-radius: 999px; color: #d29922; }
+  .parked { padding: .02rem .55rem; border: 1px solid var(--muted); border-radius: 999px; color: var(--muted); }
+  .revise { border: 1px solid #ff7b72; border-radius: 6px; padding: .5rem .75rem; margin: .4rem 0; background: rgba(255,123,114,.08); font-size: .85rem; }
+  .revise details { margin: .3rem 0 0; }
+  .revise summary { cursor: pointer; color: #ff7b72; }
+  .revise pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); margin: .3rem 0 0; }
+  .lane > h2 { font-size: 1rem; margin: 0 0 .5rem; }
+  details.file { border: 1px solid var(--border); border-radius: 6px; margin: .6rem 0; overflow: hidden; }
+  details.file > summary { cursor: pointer; padding: .5rem .75rem; background: var(--panel); user-select: none; }
+  .stat-add { color: #7ee787; }
+  .stat-del { color: #ff7b72; }
+  table.diff { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  td.side { width: 50%; vertical-align: top; padding: 0; }
+  td.side.old { border-right: 1px solid var(--border); }
+  .cell { display: flex; }
+  .ln { flex: 0 0 2.75rem; text-align: right; padding: 0 .6rem; color: var(--muted); user-select: none; }
+  .code { flex: 1 1 auto; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: .5rem; }
+  tr.del td.side.old, tr.change td.side.old { background: rgba(255,123,114,.14); }
+  tr.add td.side.new, tr.change td.side.new { background: rgba(126,231,135,.14); }
+  tr.hunk td { background: var(--panel); color: #8fbcff; padding: .1rem .6rem; }
+  .err { color: #ff8f8f; }
+</style>
+</head>
+<body>
+<h1>mago dashboard <span class="muted">· {{len .Lanes}} open lane(s)</span> · <a href="/tasks">all tasks →</a></h1>
+<div id="lanes" data-fp="{{.FP}}" data-shell="{{.Shell}}">{{template "lanes" .}}</div>
+<script>
+// No-flicker refresh: poll /fragment with the current fingerprint as an
+// ETag. 304 means nothing changed, so we leave the DOM (and your
+// scroll/collapse) be. X-Mago-Shell fingerprints the page's own
+// CSS/markup/JS shell (not the lane data) — it only moves across a
+// rebuild+restart, so a mismatch means the code under us changed and a full
+// reload is the only way to pick up new script/styles; an in-place swap of
+// just the lanes fragment cannot.
+(function () {
+  var box = document.getElementById('lanes');
+  var fp = box.dataset.fp;
+  var shell = box.dataset.shell;
+  function wireCollapse() {
+    box.querySelectorAll('details.file').forEach(function (d) {
+      var key = 'mago:open:' + d.dataset.path;
+      var saved = localStorage.getItem(key);
+      if (saved !== null) d.open = saved === '1';
+      d.addEventListener('toggle', function () { localStorage.setItem(key, d.open ? '1' : '0'); });
+    });
+  }
+  wireCollapse();
+  async function poll() {
+    try {
+      var res = await fetch('/fragment', { headers: { 'If-None-Match': fp } });
+      var shellNow = res.headers.get('X-Mago-Shell');
+      if (shellNow && shellNow !== shell) { location.reload(); return; }
+      if (res.status !== 200) return; // 304 (unchanged) or an error — nothing to redraw, fp untouched
+      fp = res.headers.get('ETag') || fp;
+      box.innerHTML = await res.text();
+      wireCollapse();
+    } catch (e) { /* transient; try again next tick */ }
+  }
+  setInterval(poll, 2000);
+})();
+</script>
+</body>
+</html>{{end}}

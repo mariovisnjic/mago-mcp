@@ -12,44 +12,156 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"embed"
 	"encoding/hex"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
 
 	"github.com/mariovisnjic/mago-mcp/internal/store"
 )
+
+// templateFS embeds the dashboard's HTML templates (CSS/markup/JS), compiled
+// into the binary so the default path needs no on-disk templates directory
+// at runtime. MAGO_DASH_DEV=1 bypasses this in favor of re-reading the same
+// files from disk on every request — see Server.template() and devDir below.
+//
+//go:embed templates/*.html
+var templateFS embed.FS
 
 // Server renders the dashboard. diff is injectable so tests can stub git.
 type Server struct {
 	store *store.Store
 	diff  diffFunc
 	tmpl  *template.Template
-	shell string // sha256(templates), unquoted hex — see shellVersion
+	shell string // sha256(sorted template filenames+contents) — see shellFingerprint
+
+	dev    bool   // MAGO_DASH_DEV=1: template() re-parses devDir from disk on every call
+	devDir string // internal/dashboard/templates next to the source file, set by New regardless of dev
 }
 
 // New builds a dashboard server backed by st, using real git for diffs.
+//
+// devDir is resolved unconditionally (via runtime.Caller, next to this
+// source file) because it names a filesystem fact independent of dev mode —
+// only whether template() actually reads from it depends on MAGO_DASH_DEV.
+// In the default (non-dev) path the embedded FS is parsed and fingerprinted
+// once here, template.Must-style: a broken embedded template is a build-time
+// bug, so failing loudly at startup is correct — the graceful per-request
+// error path in template() is dev mode's alone, where a human is mid-edit.
 func New(st *store.Store) *Server {
-	return &Server{
+	s := &Server{
 		store: st,
 		diff:  gitFullDiff,
-		tmpl:  template.Must(template.New("dash").Parse(templates)),
-		shell: shellVersion(),
 	}
+
+	if _, file, _, ok := runtime.Caller(0); ok {
+		s.devDir = filepath.Join(filepath.Dir(file), "templates")
+	}
+
+	if os.Getenv("MAGO_DASH_DEV") != "" {
+		s.dev = true
+		return s
+	}
+
+	s.tmpl = template.Must(parseTemplates(templateFS))
+	shell, err := shellFingerprint(templateFS)
+	if err != nil {
+		// The embedded FS is compiled in; reading it back can't fail.
+		panic(fmt.Sprintf("dashboard: shellFingerprint(templateFS): %v", err))
+	}
+	s.shell = shell
+	return s
 }
 
-// shellVersion fingerprints the compiled-in template constant — the page's
-// CSS/markup/JS shell, as opposed to the per-lane DATA the "lanes" fragment
-// renders. templates is a Go string constant, so this value is fixed for the
-// entire life of one running process: it can only change across a rebuild
-// and restart. That is exactly the signal the poller's reload check (in the
-// embedded <script> below) needs, and computing it once here — rather than
-// per request — costs nothing thereafter. Left unquoted (unlike the ETag):
-// it travels in its own header (X-Mago-Shell), not an ETag/If-None-Match
-// pair, so RFC 7232's quoting rule does not apply to it.
-func shellVersion() string {
-	sum := sha256.Sum256([]byte(templates))
-	return hex.EncodeToString(sum[:])
+// template returns the template set to render with and its shell fingerprint.
+// Outside dev mode it returns the cached s.tmpl/s.shell New built at startup
+// — no disk access, no re-parse. In dev mode (MAGO_DASH_DEV=1) it re-parses
+// s.devDir from disk on every call, so an on-disk edit is visible on the very
+// next request with no rebuild and no MCP reconnect; a parse error (e.g. a
+// mid-edit syntax mistake) comes back as an error for the caller to turn into
+// a per-request http.Error, never a panic that would take the process down.
+func (s *Server) template() (*template.Template, string, error) {
+	if !s.dev {
+		return s.tmpl, s.shell, nil
+	}
+	fsys := os.DirFS(s.devDir)
+	tmpl, err := parseTemplates(fsys)
+	if err != nil {
+		return nil, "", fmt.Errorf("dev-mode template parse (devDir=%s): %w", s.devDir, err)
+	}
+	shell, err := shellFingerprint(fsys)
+	if err != nil {
+		return nil, "", fmt.Errorf("dev-mode shell fingerprint (devDir=%s): %w", s.devDir, err)
+	}
+	return tmpl, shell, nil
+}
+
+// templateHTMLFiles lists every ".html" file under fsys, sorted, at any
+// depth — so the same helper works whether fsys is rooted AT the templates
+// directory (os.DirFS(s.devDir), or a to-be-stripped embed.FS) or still
+// carries the templates/ prefix (the raw //go:embed'd templateFS, embedded
+// relative to this package's directory).
+func templateHTMLFiles(fsys fs.FS) ([]string, error) {
+	var files []string
+	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(path, ".html") {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// parseTemplates parses every *.html file in fsys into one named template
+// set (each file holds a single {{define "name"}} block; see templates/).
+func parseTemplates(fsys fs.FS) (*template.Template, error) {
+	files, err := templateHTMLFiles(fsys)
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("parseTemplates: no .html files found")
+	}
+	return template.New("dash").ParseFS(fsys, files...)
+}
+
+// shellFingerprint fingerprints the template set — the page's CSS/markup/JS
+// shell, as opposed to the per-lane DATA the "lanes" fragment renders — as a
+// sha256 over each file's sorted name and contents. Outside dev mode this is
+// computed once at New and fixed for the process's life (it can only change
+// across a rebuild+restart); that is exactly the signal the poller's reload
+// check (in page.html's embedded <script>) needs. Left unquoted (unlike the
+// ETag): it travels in its own header (X-Mago-Shell), not an ETag/
+// If-None-Match pair, so RFC 7232's quoting rule does not apply to it.
+func shellFingerprint(fsys fs.FS) (string, error) {
+	files, err := templateHTMLFiles(fsys)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	for _, f := range files {
+		data, err := fs.ReadFile(fsys, f)
+		if err != nil {
+			return "", err
+		}
+		h.Write([]byte(f))
+		h.Write(data)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 type laneView struct {
@@ -179,19 +291,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// render writes the named template. X-Mago-Shell is set FIRST and
-// unconditionally — it is a per-process constant, so it costs nothing to
-// send even on the error path below, and the poller needs it on every
-// response (a 500 included) to notice a rebuild+restart as early as
-// possible. The "lanes" fragment is then rendered into a buffer so the ETag
-// is a hash of the exact bytes a client would receive; for the fragment
-// path, if the caller's ETag still matches, this returns 304 (nothing to
-// redraw) WITHOUT ever writing the buffer. Only after that header dance
-// succeeds does the buffered bytes become the response body, so what got
-// hashed is byte-for-byte what gets served — no hand-picked field list left
-// to drift from either.
+// render writes the named template. s.template() resolves the template set
+// and shell fingerprint first — outside dev mode that's the cached values
+// New built (no disk access); in dev mode it's a fresh re-parse of devDir,
+// and a parse error here becomes a per-request 500, never a panic. Once
+// resolved, X-Mago-Shell is set unconditionally — it costs nothing to send
+// even on the error path below, and the poller needs it on every response (a
+// 500 included) to notice a rebuild+restart as early as possible. The
+// "lanes" fragment is then rendered into a buffer so the ETag is a hash of
+// the exact bytes a client would receive; for the fragment path, if the
+// caller's ETag still matches, this returns 304 (nothing to redraw) WITHOUT
+// ever writing the buffer. Only after that header dance succeeds does the
+// buffered bytes become the response body, so what got hashed is
+// byte-for-byte what gets served — no hand-picked field list left to drift
+// from either.
 func (s *Server) render(w http.ResponseWriter, name, ifNoneMatch string) {
-	w.Header().Set("X-Mago-Shell", s.shell)
+	tmpl, shell, err := s.template()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("X-Mago-Shell", shell)
 
 	views, err := s.laneViews()
 	if err != nil {
@@ -200,7 +320,7 @@ func (s *Server) render(w http.ResponseWriter, name, ifNoneMatch string) {
 	}
 
 	var buf bytes.Buffer
-	if err := s.tmpl.ExecuteTemplate(&buf, "lanes", pageData{Lanes: views}); err != nil {
+	if err := tmpl.ExecuteTemplate(&buf, "lanes", pageData{Lanes: views}); err != nil {
 		http.Error(w, "render lanes: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -225,250 +345,5 @@ func (s *Server) render(w http.ResponseWriter, name, ifNoneMatch string) {
 	// small fragment, not a second store/git read, and (deliberately) not a
 	// template.HTML re-injection of the buffer either, matching the same
 	// avoidance renderTasks already documents for /tasks.
-	_ = s.tmpl.ExecuteTemplate(w, name, pageData{Lanes: views, FP: etag, Shell: s.shell})
+	_ = tmpl.ExecuteTemplate(w, name, pageData{Lanes: views, FP: etag, Shell: shell})
 }
-
-// templates defines two named templates: "page" (the full document) and "lanes"
-// (just the lanes, returned by /fragment for in-place updates). html/template
-// auto-escapes every interpolated value.
-const templates = `
-{{define "page"}}<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>mago dashboard</title>
-<style>
-  :root { --bg:#0f1115; --fg:#e6e9ef; --muted:#8b93a1; --border:#2a2f3a; --panel:#161a22; }
-  body { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 1rem; background: var(--bg); color: var(--fg); }
-  h1 { font-size: 1.15rem; }
-  a { color: #8fbcff; }
-  .muted { color: var(--muted); }
-  .branch { color: #8fbcff; }
-  .lane { border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1rem 0; }
-  .lane:target { border-color: #8fbcff; }
-  .stage { font-size: .8rem; padding: .05rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
-  .stage.red { color: #ff7b72; border-color: #ff7b72; }
-  .stage.green { color: #7ee787; border-color: #7ee787; }
-  .steps { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; margin: .55rem 0 .2rem; font-size: .8rem; }
-  .step { padding: .02rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
-  .step.done { color: #7ee787; border-color: #3f5a46; }
-  .step.current { color: #8fbcff; border-color: #8fbcff; }
-  .arrow { color: var(--muted); }
-  .chips { display: flex; gap: .35rem; flex-wrap: wrap; margin: .2rem 0 .4rem; font-size: .8rem; }
-  .checker { padding: .02rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
-  .checker.pass, .checker.ship { color: #7ee787; border-color: #7ee787; }
-  .checker.fail, .checker.revise { color: #ff7b72; border-color: #ff7b72; }
-  .checker.stale { color: #d29922; border-color: #d29922; }
-  .running { padding: .02rem .55rem; border: 1px solid #d29922; border-radius: 999px; color: #d29922; }
-  .parked { padding: .02rem .55rem; border: 1px solid var(--muted); border-radius: 999px; color: var(--muted); }
-  .revise { border: 1px solid #ff7b72; border-radius: 6px; padding: .5rem .75rem; margin: .4rem 0; background: rgba(255,123,114,.08); font-size: .85rem; }
-  .revise details { margin: .3rem 0 0; }
-  .revise summary { cursor: pointer; color: #ff7b72; }
-  .revise pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); margin: .3rem 0 0; }
-  .lane > h2 { font-size: 1rem; margin: 0 0 .5rem; }
-  details.file { border: 1px solid var(--border); border-radius: 6px; margin: .6rem 0; overflow: hidden; }
-  details.file > summary { cursor: pointer; padding: .5rem .75rem; background: var(--panel); user-select: none; }
-  .stat-add { color: #7ee787; }
-  .stat-del { color: #ff7b72; }
-  table.diff { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  td.side { width: 50%; vertical-align: top; padding: 0; }
-  td.side.old { border-right: 1px solid var(--border); }
-  .cell { display: flex; }
-  .ln { flex: 0 0 2.75rem; text-align: right; padding: 0 .6rem; color: var(--muted); user-select: none; }
-  .code { flex: 1 1 auto; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: .5rem; }
-  tr.del td.side.old, tr.change td.side.old { background: rgba(255,123,114,.14); }
-  tr.add td.side.new, tr.change td.side.new { background: rgba(126,231,135,.14); }
-  tr.hunk td { background: var(--panel); color: #8fbcff; padding: .1rem .6rem; }
-  .empty { color: var(--muted); }
-  .err { color: #ff8f8f; }
-</style>
-</head>
-<body>
-<h1>mago dashboard <span class="muted">· {{len .Lanes}} open lane(s)</span> · <a href="/tasks">all tasks →</a></h1>
-<div id="lanes" data-fp="{{.FP}}" data-shell="{{.Shell}}">{{template "lanes" .}}</div>
-<script>
-// No-flicker refresh: poll /fragment with the current fingerprint as an
-// ETag. 304 means nothing changed, so we leave the DOM (and your
-// scroll/collapse) be. X-Mago-Shell fingerprints the page's own
-// CSS/markup/JS shell (not the lane data) — it only moves across a
-// rebuild+restart, so a mismatch means the code under us changed and a full
-// reload is the only way to pick up new script/styles; an in-place swap of
-// just the lanes fragment cannot.
-(function () {
-  var box = document.getElementById('lanes');
-  var fp = box.dataset.fp;
-  var shell = box.dataset.shell;
-  function wireCollapse() {
-    box.querySelectorAll('details.file').forEach(function (d) {
-      var key = 'mago:open:' + d.dataset.path;
-      var saved = localStorage.getItem(key);
-      if (saved !== null) d.open = saved === '1';
-      d.addEventListener('toggle', function () { localStorage.setItem(key, d.open ? '1' : '0'); });
-    });
-  }
-  wireCollapse();
-  async function poll() {
-    try {
-      var res = await fetch('/fragment', { headers: { 'If-None-Match': fp } });
-      var shellNow = res.headers.get('X-Mago-Shell');
-      if (shellNow && shellNow !== shell) { location.reload(); return; }
-      if (res.status !== 200) return; // 304 (unchanged) or an error — nothing to redraw, fp untouched
-      fp = res.headers.get('ETag') || fp;
-      box.innerHTML = await res.text();
-      wireCollapse();
-    } catch (e) { /* transient; try again next tick */ }
-  }
-  setInterval(poll, 2000);
-})();
-</script>
-</body>
-</html>{{end}}
-
-{{define "lanes"}}
-{{if not .Lanes}}<p class="empty">No open lanes. Start one with task_start.</p>{{end}}
-{{range .Lanes}}
-<div class="lane" id="lane-{{.Task.ID}}">
-  <h2>{{.Task.DisplayName}} <span class="muted">#{{.Task.ID}}</span> — {{.Task.Subject}} <span class="muted">({{.Task.Status}})</span> <span class="stage {{.Task.Stage}}">{{.Task.Stage}}</span></h2>
-  <div class="muted"><span class="branch">{{.Task.Branch}}</span> · {{.Task.WorktreePath}}</div>
-  <div class="steps">{{range $i, $s := .Steps}}{{if $i}}<span class="arrow">→</span>{{end}}<span class="step {{$s.Class}}">{{$s.Name}}</span>{{end}}</div>
-  {{if .Dispatches}}<div class="chips">{{range .Dispatches}}{{if .Parked}}<span class="parked">⏸ {{.Label}}</span>{{else}}<span class="running">▶ {{.Label}}</span>{{end}}{{end}}</div>{{end}}
-  {{if .Chips}}<div class="chips">{{range .Chips}}<span class="checker {{.State}}">{{.Name}}</span>{{end}}</div>{{end}}
-  {{if .Revise}}
-  <div class="revise">
-    <div>round {{.Revise.Round}}: revise — {{.Revise.Notes}}</div>
-    {{range .Revise.Fails}}
-    <details><summary>{{.Checker}} denied</summary><pre>{{.Report}}</pre></details>
-    {{end}}
-  </div>
-  {{end}}
-  {{if .Err}}
-    <pre class="err">{{.Err}}</pre>
-  {{else}}
-    {{if .FileErrs}}
-    <div class="file-errs">{{range .FileErrs}}<p class="err">{{.Path}}: {{.Msg}}</p>{{end}}</div>
-    {{end}}
-    {{if and (not .Files) (not .FileErrs)}}<p class="empty">no changes</p>{{end}}
-    {{range .Files}}
-    <details class="file" open data-path="{{.Path}}">
-      <summary>{{.Path}} <span class="muted"><span class="stat-add">+{{.Added}}</span> <span class="stat-del">&minus;{{.Removed}}</span></span></summary>
-      {{if .Binary}}
-        <p class="empty" style="padding:.5rem .75rem">binary file</p>
-      {{else}}
-      <table class="diff">
-        {{range .Rows}}
-          {{if .IsHunk}}
-          <tr class="hunk"><td class="side" colspan="2">{{.HunkTxt}}</td></tr>
-          {{else}}
-          <tr class="{{.Class}}">
-            <td class="side old">{{if .ShowOld}}<div class="cell"><span class="ln">{{if .OldNum}}{{.OldNum}}{{end}}</span><span class="code">{{.OldText}}</span></div>{{end}}</td>
-            <td class="side new">{{if .ShowNew}}<div class="cell"><span class="ln">{{if .NewNum}}{{.NewNum}}{{end}}</span><span class="code">{{.NewText}}</span></div>{{end}}</td>
-          </tr>
-          {{end}}
-        {{end}}
-      </table>
-      {{end}}
-    </details>
-    {{end}}
-  {{end}}
-</div>
-{{end}}
-{{end}}
-
-{{define "tasks"}}<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>mago tasks</title>
-<style>
-  :root { --bg:#0f1115; --fg:#e6e9ef; --muted:#8b93a1; --border:#2a2f3a; --panel:#161a22; }
-  body { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 1rem; background: var(--bg); color: var(--fg); }
-  h1 { font-size: 1.15rem; }
-  a { color: #8fbcff; }
-  .muted { color: var(--muted); }
-  .stage { font-size: .8rem; padding: .05rem .55rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
-  .stage.red { color: #ff7b72; border-color: #ff7b72; }
-  .stage.green { color: #7ee787; border-color: #7ee787; }
-  .filters { display: flex; gap: .35rem; flex-wrap: wrap; margin: .6rem 0 1rem; }
-  .filter { font: inherit; font-size: .8rem; padding: .15rem .6rem; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--muted); cursor: pointer; }
-  .filter.active { color: var(--fg); border-color: #8fbcff; }
-  .projects { margin: 0 0 1rem; font-size: .8rem; color: var(--muted); display: flex; align-items: flex-start; gap: .5rem; flex-wrap: wrap; }
-  .projects label { user-select: none; }
-  .projects select { font: inherit; font-size: .8rem; padding: .15rem .3rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--fg); min-width: 11rem; }
-  .projects option { padding: .05rem .3rem; }
-  .projects option:checked { background: #8fbcff; color: var(--bg); }
-  .task-row { display: flex; gap: .5rem; align-items: baseline; padding: .3rem 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-  .task-row .subject { flex: 1 1 12rem; }
-  .task-row .project { font-size: .8rem; }
-  .task-row .status { font-size: .8rem; }
-  .separator { color: var(--muted); font-size: .8rem; margin: .8rem 0 .4rem; }
-  .empty { color: var(--muted); }
-</style>
-</head>
-<body>
-<h1>mago tasks <span class="muted">· {{.Total}} task(s)</span> · <a href="/#">lanes →</a></h1>
-<div class="filters">
-  <button class="filter active" data-filter="all">all ({{.Total}})</button>
-  <button class="filter" data-filter="pending">pending ({{index .Counts "pending"}})</button>
-  <button class="filter" data-filter="in_progress">in_progress ({{index .Counts "in_progress"}})</button>
-  <button class="filter" data-filter="completed">completed ({{index .Counts "completed"}})</button>
-  <button class="filter" data-filter="abandoned">abandoned ({{index .Counts "abandoned"}})</button>
-</div>
-{{if .Projects}}
-<div class="projects">
-  <label for="project-filter">projects <span class="muted">(none = all)</span></label>
-  <select id="project-filter" multiple size="{{len .Projects}}">
-    {{range .Projects}}<option value="{{.Name}}">{{.Name}} ({{.Count}})</option>{{end}}
-  </select>
-</div>
-{{end}}
-{{if not (or .Active .Done)}}<p class="empty">No tasks yet. Create one with task_create.</p>{{end}}
-{{range .Active}}{{template "taskrow" .}}{{end}}
-{{if and .Active .Done}}<div class="separator" id="task-separator">done / abandoned</div>{{end}}
-{{range .Done}}{{template "taskrow" .}}{{end}}
-<script>
-// Client-side filters: one render, no round-trip. A row is visible iff its state
-// matches the active state button ("all" matches every state) AND it passes the
-// project filter — where NOTHING selected in the project <select> means "show all"
-// (the unfiltered default) and one or more selected means "only those projects".
-// Both surfaces re-run apply().
-(function () {
-  var rows = document.querySelectorAll('.task-row');
-  var btns = document.querySelectorAll('.filter');
-  var sel = document.getElementById('project-filter');
-  var sep = document.getElementById('task-separator');
-  var stateFilter = 'all';
-  function apply() {
-    // Read the selected options fresh each pass; an empty selection is the
-    // unfiltered default (every project shown).
-    var projectSet = new Set(sel ? [...sel.selectedOptions].map(function (o) { return o.value; }) : []);
-    rows.forEach(function (row) {
-      var stateOk = (stateFilter === 'all' || row.dataset.state === stateFilter);
-      var projectOk = (projectSet.size === 0) || projectSet.has(row.dataset.project);
-      row.style.display = (stateOk && projectOk) ? '' : 'none';
-    });
-    btns.forEach(function (b) { b.classList.toggle('active', b.dataset.filter === stateFilter); });
-    // The two-group split is only meaningful under "all"; hide the divider when a
-    // specific state is selected (one of the two groups is then fully filtered).
-    if (sep) sep.style.display = (stateFilter === 'all') ? '' : 'none';
-  }
-  btns.forEach(function (b) {
-    b.addEventListener('click', function () { stateFilter = b.dataset.filter; apply(); });
-  });
-  if (sel) sel.addEventListener('change', apply);
-  apply();
-})();
-</script>
-</body>
-</html>{{end}}
-
-{{define "taskrow"}}
-<div class="task-row" data-state="{{.Task.Status}}" data-project="{{.Project}}">
-  <span class="stage {{.Task.Stage}}">{{.Task.Stage}}</span>
-  <span class="muted">#{{.Task.ID}}</span>
-  {{if .Task.LaneOpen}}<a href="/#lane-{{.Task.ID}}">{{.Task.DisplayName}}</a>{{else}}<span>{{.Task.DisplayName}}</span>{{end}}
-  <span class="subject">{{.Task.Subject}}</span>
-  <span class="project muted">{{.Project}}</span>
-  <span class="status muted">{{.Task.Status}}</span>
-</div>
-{{end}}
-`
