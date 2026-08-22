@@ -25,6 +25,8 @@ func main() {
 	// MAGO_DB, read by a second process that must fail the same way.
 	case errors.Is(err, store.ErrBadDBPath):
 		log.Fatalf("dashboard: MAGO_DB is not a usable database path: %v", err)
+	case errors.Is(err, store.ErrStoreVersionAhead):
+		log.Fatalf("dashboard: %v", err)
 	case err != nil:
 		log.Fatalf("dashboard: open store: %v", err)
 	}

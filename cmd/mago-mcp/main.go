@@ -25,6 +25,8 @@ func main() {
 	// WHICH setting to go and fix.
 	case errors.Is(err, store.ErrBadDBPath):
 		log.Fatalf("mago-mcp: MAGO_DB is not a usable database path: %v", err)
+	case errors.Is(err, store.ErrStoreVersionAhead):
+		log.Fatalf("mago-mcp: %v", err)
 	case err != nil:
 		log.Fatalf("mago-mcp: open store: %v", err)
 	}
