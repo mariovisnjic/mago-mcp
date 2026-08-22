@@ -9,13 +9,13 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"html/template"
 	"net/http"
-	"strings"
 
 	"github.com/mariovisnjic/mago-mcp/internal/store"
 )
@@ -25,6 +25,7 @@ type Server struct {
 	store *store.Store
 	diff  diffFunc
 	tmpl  *template.Template
+	shell string // sha256(templates), unquoted hex — see shellVersion
 }
 
 // New builds a dashboard server backed by st, using real git for diffs.
@@ -33,7 +34,22 @@ func New(st *store.Store) *Server {
 		store: st,
 		diff:  gitFullDiff,
 		tmpl:  template.Must(template.New("dash").Parse(templates)),
+		shell: shellVersion(),
 	}
+}
+
+// shellVersion fingerprints the compiled-in template constant — the page's
+// CSS/markup/JS shell, as opposed to the per-lane DATA the "lanes" fragment
+// renders. templates is a Go string constant, so this value is fixed for the
+// entire life of one running process: it can only change across a rebuild
+// and restart. That is exactly the signal the poller's reload check (in the
+// embedded <script> below) needs, and computing it once here — rather than
+// per request — costs nothing thereafter. Left unquoted (unlike the ETag):
+// it travels in its own header (X-Mago-Shell), not an ETag/If-None-Match
+// pair, so RFC 7232's quoting rule does not apply to it.
+func shellVersion() string {
+	sum := sha256.Sum256([]byte(templates))
+	return hex.EncodeToString(sum[:])
 }
 
 type laneView struct {
@@ -49,57 +65,62 @@ type laneView struct {
 
 type pageData struct {
 	Lanes []laneView
-	FP    string // fingerprint of the current diffs (the ETag)
+	FP    string // the fragment's ETag (quoted per RFC 7232) — seeds the poller's fp
+	Shell string // this process's shell version — seeds the poller's reload check
 }
 
-// snapshot reads every lane, computes its diff, and fingerprints the whole set.
-// The fingerprint changes iff some diff (or the lane set) changed — that's what
-// lets the client skip updates when nothing happened.
-func (s *Server) snapshot() (pageData, error) {
+// laneViews reads every open lane and computes its diff — the data the
+// "lanes" template renders. It computes no fingerprint itself: task 160
+// found the old hand-picked hash of these same reads had drifted from what
+// actually renders, three separate ways (a field rendered but never hashed,
+// a field hashed on one branch and not the other, and a derived render
+// value — the consolidator chip's staleness — driven by state the hash never
+// captured at all). render below hashes the TEMPLATE'S OUTPUT instead of a
+// hand-picked field list, which makes that whole class of drift structurally
+// impossible: whatever changes in the rendered bytes changes the hash, full
+// stop, with nothing left to remember to keep in sync.
+func (s *Server) laneViews() ([]laneView, error) {
 	lanes, err := s.store.ListLanes(context.Background())
 	if err != nil {
-		return pageData{}, err
+		return nil, err
 	}
-	h := sha256.New()
 	views := make([]laneView, 0, len(lanes))
 	for _, t := range lanes {
 		v := laneView{Task: t}
 
-		// Review/timeline state renders on the page, so it feeds the
-		// fingerprint too — a report or decision landing must redraw.
+		// Review/timeline state renders on the page (steps, chips, the
+		// revise banner).
 		head, err := s.store.StageHead(context.Background(), t.ID)
 		if err != nil {
-			return pageData{}, err
+			return nil, err
 		}
 		reports, decisions, err := s.store.ReviewLog(context.Background(), t.ID)
 		if err != nil {
-			return pageData{}, err
+			return nil, err
 		}
 		consolidations, err := s.store.ConsolidationStates(context.Background(), t.ID)
 		if err != nil {
-			return pageData{}, err
+			return nil, err
 		}
 		driftPassed, err := s.store.DriftPassCurrent(context.Background(), t.ID)
 		if err != nil {
-			return pageData{}, err
+			return nil, err
 		}
 		roster, err := s.store.RequiredRosterCurrent(context.Background(), t.ID)
 		if err != nil {
-			return pageData{}, err
+			return nil, err
 		}
-		// Dispatches render as chips at any stage, and they feed the fingerprint
-		// (so a chip appearing/clearing/parking busts the ETag). Running rows are
-		// 'agent running' chips; parked rows (closed but a handle survived) are a
-		// distinct resumable chip. running and parked are disjoint by ended_at, so
-		// a live agent is never shown as parked. Read once here and reuse for both
-		// the chips and the ETag lines.
+		// Dispatches render as chips at any stage. Running rows are 'agent
+		// running' chips; parked rows (closed but a handle survived) are a
+		// distinct resumable chip. running and parked are disjoint by
+		// ended_at, so a live agent is never shown as parked.
 		active, err := s.store.ActiveDispatches(context.Background(), t.ID)
 		if err != nil {
-			return pageData{}, err
+			return nil, err
 		}
 		parked, err := s.store.ListDispatches(context.Background(), store.DispatchFilter{TaskID: t.ID, State: store.DispatchParked})
 		if err != nil {
-			return pageData{}, err
+			return nil, err
 		}
 		v.Dispatches = make([]dispatchChip, 0, len(active)+len(parked))
 		for _, d := range active {
@@ -114,66 +135,19 @@ func (s *Server) snapshot() (pageData, error) {
 		// twin that already exists).
 		premortems, err := s.store.PremortemLogManifest(context.Background(), t.ID)
 		if err != nil {
-			return pageData{}, err
+			return nil, err
 		}
 		v.Steps, v.Chips, v.Revise = laneProgress(t, head, driftPassed, roster, reports, consolidations, decisions, premortems)
-		fmt.Fprintf(h, "H%d|DR%v|RO%s\n", head, driftPassed, strings.Join(roster, ","))
-		// A pre-mortem landing flips a rendered chip from pending to its verdict, so
-		// it feeds the fingerprint like every other review event or the chip would
-		// only redraw once something unrelated busted the ETag.
-		for _, p := range premortems {
-			fmt.Fprintf(h, "PM%d|%s|%d\n", p.Round, p.Verdict, p.StageLogID)
-		}
-		for _, d := range active {
-			// %q the label so a value carrying the pipe/newline delimiter can't
-			// alias a field boundary in the hash input.
-			fmt.Fprintf(h, "AD%d|%q\n", d.ID, d.Label)
-		}
-		// The parked set feeds the fingerprint on its own line, so parking a
-		// dispatch (running -> parked) moves it from an AD line to a PD line and
-		// busts the ETag — the chip redraws.
-		for _, d := range parked {
-			fmt.Fprintf(h, "PD%d|%q\n", d.ID, d.Label)
-		}
-		for _, r := range reports {
-			fmt.Fprintf(h, "R%d|%s|%s|%d\n", r.Round, r.Checker, r.Verdict, r.StageLogID)
-		}
-		for _, c := range consolidations {
-			fmt.Fprintf(h, "C%d|%s|%d|%d\n", c.Round, c.Proposal, c.StageLogID, c.ReportsHead)
-		}
-		for _, d := range decisions {
-			// %q every free-text field (Notes here, the L-line fields below)
-			// so a value carrying the pipe/newline delimiter can't alias a
-			// field boundary or forge a line in the hash input — closing the
-			// delimiter-aliasing class, not just the named instances.
-			fmt.Fprintf(h, "D%d|%s|%d|%q\n", d.Round, d.Decision, d.StageLogID, d.Notes)
-		}
 
 		if files, ferrs, derr := s.diff(t.WorktreePath); derr != nil {
 			v.Err = derr.Error()
-			fmt.Fprintf(h, "L%d|%s|%s|ERR:%q\n", t.ID, t.Status, t.Stage, v.Err)
 		} else {
 			v.Files = files
 			v.FileErrs = ferrs
-			// Fingerprint exactly what renders: the lane header, then every
-			// file (Path/Added/Removed/Binary and each row's fields) and every
-			// per-file error (Path/Msg). A per-file error appearing or clearing
-			// must bust the ETag, so it is hashed too. %q the free text so a
-			// value carrying the pipe/newline delimiter can't alias a boundary.
-			fmt.Fprintf(h, "L%d|%s|%s|%q|%q\n", t.ID, t.Status, t.Stage, t.DisplayName(), t.Subject)
-			for _, f := range files {
-				fmt.Fprintf(h, "F|%q|%d|%d|%v\n", f.Path, f.Added, f.Removed, f.Binary)
-				for _, r := range f.Rows {
-					fmt.Fprintf(h, "r|%d|%d|%d|%q|%q|%q\n", r.Kind, r.OldNum, r.NewNum, r.OldText, r.NewText, r.HunkTxt)
-				}
-			}
-			for _, fe := range ferrs {
-				fmt.Fprintf(h, "FE|%q|%q\n", fe.Path, fe.Msg)
-			}
 		}
 		views = append(views, v)
 	}
-	return pageData{Lanes: views, FP: hex.EncodeToString(h.Sum(nil))}, nil
+	return views, nil
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -205,21 +179,53 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// render computes a snapshot and writes the named template. For the fragment
-// path, if the caller's ETag still matches it returns 304 (nothing to redraw).
+// render writes the named template. X-Mago-Shell is set FIRST and
+// unconditionally — it is a per-process constant, so it costs nothing to
+// send even on the error path below, and the poller needs it on every
+// response (a 500 included) to notice a rebuild+restart as early as
+// possible. The "lanes" fragment is then rendered into a buffer so the ETag
+// is a hash of the exact bytes a client would receive; for the fragment
+// path, if the caller's ETag still matches, this returns 304 (nothing to
+// redraw) WITHOUT ever writing the buffer. Only after that header dance
+// succeeds does the buffered bytes become the response body, so what got
+// hashed is byte-for-byte what gets served — no hand-picked field list left
+// to drift from either.
 func (s *Server) render(w http.ResponseWriter, name, ifNoneMatch string) {
-	data, err := s.snapshot()
+	w.Header().Set("X-Mago-Shell", s.shell)
+
+	views, err := s.laneViews()
 	if err != nil {
 		http.Error(w, "read lanes: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("ETag", data.FP)
-	if name == "lanes" && ifNoneMatch == data.FP {
+
+	var buf bytes.Buffer
+	if err := s.tmpl.ExecuteTemplate(&buf, "lanes", pageData{Lanes: views}); err != nil {
+		http.Error(w, "render lanes: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	etag := fmt.Sprintf("%q", hex.EncodeToString(sum[:])) // RFC 7232 opaque-tag: DQUOTE ... DQUOTE
+
+	w.Header().Set("ETag", etag)
+	if name == "lanes" && ifNoneMatch == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = s.tmpl.ExecuteTemplate(w, name, data)
+	if name == "lanes" {
+		w.Write(buf.Bytes())
+		return
+	}
+	// "page": the buffer above only existed to derive the ETag/data-fp seed.
+	// Render the full document with "lanes" nested inside it in the usual
+	// way ({{template "lanes" .}}, unchanged in the template below) using
+	// the SAME views already read — a second, cheap template execution of a
+	// small fragment, not a second store/git read, and (deliberately) not a
+	// template.HTML re-injection of the buffer either, matching the same
+	// avoidance renderTasks already documents for /tasks.
+	_ = s.tmpl.ExecuteTemplate(w, name, pageData{Lanes: views, FP: etag, Shell: s.shell})
 }
 
 // templates defines two named templates: "page" (the full document) and "lanes"
@@ -279,13 +285,19 @@ const templates = `
 </head>
 <body>
 <h1>mago dashboard <span class="muted">· {{len .Lanes}} open lane(s)</span> · <a href="/tasks">all tasks →</a></h1>
-<div id="lanes" data-fp="{{.FP}}">{{template "lanes" .}}</div>
+<div id="lanes" data-fp="{{.FP}}" data-shell="{{.Shell}}">{{template "lanes" .}}</div>
 <script>
-// No-flicker refresh: poll /fragment with the current fingerprint as an ETag.
-// 304 means nothing changed, so we leave the DOM (and your scroll/collapse) be.
+// No-flicker refresh: poll /fragment with the current fingerprint as an
+// ETag. 304 means nothing changed, so we leave the DOM (and your
+// scroll/collapse) be. X-Mago-Shell fingerprints the page's own
+// CSS/markup/JS shell (not the lane data) — it only moves across a
+// rebuild+restart, so a mismatch means the code under us changed and a full
+// reload is the only way to pick up new script/styles; an in-place swap of
+// just the lanes fragment cannot.
 (function () {
   var box = document.getElementById('lanes');
   var fp = box.dataset.fp;
+  var shell = box.dataset.shell;
   function wireCollapse() {
     box.querySelectorAll('details.file').forEach(function (d) {
       var key = 'mago:open:' + d.dataset.path;
@@ -298,7 +310,9 @@ const templates = `
   async function poll() {
     try {
       var res = await fetch('/fragment', { headers: { 'If-None-Match': fp } });
-      if (res.status === 304) return;
+      var shellNow = res.headers.get('X-Mago-Shell');
+      if (shellNow && shellNow !== shell) { location.reload(); return; }
+      if (res.status !== 200) return; // 304 (unchanged) or an error — nothing to redraw, fp untouched
       fp = res.headers.get('ETag') || fp;
       box.innerHTML = await res.text();
       wireCollapse();
