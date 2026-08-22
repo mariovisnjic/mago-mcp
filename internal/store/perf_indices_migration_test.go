@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -119,6 +120,43 @@ func TestPerfIndicesMigrationAddsIndices(t *testing.T) {
 		return names
 	}
 
+	// indexColumns returns an index's key columns in left-to-right order —
+	// the CHECK indexNames() above cannot do: a same-named index with a
+	// reordered or truncated column list satisfies indexNames() (the name
+	// exists) while silently failing to serve the query it was created for.
+	// Seven of the nine indices here are COMPOSITE and order-sensitive: id
+	// (or stage_log_id then id) has to be the TRAILING column for MAX(id)/
+	// ORDER BY id to be satisfied from the index alone, and task_id (then
+	// stage_log_id) has to LEAD for the equality-prefix search the WHERE
+	// clause performs. pragma_index_info — NOT pragma_index_xinfo — lists
+	// exactly the columns that are part of the index's key, in seqno order;
+	// pragma_index_xinfo additionally appends the table's rowid as a
+	// trailing row whose `name` is NULL, which breaks a plain
+	// `var name string; rows.Scan(&name)` with a NULL-into-non-pointer
+	// scan error, so index_info is the one to use here.
+	indexColumns := func(q interface {
+		Query(query string, args ...any) (*sql.Rows, error)
+	}, indexName string) []string {
+		t.Helper()
+		rows, err := q.Query(`SELECT name FROM pragma_index_info(?) ORDER BY seqno`, indexName)
+		if err != nil {
+			t.Fatalf("pragma_index_info(%s): %v", indexName, err)
+		}
+		defer rows.Close()
+		var cols []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Fatalf("scan index_info(%s): %v", indexName, err)
+			}
+			cols = append(cols, name)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("index_info(%s) rows: %v", indexName, err)
+		}
+		return cols
+	}
+
 	// Pre-migration baseline: none of the nine indices exist on the raw,
 	// not-yet-fully-migrated db. This holds on any pre-0032 store, so it
 	// passes whether or not 0032 itself exists yet — it only guards against
@@ -155,6 +193,31 @@ func TestPerfIndicesMigrationAddsIndices(t *testing.T) {
 	for table, idx := range wantIndex {
 		if !indexNames(st.db, table)[idx] {
 			t.Errorf("%s has no index %s after migration 0032 — want the additive CREATE INDEX from task 153's design", table, idx)
+		}
+	}
+
+	// The name existing is not enough: round 1's review (validity, reproduced
+	// by mutation) found a gap here — a same-named index with a reordered or
+	// truncated column list passes every assertion above while silently
+	// failing to serve the query it was created for. Seven of the nine
+	// indices are composite; the other two (idx_findings_task_id,
+	// idx_dispatches_task_id) are single-column, where the name check above
+	// already fully pins the shape.
+	wantColumns := map[string][]string{
+		"idx_stage_log_task_id":             {"task_id", "id"},
+		"idx_review_scopes_task_id":         {"task_id", "id"},
+		"idx_drift_checks_task_id":          {"task_id", "stage_log_id", "id"},
+		"idx_verify_runs_task_id":           {"task_id", "stage_log_id", "id"},
+		"idx_premortems_task_id":            {"task_id", "stage_log_id", "id"},
+		"idx_review_decisions_task_id":      {"task_id", "id"},
+		"idx_review_consolidations_task_id": {"task_id", "id"},
+	}
+	for idx, want := range wantColumns {
+		got := indexColumns(st.db, idx)
+		if !slices.Equal(got, want) {
+			t.Errorf("index %s has columns %v, want %v in this exact order — a reordered or truncated composite "+
+				"index satisfies the name-only check above but cannot serve the MAX(id)/ORDER BY id/equality-"+
+				"prefix query it exists for (task 153's design)", idx, got, want)
 		}
 	}
 
