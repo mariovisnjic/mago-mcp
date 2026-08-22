@@ -1322,6 +1322,32 @@ const beginRetryBudget = 5 * time.Second
 var migrateAfterBootstrapHook func()
 var migrateBootstrapLockHook func()
 
+// Task 152 round 3's test-only injection seams, added alongside the two
+// above (same file, same nil-in-production shape, same additive-overlay
+// discipline as failNextReadBack/readBackFault above: a hook can only ever
+// replace a nil result with a synthetic failure, never suppress or downgrade
+// a genuine production error into success).
+//
+//   - migrateBootstrapPrecheckErrorHook overlays a synthetic error on top of
+//     the bootstrap existence pre-check's REAL result (see its call site
+//     below): `err := s.db.QueryRow(...).Scan(&bootstrapped); if hook != nil
+//     { if injected := hook(); injected != nil { err = injected } }`. A test
+//     sets it to a *codedError (contended_test.go's reusable stand-in) so the
+//     injected error routes through the real IsContended for genuine
+//     classification, deterministically pinning the pre-check's contended
+//     vs. non-contended handling instead of racing a real cross-process
+//     WAL-conversion race for it (see beginRetryBudget's doc comment for
+//     that race). Nil in production.
+//   - migrateEarlyCeilingErrorHook is the same shape, wired into design fix
+//     B's early, unlocked, side-effect-free version-ceiling check (see that
+//     check, right after the bootstrap section, for its call site): an
+//     additive overlay on that check's real read, so a test can inject a
+//     synthetic failure — contended or not — without suppressing a genuine
+//     one. See migrate_version_ceiling_test.go's TestMigrateEarlyCeilingHook*
+//     tests.
+var migrateBootstrapPrecheckErrorHook func() error
+var migrateEarlyCeilingErrorHook func() error
+
 // beginRetrying is db.Begin(), retried while the immediate SQLITE_BUSY from a
 // peer's own concurrent BEGIN IMMEDIATE persists (see beginRetryBudget). Any
 // other error, or SQLITE_BUSY past the budget, returns immediately.
@@ -1357,10 +1383,31 @@ func (s *Store) migrate() error {
 	// taking the write lock for a guaranteed no-op only needlessly contends
 	// against a concurrent peer's own migrate().
 	var bootstrapped bool
-	if err := s.db.QueryRow(
+	err := s.db.QueryRow(
 		`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations')`,
-	).Scan(&bootstrapped); err != nil {
-		return fmt.Errorf("check schema_migrations exists: %w", err)
+	).Scan(&bootstrapped)
+	// Task 152 round 3, additive overlay only (see migrateBootstrapPrecheckErrorHook's
+	// doc comment above): a test can inject a synthetic failure on top of this
+	// read's real result, but never suppress a genuine one.
+	if migrateBootstrapPrecheckErrorHook != nil {
+		if injected := migrateBootstrapPrecheckErrorHook(); injected != nil {
+			err = injected
+		}
+	}
+	if err != nil {
+		// Fix A (design task 152 round 3, closing Regression A / finding
+		// 302): a CONTENDED error here means "couldn't tell", not "broken" —
+		// this lock-free pre-check is migrate()'s first DB operation on a
+		// store's first-ever Open(), exposed to the real WAL-conversion race
+		// beginRetryBudget's doc comment describes. Fall through with
+		// bootstrapped left at its already-false zero value (Scan never wrote
+		// to it when this read failed) to the beginRetrying-guarded CREATE
+		// TABLE IF NOT EXISTS below, which is safe either way since that
+		// statement is idempotent. Any OTHER (non-contention) error still
+		// fails hard, exactly as before this fix.
+		if !IsContended(err) {
+			return fmt.Errorf("check schema_migrations exists: %w", err)
+		}
 	}
 	if !bootstrapped {
 		// Explicit tx.Begin()/Commit rather than a bare s.db.Exec: db.Begin()
@@ -1408,11 +1455,92 @@ func (s *Store) migrate() error {
 	}
 	sort.Strings(files)
 
-	// known backs the version ceiling check, run once the per-file loop below
-	// has finished (see that check, after the loop, for why it moved).
+	// known backs both version ceiling checks below (this early one, and the
+	// unconditional late one after the per-file loop) — derived from the same
+	// files list above (one fs.ReadDir call, one filter, one loop), never a
+	// second independent scan of the embedded FS.
 	known := make(map[string]bool, len(files))
 	for _, name := range files {
 		known[name] = true
+	}
+
+	// Early version ceiling check (design fix B, task 152 round 3, closing
+	// Regression B / finding 303): unlocked, side-effect-free, and run here —
+	// after the bootstrap section but BEFORE the per-file loop applies
+	// anything — so a store that is simultaneously behind (missing an
+	// embedded migration) and ahead (carrying a version this binary does not
+	// recognize) is refused before the loop below commits the pending apply.
+	// Round 2 regressed this: its only ceiling check ran after the loop, so
+	// the loop's apply already landed by the time the refusal fired.
+	//
+	// Deliberately NOT authoritative — a bare s.db.Query, no transaction, so
+	// it can race ahead of an in-flight peer's commit the same way the
+	// pre-round-2 ceiling check could. That's fine: this check only ever
+	// refuses early (a positive "unknown version" reading is real, since a
+	// row cannot un-commit itself), it never certifies the store as safe. The
+	// late, beginRetrying-guarded check after the per-file loop stays the
+	// unconditional, authoritative backstop (fix C, unchanged) and will
+	// re-verify regardless of what this one saw.
+	//
+	// One consequence of that worth stating plainly: in the rare case this
+	// read itself is contended, the per-file loop below may still commit
+	// migrations this binary already trusts before the late check's refusal
+	// eventually fires — bounded (only already-trusted migrations can land,
+	// never an unknown one slipping through unrefused) and near-unreachable
+	// in practice (this read runs after the bootstrap section's own write has
+	// already settled the store's WAL state), but real; see the punt branch
+	// below and its own test.
+	earlyRows, earlyErr := s.db.Query(`SELECT version FROM schema_migrations`)
+	// Additive overlay only, same discipline as migrateBootstrapPrecheckErrorHook
+	// above: a test can inject a synthetic failure on top of this read's real
+	// result, never suppress a genuine one.
+	if migrateEarlyCeilingErrorHook != nil {
+		if injected := migrateEarlyCeilingErrorHook(); injected != nil {
+			if earlyRows != nil {
+				earlyRows.Close()
+			}
+			earlyRows = nil
+			earlyErr = injected
+		}
+	}
+	switch {
+	case earlyErr != nil && !IsContended(earlyErr):
+		// Non-contention error: hard-fail immediately, mirroring fix A's own
+		// non-contention treatment.
+		return fmt.Errorf("early version ceiling check: %w", earlyErr)
+	case earlyErr != nil:
+		// Contended: skip the early refusal only. Fall through silently to
+		// the per-file loop — this is NOT "no unknown versions", it is
+		// "couldn't tell"; the late check remains authoritative and will
+		// re-verify regardless.
+	default:
+		var earlyUnknown []string
+		for earlyRows.Next() {
+			var version string
+			if err := earlyRows.Scan(&version); err != nil {
+				earlyRows.Close()
+				return fmt.Errorf("early version ceiling check: scan schema_migrations: %w", err)
+			}
+			if !known[version] {
+				earlyUnknown = append(earlyUnknown, version)
+			}
+		}
+		if err := earlyRows.Err(); err != nil {
+			earlyRows.Close()
+			return fmt.Errorf("early version ceiling check: list schema_migrations: %w", err)
+		}
+		earlyRows.Close()
+		if len(earlyUnknown) > 0 {
+			// Nothing has been written to schema_migrations by this point —
+			// the bootstrap's CREATE TABLE is schema DDL, not migration data
+			// — so this refusal is still side-effect-free.
+			sort.Strings(earlyUnknown)
+			maxKnown := ""
+			if len(files) > 0 {
+				maxKnown = files[len(files)-1]
+			}
+			return &StoreVersionAheadError{Unknown: earlyUnknown, MaxKnown: maxKnown}
+		}
 	}
 
 	for _, name := range files {

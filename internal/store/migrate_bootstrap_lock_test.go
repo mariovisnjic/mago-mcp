@@ -80,3 +80,43 @@ func TestMigrateAlreadyCurrentStoreSkipsBootstrapLock(t *testing.T) {
 			"only needlessly contends against a concurrent peer's own migrate()", got)
 	}
 }
+
+// TestMigrateFreshStoreTakesBootstrapLockExactlyOnce is task 152 round 3's
+// fix for finding 305: the test above proves the count is 0 on an
+// already-current store, but a bare 0 is ambiguous by itself — it cannot be
+// told apart from the hook seam having silently broken (e.g. the call site
+// having moved, or migrateBootstrapLockHook no longer being wired at all),
+// which would also read back as 0. This is the missing positive control: on
+// a FRESH, not-yet-bootstrapped store, the pre-check genuinely finds
+// schema_migrations missing and the bootstrap step genuinely needs the write
+// lock, so migrateBootstrapLockHook must fire exactly once. Together, the
+// two tests prove the hook is both wired (this one, count == 1) and
+// correctly conditional (the sibling above, count == 0 when the lock is not
+// actually needed) — the 0 above only means something once a companion case
+// shows the same seam CAN read back non-zero.
+//
+// Not expected to be RED against round 2: this pins existing, correct
+// behavior (the hook already fires on a fresh store's bootstrap since round
+// 2 added it) rather than a behavior change — it closes a coverage gap, the
+// same shape as begin_retrying_test.go's two "not expected to be RED"
+// tests.
+func TestMigrateFreshStoreTakesBootstrapLockExactlyOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fresh-bootstrap-lock.db")
+
+	var bootstrapLockAttempts int32
+	migrateBootstrapLockHook = func() { atomic.AddInt32(&bootstrapLockAttempts, 1) }
+	defer func() { migrateBootstrapLockHook = nil }()
+
+	st, err := OpenForTest(path)
+	if err != nil {
+		t.Fatalf("open a fresh, not-yet-bootstrapped store: %v", err)
+	}
+	defer st.Close()
+
+	if got := atomic.LoadInt32(&bootstrapLockAttempts); got != 1 {
+		t.Errorf("migrate()'s bootstrap step attempted the write lock %d time(s) on a FRESH,\n"+
+			"not-yet-bootstrapped store, want exactly 1 (finding 305) — without this positive\n"+
+			"control, a 0 count on an already-current store (the sibling test above) cannot be told\n"+
+			"apart from the hook seam itself having silently broken", got)
+	}
+}
