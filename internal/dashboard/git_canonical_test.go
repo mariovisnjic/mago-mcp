@@ -226,6 +226,12 @@ func TestGitFullDiffHermeticAgainstHostileEnv(t *testing.T) {
 func TestGitFullDiffReturnsDespiteHangingFIFO(t *testing.T) {
 	dir, git, write := argvTestRepo(t)
 
+	// gitTimeout is a package-level var (test seam, task 151) so this test can
+	// bound the hang far below the 5s production default instead of paying it.
+	orig := gitTimeout
+	gitTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { gitTimeout = orig })
+
 	write("seed.txt", "seed\n")
 	git("add", "seed.txt")
 	git("commit", "-m", "seed")

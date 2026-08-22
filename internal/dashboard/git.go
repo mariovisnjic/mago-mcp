@@ -13,7 +13,7 @@ import (
 // each 2s dashboard poll would stack another blocked process. One shared
 // deadline per call reaps such a hang; a reaped child surfaces as an error, so
 // the timeout is never a silent drop.
-const gitTimeout = 5 * time.Second
+var gitTimeout = 5 * time.Second
 
 // diffFunc returns the parsed per-file diffs for a worktree, plus one fileErr
 // per untracked file whose own diff failed (surfaced, not swallowed). It's a
