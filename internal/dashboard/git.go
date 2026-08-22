@@ -13,6 +13,15 @@ import (
 // each 2s dashboard poll would stack another blocked process. One shared
 // deadline per call reaps such a hang; a reaped child surfaces as an error, so
 // the timeout is never a silent drop.
+//
+// It is a var, not a const, purely as a test seam: a test that deliberately
+// hangs a git child (a FIFO the child blocks opening) can lower it well below
+// the 5s production default instead of paying that default in full, then
+// restore it via t.Cleanup. Same precedent as chmodFile (store.go) and
+// failNextReadBack (store.go) — an indirection tests can stub instead of
+// invoking the real thing. Production code never assigns to it; only _test.go
+// files do, always saving the prior value first and restoring it on cleanup so
+// the override never leaks into a sibling test.
 var gitTimeout = 5 * time.Second
 
 // diffFunc returns the parsed per-file diffs for a worktree, plus one fileErr

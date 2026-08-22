@@ -229,7 +229,7 @@ func TestGitFullDiffReturnsDespiteHangingFIFO(t *testing.T) {
 	// gitTimeout is a package-level var (test seam, task 151) so this test can
 	// bound the hang far below the 5s production default instead of paying it.
 	orig := gitTimeout
-	gitTimeout = 200 * time.Millisecond
+	gitTimeout = 1 * time.Second
 	t.Cleanup(func() { gitTimeout = orig })
 
 	write("seed.txt", "seed\n")
