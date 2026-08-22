@@ -32,6 +32,10 @@ import (
 // at runtime. MAGO_DASH_DEV=1 bypasses this in favor of re-reading the same
 // files from disk on every request — see Server.template() and devDir below.
 //
+// The shared templates/css.html block renders .empty a few rules earlier
+// than the pre-refactor per-page inline CSS did; the reorder is deliberate
+// (task 161) and cascade-inert, since none of the reordered selectors conflict.
+//
 //go:embed templates/*.html
 var templateFS embed.FS
 
