@@ -52,7 +52,7 @@ func (h *handlers) dispatchOpen(ctx context.Context, _ *mcp.CallToolRequest, in 
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.NotFound(in.TaskID))
 	case errors.Is(err, store.ErrTaskClosed):
-		return reply.Emit(reply.Fail("task-closed", "a closed task has no in-flight work — reopen with task_update status=in_progress if this is deliberate", err.Error()))
+		return reply.Emit(taskClosedRefusal("dispatch_open", err))
 	case errors.Is(err, store.ErrTooManyDispatches):
 		return reply.Emit(reply.Fail("too-many-dispatches", "close finished dispatches with dispatch_close — a task shouldn't have this many agents open at once", err.Error()))
 	case err != nil:

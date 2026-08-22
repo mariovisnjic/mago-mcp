@@ -280,8 +280,34 @@ func boundResult(ctr *mcp.CallToolResult) {
 // the dashboard base URL per call (nil means no dashboard) — lane tools omit
 // their dashboard_url field when it is unavailable.
 //
-// To add a tool: create a new file with its method on *handlers, then add one
-// AddTool line here.
+// To add a tool:
+//
+//  1. Create a new file with its method on *handlers (one file per tool — see
+//     the package doc comment above), and register it with one mcp.AddTool
+//     call here.
+//  2. If it writes the store: add the store method, and — if it can be
+//     refused for a reason another tool already refuses (store.ErrTaskClosed,
+//     store.ErrNotGreen, store.ErrNoDriftPass, store.ErrNoVerifyPass) — map
+//     the sentinel through refusals.go's shared table (taskClosedRefusal /
+//     notGreenRefusal / noDriftPassRefusal, or the *Next accessors for a
+//     non-sentinel bool-check site) instead of hand-writing a new reply.Fail;
+//     add your tool's text to that sentinel's map only if none of the
+//     existing texts fit.
+//  3. If it changes the schema: add a migration under store/migrations, and
+//     a store reader/writer for the new column(s).
+//  4. If task_read should surface it: add a struct field (and its manifest
+//     twin, if the body is heavy) plus one sectionRegistry entry in
+//     task_read.go — that one entry is the whole cost; readSections,
+//     askedForByName, the schema's item enum and the description all derive
+//     from it.
+//  5. If it introduces a new PROJECT convention (not just a new tool): add a
+//     paragraph to CLAUDE.md so a later task inherits the rule instead of
+//     re-deriving it.
+//  6. Always: a black-box test under tests/ that calls the tool through the
+//     MCP client, the same way a real caller would.
+//
+// Steps 2-5 are conditional on what the tool actually does — a read-only tool
+// with no new column and no new convention only needs 1 and 6.
 func NewServer(st *store.Store, dash DashEnsurer) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "mago-mcp",

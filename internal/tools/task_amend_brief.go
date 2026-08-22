@@ -36,7 +36,7 @@ func (h *handlers) taskAmendBrief(ctx context.Context, _ *mcp.CallToolRequest, i
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.NotFound(in.TaskID))
 	case errors.Is(err, store.ErrTaskClosed):
-		return reply.Emit(reply.Fail("task-closed", "closed tasks aren't amended — reopen with task_update status=in_progress if this is deliberate", err.Error()))
+		return reply.Emit(taskClosedRefusal("task_amend_brief", err))
 	case err != nil:
 		return reply.Emit(dbFail(err))
 	}

@@ -45,11 +45,11 @@ func (h *handlers) reviewReport(ctx context.Context, _ *mcp.CallToolRequest, in 
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.NotFound(in.TaskID))
 	case errors.Is(err, store.ErrTaskClosed):
-		return reply.Emit(reply.Fail("task-closed", "closed tasks aren't reviewed — reopen with task_update status=in_progress if this is deliberate", err.Error()))
+		return reply.Emit(taskClosedRefusal("review_report", err))
 	case errors.Is(err, store.ErrNotGreen):
-		return reply.Emit(reply.Fail("not-green", "finish the TDD cycle first — review starts once task_advance reaches 'green'", err.Error()))
+		return reply.Emit(notGreenRefusal("review_report", err))
 	case errors.Is(err, store.ErrNoDriftPass):
-		return reply.Emit(reply.Fail("no-drift-pass", "run drift_check first — review starts once the current code has a passing drift check (criteria coverage vs the brief, scope, test fidelity)", err.Error()))
+		return reply.Emit(noDriftPassRefusal("review_report", err))
 	case errors.Is(err, store.ErrAlreadyReported):
 		return reply.Emit(reply.Fail("already-reported", "this checker already reported on the current code — review_close the round (ship|revise); it can report again once new code lands (task_advance) or a new round opens", err.Error()))
 	case err != nil:

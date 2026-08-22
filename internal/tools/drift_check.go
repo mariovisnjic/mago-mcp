@@ -40,9 +40,9 @@ func (h *handlers) driftCheck(ctx context.Context, _ *mcp.CallToolRequest, in dr
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.NotFound(in.TaskID))
 	case errors.Is(err, store.ErrTaskClosed):
-		return reply.Emit(reply.Fail("task-closed", "closed tasks aren't drift-checked — reopen with task_update status=in_progress if this is deliberate", err.Error()))
+		return reply.Emit(taskClosedRefusal("drift_check", err))
 	case errors.Is(err, store.ErrNotGreen):
-		return reply.Emit(reply.Fail("not-green", "finish the TDD cycle first — the drift check runs on passing code, once task_advance reaches 'green'", err.Error()))
+		return reply.Emit(notGreenRefusal("drift_check", err))
 	case err != nil:
 		return reply.Emit(dbFail(err))
 	}

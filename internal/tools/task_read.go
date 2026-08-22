@@ -21,64 +21,18 @@ const (
 	detailFull      = "full"
 )
 
-// readSections is the ONE list of selectable sections: taskReadSchema's item
-// enum, the default selection and the projection below all read it, so the
-// history a later task adds is one entry here plus its manifest reader — not a
-// new parameter.
-var readSections = []string{
-	"brief", "brief_addenda", "stage_log", "drift_checks", "verify_runs",
-	"review_scopes", "review_reports", "review_decisions", "review_consolidations",
-	"premortems", "findings", "mutation_runs",
-}
-
-// askedForByName are the sections a caller must select explicitly: they are
-// selectable and documented like any other, but wantedSections leaves them OUT of
-// the default selection, so only a `sections` list that names one returns it.
-//
-// Two different reasons put a section here, and both have to stay stated or the
-// map's justification stops covering its contents:
-//
-//   - DUPLICATION — the composed brief already carries every addendum's text
-//     verbatim, so returning brief_addenda alongside it ships each addendum twice
-//     per read.
-//   - SIZE — the section is emitted VERBATIM at every level but manifest, ~1,064.9 B
-//     a row against the ~460.9 B a manifest row costs, so task 83's own 21 notes
-//     model ~22 KB verbatim against ~9.7 KB projected. THE FRAME, without which the
-//     next reader substitutes a fourth number: both are reply bytes as reply.Emit
-//     ships them (json.MarshalIndent, reply/reply.go:46), measured on finding_list's
-//     wire as the MARGINAL cost of one more row, at a 611-byte narrative and at the
-//     FIXTURE the frame at finding_list.go:31-51 names — a one-line title, a
-//     file.go:NNN citation, status open, an empty resolution, which is where the
-//     66 B spread between three measured lean rates lives. A model of the slope, NOT
-//     a bound on the section: no free-text column carries a length contract.
-//     (The ~1,329 / ~337 pair this comment used to carry was an unrecorded third
-//     frame; an unframed figure is the next wrong figure, which is why the frame is
-//     written down rather than the number merely corrected.) It would be paid on
-//     every task by every caller that did not want it; and the highest-value findings
-//     query ("what is outstanding on this repo?") is CROSS-TASK, which task_read
-//     cannot answer at any price (finding_list does). The findings_open anchor is
-//     the ~20 bytes that tell a caller whether the section is worth asking for,
-//     and maxReadFindings bounds its ROW COUNT once it is.
-//
-// mutation_runs is here for the SIZE reason too, and more sharply: a per-round
-// sweep is an order of magnitude more numerous than findings (task 84's round 6 was
-// 54 mutations), so one round's section alone approaches the payload a real client
-// refused, before the rest of the reply. It is capped at maxReadMutationRuns, and
-// the heavy per-round analysis — the verdict-change diff — is mutation_regression's
-// job, which is where the cap declaration points.
-var askedForByName = map[string]bool{"brief_addenda": true, "findings": true, "mutation_runs": true}
-
 // maxReadFindings caps the findings section. A fixed internal bound and NOT a
 // parameter: the read that needs a caller-chosen cap is finding_list, which is
 // also the only one that answers the cross-task question, and a second `limit`
 // vocabulary here would be a second way to say one thing on a section already
 // asked for by name. Verbatim, the marginal cost of a row is ~1,064.9 B on the wire
-// (the frame and its fixture are stated above), so 20 rows MODELS ~21 KB — under the
-// 56,771 B payload a real client refused, with the rest of the reply still to pay
-// for. It caps ROWS, so that is a model of the section and not a bound on it: one
-// legal 20 KB body in ANY free-text column outruns it at a single row, and one task's
-// section measured 185,365 B at manifest. Deliberately BELOW task 83's own 21 notes: a
-// declaration that only ever fires in a test is one no reader has ever seen.
+// (finding_list.go's own comment states the frame and its fixture), so 20 rows
+// MODELS ~21 KB — under the 56,771 B payload a real client refused, with the rest
+// of the reply still to pay for. It caps ROWS, so that is a model of the section
+// and not a bound on it: one legal 20 KB body in ANY free-text column outruns it
+// at a single row, and one task's section measured 185,365 B at manifest.
+// Deliberately BELOW task 83's own 21 notes: a declaration that only ever fires
+// in a test is one no reader has ever seen.
 const maxReadFindings = 20
 
 // maxReadMutationRuns caps the mutation_runs section. A fixed internal bound, NOT a
@@ -89,6 +43,468 @@ const maxReadFindings = 20
 // data instead of only ever in a test — and the declaration points the reader at
 // mutation_regression for the analysis this raw section deliberately does not do.
 const maxReadMutationRuns = 25
+
+// readCtx is one section's read-time context: the store handle, the task id,
+// which detail level applies, and the read-once anchors every head/round-keyed
+// section masks against. readTask builds exactly one of these per call and
+// passes it to every wanted section's build closure — the seam that lets each
+// section live in its own sectionRegistry entry instead of its own inline
+// `if want[...]` block.
+type readCtx struct {
+	h   *handlers
+	ctx context.Context
+	id  int64
+
+	// manifest / operativeOnly are the two detail-level booleans every
+	// section's build tested inline before this refactor.
+	manifest      bool
+	operativeOnly bool
+
+	// head, round and opRound are the round/head anchors the masked sections
+	// (drift_checks, verify_runs, review_scopes, review_reports, premortems,
+	// review_consolidations) key their freshness on — computed once by
+	// readTask from store.ReadAnchors, never re-derived per section.
+	head    int64
+	round   int
+	opRound int
+
+	// anchors is the SAME store.TaskAnchors snapshot readTask fetched —
+	// review_reports and review_decisions read rc.anchors.VerbatimReports /
+	// rc.anchors.VerbatimDecisions (and, at manifest, rc.anchors.Reports /
+	// rc.anchors.Decisions) instead of issuing their own store call. That is
+	// anchors.go's whole reason for existing: two separate observations of
+	// review_decisions is the concurrency defect the struct closes, and a
+	// section that went back to the store itself would reintroduce it.
+	anchors store.TaskAnchors
+
+	// wantBrief is the one cross-section coupling a build closure needs: the
+	// brief_addenda section degrades to its manifest projection whenever the
+	// brief section was ALSO asked for, not just its own name's wantedness.
+	wantBrief bool
+
+	// out is the reply envelope under construction. Every section but "brief"
+	// returns its value normally and lets readTask's registry loop assign
+	// out[spec.name] = value; brief writes here directly, because its
+	// manifest/full shapes use two DIFFERENT keys (brief_bytes vs brief) and,
+	// at full detail with an empty brief, no key at all — one that a uniform
+	// out[spec.name] assignment cannot express.
+	out reply.Envelope
+}
+
+// sectionSpec is one entry of the section registry: the name readSections /
+// the schema's item enum / the description / wantedSections all key on,
+// whether it rides the DEFAULT read (the inverse of the pre-163
+// askedForByName membership), and the closure that builds its value — a
+// direct lift of readTask's old inline `if want[name] {...}` block body,
+// invoked only when that section is wanted.
+//
+// build returns (value, issue, err): value is assigned to out[name] when
+// non-nil (nil skips the assignment — "brief" always returns nil here and
+// writes through readCtx.out instead); issue, when non-empty, is appended to
+// the reply's issues slice; err aborts the whole read, exactly as a returned
+// store error always has.
+type sectionSpec struct {
+	name      string
+	defaultOn bool
+	build     func(readCtx) (value any, issue string, err error)
+}
+
+// sectionRegistry is the single table task_read's twelve sections are driven
+// from. Order is significant — readSections, the schema's item enum and the
+// description prose all preserve it — so a later section is APPENDED, never
+// inserted: adding one is one entry here, not a reshuffle.
+//
+// Two sections have a defaultOn=false entry for a stated reason, not a
+// convention applied silently:
+//
+//   - brief_addenda — DUPLICATION: the composed brief already carries every
+//     addendum's text verbatim, so returning brief_addenda alongside it ships
+//     each addendum twice per read.
+//   - findings and mutation_runs — SIZE: both are emitted verbatim at every
+//     level but manifest and are far more numerous than the rest (findings:
+//     ~1,064.9 B a row against a ~460.9 B manifest row, task 83's own 21 notes
+//     modeling ~22 KB verbatim against ~9.7 KB projected; mutation_runs: an
+//     order of magnitude more numerous still, task 84's round 6 alone was 54
+//     mutations). Paid on every task by every caller that did not want it,
+//     while the highest-value findings query ("what is outstanding on this
+//     repo?") is cross-task anyway — task_read cannot answer it at any price
+//     (finding_list does).
+var sectionRegistry = []sectionSpec{
+	{
+		name:      "brief",
+		defaultOn: true,
+		// The composed brief: the original plus every appended addendum, in
+		// order (task_amend_brief). manifest replaces the text with its byte
+		// count under a DIFFERENT key (brief_bytes); at full/operative an
+		// empty brief carries no key at all, which is why this closure writes
+		// through rc.out directly rather than returning a value.
+		build: func(rc readCtx) (any, string, error) {
+			brief, err := rc.h.store.ComposedBrief(rc.ctx, rc.id)
+			if err != nil {
+				return nil, "", err
+			}
+			if rc.manifest {
+				rc.out["brief_bytes"] = len(brief)
+			} else if brief != "" {
+				rc.out["brief"] = brief
+			}
+			return nil, "", nil
+		},
+	},
+	{
+		name:      "brief_addenda",
+		defaultOn: false,
+		// Asked for alongside the brief, the addenda degrade to their
+		// manifest projection REGARDLESS of detail level: the composed brief
+		// already carries every addendum's text, so returning both verbatim
+		// transmits it twice. The BRIEF keeps the text, not the addenda: the
+		// meaning of the `brief` key must not depend on what else `sections`
+		// asked for. At manifest there is nothing to declare — every heavy
+		// body in the reply is a byte count there, which is exactly what the
+		// caller asked for.
+		build: func(rc readCtx) (any, string, error) {
+			if rc.manifest || rc.wantBrief {
+				addenda, err := rc.h.store.BriefAddendaManifest(rc.ctx, rc.id)
+				if err != nil {
+					return nil, "", err
+				}
+				issue := ""
+				if !rc.manifest {
+					issue = "brief_addenda degraded to seq/text_bytes/created_at: the composed brief " +
+						"already carries every addendum's text verbatim, so returning both would transmit it twice"
+				}
+				return addenda, issue, nil
+			}
+			addenda, err := rc.h.store.BriefAddenda(rc.ctx, rc.id)
+			if err != nil {
+				return nil, "", err
+			}
+			return addenda, "", nil
+		},
+	},
+	{
+		name:      "stage_log",
+		defaultOn: true,
+		// The task's TDD audit trail, and the only history no gate ever calls
+		// superseded: it IS the head. Never filtered, never flagged; omitting
+		// it is "not asked for", never "stale".
+		build: func(rc readCtx) (any, string, error) {
+			if rc.manifest {
+				log, err := rc.h.store.StageLogManifest(rc.ctx, rc.id)
+				if err != nil {
+					return nil, "", err
+				}
+				return log, "", nil
+			}
+			log, err := rc.h.store.StageLog(rc.ctx, rc.id)
+			if err != nil {
+				return nil, "", err
+			}
+			return log, "", nil
+		},
+	},
+	{
+		name:      "drift_checks",
+		defaultOn: true,
+		// Every cheap-pass run between green and review. Only the newest at
+		// the head gates.
+		build: func(rc readCtx) (any, string, error) {
+			if rc.manifest {
+				rows, err := rc.h.store.DriftLogManifest(rc.ctx, rc.id)
+				if err != nil {
+					return nil, "", err
+				}
+				mask := newestAtHead(rows, rc.head, func(c *store.DriftCheckManifest) int64 { return c.StageLogID })
+				return apply(rows, mask, rc.operativeOnly, func(c *store.DriftCheckManifest) **bool { return &c.Operative }), "", nil
+			}
+			rows, err := rc.h.store.DriftLog(rc.ctx, rc.id)
+			if err != nil {
+				return nil, "", err
+			}
+			mask := newestAtHead(rows, rc.head, func(c *store.DriftCheck) int64 { return c.StageLogID })
+			return apply(rows, mask, rc.operativeOnly, func(c *store.DriftCheck) **bool { return &c.Operative }), "", nil
+		},
+	},
+	{
+		name:      "verify_runs",
+		defaultOn: true,
+		// Every recorded verify run, in the order they ran. Same key as
+		// drift — but a stale verify gates only the ship and completion,
+		// never a revise and never a report.
+		build: func(rc readCtx) (any, string, error) {
+			if rc.manifest {
+				rows, err := rc.h.store.VerifyLogManifest(rc.ctx, rc.id)
+				if err != nil {
+					return nil, "", err
+				}
+				mask := newestAtHead(rows, rc.head, func(v *store.VerifyRunManifest) int64 { return v.StageLogID })
+				return apply(rows, mask, rc.operativeOnly, func(v *store.VerifyRunManifest) **bool { return &v.Operative }), "", nil
+			}
+			rows, err := rc.h.store.VerifyLog(rc.ctx, rc.id)
+			if err != nil {
+				return nil, "", err
+			}
+			mask := newestAtHead(rows, rc.head, func(v *store.VerifyRun) int64 { return v.StageLogID })
+			return apply(rows, mask, rc.operativeOnly, func(v *store.VerifyRun) **bool { return &v.Operative }), "", nil
+		},
+	},
+	{
+		name:      "review_scopes",
+		defaultOn: true,
+		// Each round's declared diff shape and roster. A stale declaration
+		// makes the round STRICTER, not laxer — the roster falls back to all
+		// four checkers — which is why required_roster on the envelope is
+		// returned unconditionally and outlives the row being filtered out.
+		build: func(rc readCtx) (any, string, error) {
+			if rc.manifest {
+				rows, err := rc.h.store.ScopeLogManifest(rc.ctx, rc.id)
+				if err != nil {
+					return nil, "", err
+				}
+				mask := newestAtHead(rows, rc.head, func(s *store.ReviewScopeManifest) int64 { return s.StageLogID })
+				return apply(rows, mask, rc.operativeOnly, func(s *store.ReviewScopeManifest) **bool { return &s.Operative }), "", nil
+			}
+			rows, err := rc.h.store.ScopeLog(rc.ctx, rc.id)
+			if err != nil {
+				return nil, "", err
+			}
+			mask := newestAtHead(rows, rc.head, func(s *store.ReviewScope) int64 { return s.StageLogID })
+			return apply(rows, mask, rc.operativeOnly, func(s *store.ReviewScope) **bool { return &s.Operative }), "", nil
+		},
+	},
+	{
+		name:      "review_reports",
+		defaultOn: true,
+		// Keyed on round AND head. Reads from rc.anchors — the shared
+		// pre-fetch readTask performs once (from
+		// want["review_reports"] || want["review_decisions"]) BEFORE either
+		// this or review_decisions runs — never a store call of its own.
+		build: func(rc readCtx) (any, string, error) {
+			if rc.manifest {
+				mask := roundAtHead(rc.anchors.Reports, rc.opRound, rc.head,
+					func(r *store.ReviewReportManifest) (int, int64) { return r.Round, r.StageLogID })
+				return apply(rc.anchors.Reports, mask, rc.operativeOnly,
+					func(r *store.ReviewReportManifest) **bool { return &r.Operative }), "", nil
+			}
+			reports := rc.anchors.VerbatimReports
+			mask := roundAtHead(reports, rc.opRound, rc.head,
+				func(r *store.ReviewReport) (int, int64) { return r.Round, r.StageLogID })
+			return apply(reports, mask, rc.operativeOnly,
+				func(r *store.ReviewReport) **bool { return &r.Operative }), "", nil
+		},
+	},
+	{
+		name:      "review_decisions",
+		defaultOn: true,
+		// Keyed on MAX(id): never filtered, carries no per-row flag —
+		// shipped_at_head on the envelope is its answer. Reads from
+		// rc.anchors for the same reason review_reports does.
+		build: func(rc readCtx) (any, string, error) {
+			if rc.manifest {
+				return rc.anchors.Decisions, "", nil
+			}
+			return rc.anchors.VerbatimDecisions, "", nil
+		},
+	},
+	{
+		name:      "premortems",
+		defaultOn: true,
+		// Each adversarial pass over a proposed fix, between the revise that
+		// asked for it and the red advance that implemented it. Keyed on
+		// ROUND AND HEAD (rc.round, not rc.opRound: the round in progress,
+		// because two consecutive revises share a head and only the round
+		// tells the second's pre-mortem from the first's). Every row for the
+		// round at the head is operative rather than just the newest — the
+		// gate is EXISTS and reads no verdict, so a re-recorded pre-mortem
+		// joins the record rather than superseding it.
+		build: func(rc readCtx) (any, string, error) {
+			if rc.manifest {
+				rows, err := rc.h.store.PremortemLogManifest(rc.ctx, rc.id)
+				if err != nil {
+					return nil, "", err
+				}
+				mask := roundAtHead(rows, rc.round, rc.head,
+					func(p *store.PremortemManifest) (int, int64) { return p.Round, p.StageLogID })
+				return apply(rows, mask, rc.operativeOnly, func(p *store.PremortemManifest) **bool { return &p.Operative }), "", nil
+			}
+			rows, err := rc.h.store.PremortemLog(rc.ctx, rc.id)
+			if err != nil {
+				return nil, "", err
+			}
+			mask := roundAtHead(rows, rc.round, rc.head,
+				func(p *store.Premortem) (int, int64) { return p.Round, p.StageLogID })
+			return apply(rows, mask, rc.operativeOnly, func(p *store.Premortem) **bool { return &p.Operative }), "", nil
+		},
+	},
+	{
+		name:      "review_consolidations",
+		defaultOn: true,
+		// The watermark an operative consolidation must still carry: the
+		// round's live report pile at this head (rc.anchors.Pile), read in
+		// the same ReadAnchors snapshot as the head and the round it is
+		// keyed on.
+		build: func(rc readCtx) (any, string, error) {
+			pile := rc.anchors.Pile
+			if rc.manifest {
+				rows, err := rc.h.store.ConsolidationLogManifest(rc.ctx, rc.id)
+				if err != nil {
+					return nil, "", err
+				}
+				mask := signedThePile(rows, rc.opRound, rc.head, pile,
+					func(c *store.ReviewConsolidationManifest) (int, int64, int64) {
+						return c.Round, c.StageLogID, c.ReportsHead
+					})
+				return apply(rows, mask, rc.operativeOnly,
+					func(c *store.ReviewConsolidationManifest) **bool { return &c.Operative }), "", nil
+			}
+			rows, err := rc.h.store.ConsolidationLog(rc.ctx, rc.id)
+			if err != nil {
+				return nil, "", err
+			}
+			mask := signedThePile(rows, rc.opRound, rc.head, pile,
+				func(c *store.ReviewConsolidation) (int, int64, int64) { return c.Round, c.StageLogID, c.ReportsHead })
+			return apply(rows, mask, rc.operativeOnly,
+				func(c *store.ReviewConsolidation) **bool { return &c.Operative }), "", nil
+		},
+	},
+	{
+		name:      "findings",
+		defaultOn: false,
+		// The one section no gate consults, so no mask, no flag and no
+		// apply(). `status` is its key: at the operative level it returns
+		// what is still OUTSTANDING, not the other sections' "not
+		// superseded" notion. Every row survives every head move and its
+		// task's completion.
+		build: func(rc readCtx) (any, string, error) {
+			filter := store.FindingFilter{TaskID: rc.id, Limit: maxReadFindings}
+			if rc.operativeOnly {
+				filter.Status = "open"
+			}
+			var rows any
+			var count, total int
+			if rc.manifest {
+				found, matched, err := rc.h.store.ListFindingsManifest(rc.ctx, filter)
+				if err != nil {
+					return nil, "", err
+				}
+				rows, count, total = found, len(found), matched
+			} else {
+				found, matched, err := rc.h.store.ListFindings(rc.ctx, filter)
+				if err != nil {
+					return nil, "", err
+				}
+				rows, count, total = found, len(found), matched
+			}
+			issue := ""
+			// The cap declares itself: a reader can already see findings_open
+			// on the envelope; this names what to do about the gap. The
+			// pointer has to reach the rows THIS level dropped, so it carries
+			// the same scope the cap was applied at — `status` is set on the
+			// filter only when operativeOnly, so at full and manifest the
+			// count above is over EVERY status while finding_list defaults to
+			// open, and the wide case emits one call PER status off
+			// store.ValidFindingStatuses rather than a hand-written list that
+			// can drift from it.
+			if total > count {
+				rest := fmt.Sprintf("finding_list(task_id=%d)", rc.id)
+				if !rc.operativeOnly {
+					calls := make([]string, 0, len(store.ValidFindingStatuses))
+					for _, s := range store.ValidFindingStatuses {
+						calls = append(calls, fmt.Sprintf("finding_list(task_id=%d, status=%s)", rc.id, s))
+					}
+					rest = strings.Join(calls, " then ") + " — one call per status, because this level counted every " +
+						"status while finding_list takes one and defaults to open"
+				}
+				issue = fmt.Sprintf(
+					"findings capped at %d of %d: a fixed cap on the ROW COUNT, which claims nothing about the reply's "+
+						"size and is not raisable from here. Read on with %s — the COMPLETE, PAGED surface for a task's "+
+						"findings (and the only one that answers \"what is outstanding on this repo?\" across tasks): it "+
+						"declares its own cap the same way and hands back a keyset cursor to page the whole tail",
+					count, total, rest)
+			}
+			return rows, issue, nil
+		},
+	},
+	{
+		name:      "mutation_runs",
+		defaultOn: false,
+		// Like findings, no gate consults it: no mask, no flag, no apply().
+		// Its `operative` notion is the CURRENT round: at the operative
+		// level it returns the latest round's sweep, at full and manifest
+		// every round. Capped at maxReadMutationRuns; the cap points at
+		// mutation_regression for the verdict-change diff this raw section
+		// deliberately does not do.
+		build: func(rc readCtx) (any, string, error) {
+			currentRoundOnly := rc.operativeOnly
+			var rows any
+			var count, total int
+			if rc.manifest {
+				found, matched, err := rc.h.store.ListMutationRunsManifest(rc.ctx, rc.id, currentRoundOnly, maxReadMutationRuns)
+				if err != nil {
+					return nil, "", err
+				}
+				rows, count, total = found, len(found), matched
+			} else {
+				found, matched, err := rc.h.store.ListMutationRuns(rc.ctx, rc.id, currentRoundOnly, maxReadMutationRuns)
+				if err != nil {
+					return nil, "", err
+				}
+				rows, count, total = found, len(found), matched
+			}
+			issue := ""
+			if total > count {
+				issue = fmt.Sprintf(
+					"mutation_runs capped at %d of %d: a fixed cap on the ROW COUNT, which claims nothing about the "+
+						"reply's size and is not raisable from here. For the per-round verdict-change analysis — which "+
+						"mutants changed verdict between rounds — use mutation_regression(task_id=%d); this section carries "+
+						"the raw rows, not the diff",
+					count, total, rc.id)
+			}
+			return rows, issue, nil
+		},
+	},
+}
+
+// sectionNames extracts a registry's section names, in order — the base
+// readSections is derived from.
+func sectionNames(reg []sectionSpec) []string {
+	names := make([]string, 0, len(reg))
+	for _, s := range reg {
+		names = append(names, s.name)
+	}
+	return names
+}
+
+// askedForByNameFrom derives the "must be named explicitly" map from a
+// registry: the read side of sectionSpec.defaultOn, kept a plain map (like
+// readSections is kept a plain slice) so the two pre-existing tests
+// (TestTaskReadDescriptionTracksReadSections, TestFindingsIsSelectableButNotDefault)
+// can go on mutating/reading it directly as a package var, unaware that a
+// registry now computes its starting value.
+func askedForByNameFrom(reg []sectionSpec) map[string]bool {
+	out := map[string]bool{}
+	for _, s := range reg {
+		if !s.defaultOn {
+			out[s.name] = true
+		}
+	}
+	return out
+}
+
+// readSections is the ONE list of selectable sections: taskReadSchema's item
+// enum, the default selection and taskReadDescription all read it — derived
+// from sectionRegistry rather than hand-kept, so the two cannot drift apart.
+// Kept a plain package var (not a function call at every use site) because
+// TestTaskReadDescriptionTracksReadSections and TestFindingsIsSelectableButNotDefault
+// mutate/read it directly, predating this registry and left unmodified by it.
+var readSections = sectionNames(sectionRegistry)
+
+// askedForByName are the sections a caller must select explicitly: they are
+// selectable and documented like any other, but wantedSections leaves them out
+// of the default selection, so only a `sections` list that names one returns
+// it. See sectionRegistry's doc comment for why each of the three (brief_addenda,
+// findings, mutation_runs) is here.
+var askedForByName = askedForByNameFrom(sectionRegistry)
 
 // taskReadInput is the argument schema for task_read. Detail and Sections carry
 // no jsonschema tag: taskReadSchema declares them instead, because a `jsonschema`
@@ -295,7 +711,6 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 		return nil, nil, err
 	}
 	head, round, opRound := anchors.Head, anchors.Round, anchors.OperativeRound
-	reportShapes, decisionShapes := anchors.Reports, anchors.Decisions
 
 	out["stage_head"] = head
 	out["round"] = round
@@ -318,337 +733,31 @@ func (h *handlers) readTask(ctx context.Context, task store.Task, detail string,
 	out["termination_rule"] = terminationRuleForWire(ruleRecorded, effectiveRule)
 	out["round_commit"] = anchors.Meta.RoundCommit
 
-	// The composed brief: the original plus every appended addendum, in order
-	// (task_amend_brief). The raw addenda are a section of their own, so the
-	// text ships once per reply.
-	if want["brief"] {
-		brief, err := h.store.ComposedBrief(ctx, id)
+	rc := readCtx{
+		h: h, ctx: ctx, id: id,
+		manifest: manifest, operativeOnly: operativeOnly,
+		head: head, round: round, opRound: opRound,
+		anchors:   anchors,
+		wantBrief: want["brief"],
+		out:       out,
+	}
+
+	// The registry drive: every section is one table entry, invoked only when
+	// wanted, dispatched identically — adding a thirteenth section is one more
+	// entry above, not a change to this loop.
+	for _, spec := range sectionRegistry {
+		if !want[spec.name] {
+			continue
+		}
+		value, issue, err := spec.build(rc)
 		if err != nil {
 			return nil, nil, err
 		}
-		if manifest {
-			out["brief_bytes"] = len(brief)
-		} else if brief != "" {
-			out["brief"] = brief
+		if value != nil {
+			out[spec.name] = value
 		}
-	}
-	if want["brief_addenda"] {
-		// Asked for alongside the brief, the addenda degrade to their manifest
-		// projection: the composed brief above already carries every addendum's
-		// text, so returning both verbatim transmits it twice — the duplication
-		// criterion 5 names, restored by the parameter meant to bound the payload.
-		// The BRIEF keeps the text, not the addenda: the meaning of the `brief`
-		// key must not depend on what else `sections` asked for.
-		if manifest || want["brief"] {
-			addenda, err := h.store.BriefAddendaManifest(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			out["brief_addenda"] = addenda
-			// Declared by the code that degraded it, on the same predicate — a
-			// reader who asked for the text and got byte counts is owed the reason,
-			// not left to conclude the addenda are empty. At manifest there is
-			// nothing to say: every heavy body in the reply is a byte count there,
-			// which is exactly what the caller asked for. (Heavy, not every — a
-			// finding's `resolution` is verbatim at manifest too, manifest.go:376.)
-			if !manifest {
-				issues = append(issues, "brief_addenda degraded to seq/text_bytes/created_at: the composed brief "+
-					"already carries every addendum's text verbatim, so returning both would transmit it twice")
-			}
-		} else {
-			addenda, err := h.store.BriefAddenda(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			out["brief_addenda"] = addenda
-		}
-	}
-
-	// The stage history — the task's TDD audit trail, and the only history no
-	// gate ever calls superseded: it IS the head. Never filtered, never
-	// flagged; omitting it is "not asked for", never "stale".
-	if want["stage_log"] {
-		if manifest {
-			log, err := h.store.StageLogManifest(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			out["stage_log"] = log
-		} else {
-			log, err := h.store.StageLog(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			out["stage_log"] = log
-		}
-	}
-
-	// The drift history: every cheap-pass run between green and review. Only
-	// the newest at the head gates.
-	if want["drift_checks"] {
-		if manifest {
-			rows, err := h.store.DriftLogManifest(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			mask := newestAtHead(rows, head, func(c *store.DriftCheckManifest) int64 { return c.StageLogID })
-			out["drift_checks"] = apply(rows, mask, operativeOnly,
-				func(c *store.DriftCheckManifest) **bool { return &c.Operative })
-		} else {
-			rows, err := h.store.DriftLog(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			mask := newestAtHead(rows, head, func(c *store.DriftCheck) int64 { return c.StageLogID })
-			out["drift_checks"] = apply(rows, mask, operativeOnly,
-				func(c *store.DriftCheck) **bool { return &c.Operative })
-		}
-	}
-
-	// The verify history: every recorded verify run, in the order they ran.
-	// Same key as drift — but a stale verify gates only the ship and
-	// completion, never a revise and never a report.
-	if want["verify_runs"] {
-		if manifest {
-			rows, err := h.store.VerifyLogManifest(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			mask := newestAtHead(rows, head, func(v *store.VerifyRunManifest) int64 { return v.StageLogID })
-			out["verify_runs"] = apply(rows, mask, operativeOnly,
-				func(v *store.VerifyRunManifest) **bool { return &v.Operative })
-		} else {
-			rows, err := h.store.VerifyLog(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			mask := newestAtHead(rows, head, func(v *store.VerifyRun) int64 { return v.StageLogID })
-			out["verify_runs"] = apply(rows, mask, operativeOnly,
-				func(v *store.VerifyRun) **bool { return &v.Operative })
-		}
-	}
-
-	// The scope declarations: each round's declared diff shape and roster. A
-	// stale declaration makes the round STRICTER, not laxer — the roster falls
-	// back to all four checkers (ValidCheckers) — which is why required_roster
-	// above is returned unconditionally and outlives the row being filtered out.
-	if want["review_scopes"] {
-		if manifest {
-			rows, err := h.store.ScopeLogManifest(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			mask := newestAtHead(rows, head, func(s *store.ReviewScopeManifest) int64 { return s.StageLogID })
-			out["review_scopes"] = apply(rows, mask, operativeOnly,
-				func(s *store.ReviewScopeManifest) **bool { return &s.Operative })
-		} else {
-			rows, err := h.store.ScopeLog(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			mask := newestAtHead(rows, head, func(s *store.ReviewScope) int64 { return s.StageLogID })
-			out["review_scopes"] = apply(rows, mask, operativeOnly,
-				func(s *store.ReviewScope) **bool { return &s.Operative })
-		}
-	}
-
-	// And the review history: every checker report, each round's consolidation,
-	// and every round decision. Reports are keyed on round AND head; decisions
-	// are keyed on MAX(id), so they are never filtered and carry no per-row
-	// flag — shipped_at_head above is their answer.
-	if want["review_reports"] || want["review_decisions"] {
-		if manifest {
-			if want["review_reports"] {
-				mask := roundAtHead(reportShapes, opRound, head, reportKey)
-				out["review_reports"] = apply(reportShapes, mask, operativeOnly,
-					func(r *store.ReviewReportManifest) **bool { return &r.Operative })
-			}
-			if want["review_decisions"] {
-				out["review_decisions"] = decisionShapes
-			}
-		} else {
-			// From the anchors' snapshot, not a read of its own.
-			reports, decisions := anchors.VerbatimReports, anchors.VerbatimDecisions
-			if want["review_reports"] {
-				mask := roundAtHead(reports, opRound, head,
-					func(r *store.ReviewReport) (int, int64) { return r.Round, r.StageLogID })
-				out["review_reports"] = apply(reports, mask, operativeOnly,
-					func(r *store.ReviewReport) **bool { return &r.Operative })
-			}
-			if want["review_decisions"] {
-				out["review_decisions"] = decisions
-			}
-		}
-	}
-
-	// The pre-mortems: each adversarial pass over a proposed fix, between the
-	// revise that asked for it and the red advance that implemented it. Keyed on
-	// ROUND AND HEAD — store.premortemAtHead's pair — because consecutive revises
-	// share a head, so head alone leaves the previous round's pre-mortem reading
-	// as operative while the gate refuses on those very rows.
-	//
-	// The round is `round` (COUNT(decisions)+1, the round in progress), NOT
-	// opRound. opRound is "the highest round with a REPORT at this head", which in
-	// the pre-mortem window is the round that just closed — one behind. Keyed on
-	// it every pre-mortem silently drops out of the default read while the whole
-	// suite stays green.
-	//
-	// Unlike drift, verify and scope, EVERY row for the round at the head is
-	// operative rather than just the newest: the gate is EXISTS and reads no
-	// verdict, so a re-recorded pre-mortem joins the record rather than
-	// superseding it. That is why this shares review_reports' mask and not
-	// newestAtHead's.
-	if want["premortems"] {
-		if manifest {
-			rows, err := h.store.PremortemLogManifest(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			mask := roundAtHead(rows, round, head,
-				func(p *store.PremortemManifest) (int, int64) { return p.Round, p.StageLogID })
-			out["premortems"] = apply(rows, mask, operativeOnly,
-				func(p *store.PremortemManifest) **bool { return &p.Operative })
-		} else {
-			rows, err := h.store.PremortemLog(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			mask := roundAtHead(rows, round, head,
-				func(p *store.Premortem) (int, int64) { return p.Round, p.StageLogID })
-			out["premortems"] = apply(rows, mask, operativeOnly,
-				func(p *store.Premortem) **bool { return &p.Operative })
-		}
-	}
-
-	if want["review_consolidations"] {
-		// The watermark an operative consolidation must still carry: the round's
-		// live report pile at this head, read in the same snapshot as the head and
-		// the round it is keyed on.
-		pile := anchors.Pile
-		if manifest {
-			rows, err := h.store.ConsolidationLogManifest(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			mask := signedThePile(rows, opRound, head, pile,
-				func(c *store.ReviewConsolidationManifest) (int, int64, int64) {
-					return c.Round, c.StageLogID, c.ReportsHead
-				})
-			out["review_consolidations"] = apply(rows, mask, operativeOnly,
-				func(c *store.ReviewConsolidationManifest) **bool { return &c.Operative })
-		} else {
-			rows, err := h.store.ConsolidationLog(ctx, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			mask := signedThePile(rows, opRound, head, pile,
-				func(c *store.ReviewConsolidation) (int, int64, int64) {
-					return c.Round, c.StageLogID, c.ReportsHead
-				})
-			out["review_consolidations"] = apply(rows, mask, operativeOnly,
-				func(c *store.ReviewConsolidation) **bool { return &c.Operative })
-		}
-	}
-
-	// The findings history — the one section no gate consults, so the only one with
-	// no mask, no flag and no apply(). `status` is its key: at the operative level
-	// it returns what is still OUTSTANDING, which is not the same notion as the
-	// other five sections' operative and is why the description and `next` say so.
-	// Every row survives every head move and its task's completion, because
-	// carrying a note forward past the ship is the whole point of the record.
-	if want["findings"] {
-		filter := store.FindingFilter{TaskID: id, Limit: maxReadFindings}
-		if operativeOnly {
-			filter.Status = "open"
-		}
-		var rows any
-		var count, total int
-		if manifest {
-			found, matched, err := h.store.ListFindingsManifest(ctx, filter)
-			if err != nil {
-				return nil, nil, err
-			}
-			rows, count, total = found, len(found), matched
-		} else {
-			found, matched, err := h.store.ListFindings(ctx, filter)
-			if err != nil {
-				return nil, nil, err
-			}
-			rows, count, total = found, len(found), matched
-		}
-		out["findings"] = rows
-		// The cap declares itself, and this is the SECOND producer on the issues
-		// slice above — which is why that slice is returned and appended to rather
-		// than assigned through the reply's `issues` key. findings_open is not
-		// capped, so a reader can already see the gap; this names what to do about it.
-		if total > count {
-			// The pointer has to reach the rows THIS level dropped, so it carries the
-			// same scope the cap was applied at. `status` is set on the filter only when
-			// operativeOnly (the `filter.Status = "open"` above): at full and manifest the
-			// count above is over EVERY status while finding_list defaults to open, so a
-			// pointer without it sends the caller at a strictly narrower query than the one
-			// that was capped and a resolved row in the tail is unreachable.
-			//
-			// And a pointer is a call the caller PASTES, so every part of it has to be a
-			// legal value. This one shipped `status=open|resolved|withdrawn, limit=…`, which
-			// is two illegal values: finding_list takes ONE status — there is no status=all —
-			// and answers `ok=false, "unknown status: open|resolved|withdrawn"`. So the wide
-			// case emits one whole call PER status, off store.ValidFindingStatuses rather
-			// than a hand-written list that can drift from it, and neither case names `limit`
-			// at all: omitted it is finding_list's own default, which is legal at every
-			// projection by construction and higher than this cap.
-			rest := fmt.Sprintf("finding_list(task_id=%d)", id)
-			if !operativeOnly {
-				calls := make([]string, 0, len(store.ValidFindingStatuses))
-				for _, s := range store.ValidFindingStatuses {
-					calls = append(calls, fmt.Sprintf("finding_list(task_id=%d, status=%s)", id, s))
-				}
-				rest = strings.Join(calls, " then ") + " — one call per status, because this level counted every " +
-					"status while finding_list takes one and defaults to open"
-			}
-			issues = append(issues, fmt.Sprintf(
-				"findings capped at %d of %d: a fixed cap on the ROW COUNT, which claims nothing about the reply's "+
-					"size and is not raisable from here. Read on with %s — the COMPLETE, PAGED surface for a task's "+
-					"findings (and the only one that answers \"what is outstanding on this repo?\" across tasks): it "+
-					"declares its own cap the same way and hands back a keyset cursor to page the whole tail",
-				count, total, rest))
-		}
-	}
-
-	// The mutation-runs history — like findings, no gate consults it, so it has no
-	// mask, no flag and no apply(). Its `operative` notion is the CURRENT round: at
-	// the operative level it returns the latest round's sweep (the round in play),
-	// at full and manifest every round. A per-round sweep is numerous, so the ROW
-	// COUNT is capped at maxReadMutationRuns and the cap points at mutation_regression
-	// — the raw rows live here, the verdict-change diff is that tool's job.
-	if want["mutation_runs"] {
-		currentRoundOnly := operativeOnly
-		var rows any
-		var count, total int
-		if manifest {
-			found, matched, err := h.store.ListMutationRunsManifest(ctx, id, currentRoundOnly, maxReadMutationRuns)
-			if err != nil {
-				return nil, nil, err
-			}
-			rows, count, total = found, len(found), matched
-		} else {
-			found, matched, err := h.store.ListMutationRuns(ctx, id, currentRoundOnly, maxReadMutationRuns)
-			if err != nil {
-				return nil, nil, err
-			}
-			rows, count, total = found, len(found), matched
-		}
-		out["mutation_runs"] = rows
-		// The cap declares itself and names the tool that answers the heavy question,
-		// the way the findings cap names finding_list. It is the third producer on the
-		// issues slice, which is why the slice is appended to rather than assigned.
-		if total > count {
-			issues = append(issues, fmt.Sprintf(
-				"mutation_runs capped at %d of %d: a fixed cap on the ROW COUNT, which claims nothing about the "+
-					"reply's size and is not raisable from here. For the per-round verdict-change analysis — which "+
-					"mutants changed verdict between rounds — use mutation_regression(task_id=%d); this section carries "+
-					"the raw rows, not the diff",
-				count, total, id))
+		if issue != "" {
+			issues = append(issues, issue)
 		}
 	}
 

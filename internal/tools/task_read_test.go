@@ -94,3 +94,49 @@ func TestFindingsIsSelectableButNotDefault(t *testing.T) {
 		t.Errorf("wantedSections([findings]) does not select it: %v", named)
 	}
 }
+
+// The two tests above (TestTaskReadDescriptionTracksReadSections,
+// TestFindingsIsSelectableButNotDefault) are UNMODIFIED by task 163 — that is
+// the whole selling point of deriving readSections/askedForByName FROM
+// sectionRegistry instead of retiring them: both tests mutate/read
+// readSections and askedForByName as plain package-level vars, and the
+// derived vars this task introduces are still plain vars of the identical
+// type, just computed once from the registry rather than hand-typed. Re-run
+// unmodified, they keep asserting the same four-surface single-source
+// property (schema enum, description prose, wantedSections' default
+// selection, and now the registry itself).
+//
+// The two tests below are NEW: they pin that readSections/askedForByName are
+// actually DERIVED, not merely "still present and correct by coincidence" —
+// a hand-written readSections that happened to list the same 12 names in the
+// same order as sectionRegistry would pass every test above while silently
+// reintroducing the second-list-that-can-drift task 163 exists to remove.
+//
+// RED: sectionNames does not exist yet — compile failure.
+
+// TestReadSectionsIsDerivedFromRegistry pins readSections = sectionNames(sectionRegistry).
+func TestReadSectionsIsDerivedFromRegistry(t *testing.T) {
+	if got := sectionNames(sectionRegistry); !slices.Equal(got, readSections) {
+		t.Errorf("sectionNames(sectionRegistry) = %v\nreadSections          = %v\n"+
+			"want them equal — readSections must be DERIVED from the registry, not a second "+
+			"hand-kept list that can drift from it", got, readSections)
+	}
+}
+
+// TestAskedForByNameIsDerivedFromRegistry pins the other half: every entry's
+// askedForByName membership is the negation of its own sectionRegistry.defaultOn,
+// not a separately hand-kept map.
+func TestAskedForByNameIsDerivedFromRegistry(t *testing.T) {
+	if len(askedForByName) != 3 {
+		// brief_addenda, findings, mutation_runs — task_read.go:69's current three.
+		// A registry-driven askedForByName must not silently grow or shrink this set.
+		t.Errorf("askedForByName has %d entries, want 3: %v", len(askedForByName), askedForByName)
+	}
+	for _, spec := range sectionRegistry {
+		want := !spec.defaultOn
+		if got := askedForByName[spec.name]; got != want {
+			t.Errorf("askedForByName[%q] = %v, want %v (derived from sectionRegistry[%q].defaultOn = %v)",
+				spec.name, got, want, spec.name, spec.defaultOn)
+		}
+	}
+}

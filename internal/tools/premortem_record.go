@@ -53,9 +53,9 @@ func (h *handlers) premortemRecord(ctx context.Context, _ *mcp.CallToolRequest, 
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.NotFound(in.TaskID))
 	case errors.Is(err, store.ErrTaskClosed):
-		return reply.Emit(reply.Fail("task-closed", "closed tasks aren't pre-morted — reopen with task_update status=in_progress if this is deliberate", err.Error()))
+		return reply.Emit(taskClosedRefusal("premortem_record", err))
 	case errors.Is(err, store.ErrNotGreen):
-		return reply.Emit(reply.Fail("not-green", "a pre-mortem attacks the fix a CLOSED round asked for — finish the TDD cycle and run the round first", err.Error()))
+		return reply.Emit(notGreenRefusal("premortem_record", err))
 	case errors.Is(err, store.ErrNoPendingRevise):
 		return reply.Emit(reply.Fail("no-pending-revise", "a pre-mortem belongs between a review_close(revise) and the red advance that implements the fix. Nothing is pending on the current code: record a roster checker's report with review_report, or close the round with review_close", err.Error()))
 	case err != nil:

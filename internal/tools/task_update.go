@@ -135,7 +135,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		if !driftPassed {
 			return reply.Emit(reply.Fail(
 				"no-drift-pass",
-				"the newest drift check on the current code is not a pass — re-run drift_check (fix the drift first if the code changed), then complete",
+				noDriftPassNext("task_update"),
 				fmt.Sprintf("task %d has a failing drift check on its current code", in.TaskID),
 			))
 		}
@@ -152,7 +152,7 @@ func (h *handlers) taskUpdate(ctx context.Context, _ *mcp.CallToolRequest, in ta
 		if !verified {
 			return reply.Emit(reply.Fail(
 				"no-verify-pass",
-				"the newest verify run on the current code is not a pass — re-run the artifact and record it with verify, then complete",
+				noVerifyPassNext("task_update"),
 				fmt.Sprintf("task %d has no passing verify run on its current code", in.TaskID),
 			))
 		}

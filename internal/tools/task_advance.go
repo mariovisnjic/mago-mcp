@@ -40,7 +40,7 @@ func (h *handlers) taskAdvance(ctx context.Context, _ *mcp.CallToolRequest, in t
 	case errors.Is(err, store.ErrNotFound):
 		return reply.Emit(reply.NotFound(in.TaskID))
 	case errors.Is(err, store.ErrTaskClosed):
-		return reply.Emit(reply.Fail("task-closed", "closed tasks don't advance — reopen with task_update status=in_progress if this is deliberate", err.Error()))
+		return reply.Emit(taskClosedRefusal("task_advance", err))
 	case errors.Is(err, store.ErrNoLane):
 		return reply.Emit(reply.Fail("no-lane", "open a lane with task_start first — it returns the worktree command and the clickable dashboard link, the enforced first step of every task", err.Error()))
 	case errors.Is(err, store.ErrIllegalTransition):
