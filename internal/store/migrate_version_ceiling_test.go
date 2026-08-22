@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // Task 152's version-ceiling contract, written before the implementation, per
@@ -46,7 +47,12 @@ func TestOpenRefusesStoreWithUnknownVersions(t *testing.T) {
 	const fakeFutureVersion = "9999_fake_future.sql"
 
 	path := filepath.Join(t.TempDir(), "ahead.db")
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(ON)")
+	// journal_mode(WAL) alongside the store's own idiom (task 152 round 2,
+	// finding 298): every real store is WAL from its first Open() onward, and
+	// a fixture built in SQLite's default rollback-journal mode races under a
+	// different locking regime (readers block a writer, rather than WAL's
+	// readers-never-block-a-writer) than the store this test exercises.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)")
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
 	}
@@ -149,4 +155,164 @@ func TestOpenAcceptsOrdinaryStores(t *testing.T) {
 		}
 		st.Close()
 	})
+}
+
+// TestMigrateVersionCeilingWaitsForConcurrentPeer is task 152 round 2's
+// central new contract: the version-ceiling check must be genuinely
+// lock-protected, so it can never observe a stale pre-commit snapshot of
+// schema_migrations while a peer's commit of an unrecognized version is
+// actually in flight.
+//
+// THE DEFECT THIS PINS (round 2 design, fix 2). On round 1 (this test's red
+// baseline, commit 8f349d1), the ceiling check runs on the bare pool
+// (store.go:1375, `s.db.Query`) — no transaction, no lock, nothing that
+// forces it to wait behind an in-flight peer. An older binary's ceiling
+// check can therefore read schema_migrations BEFORE a newer peer commits a
+// migration this binary does not recognize, see no unknown versions, and
+// hand back a nil error — a store the peer has already moved ahead of, opened
+// as if nothing were wrong. The fix moves the ceiling check to run AFTER the
+// per-file loop, as its own final beginRetrying-guarded transaction — BEGIN
+// IMMEDIATE, which (unlike a plain read) forces it to queue behind any
+// in-flight peer write and only proceed once that peer commits.
+//
+// WHY THIS IS HARDER THAN "HOLD A LOCK, SLEEP, RELEASE, RACE Open()". A
+// naive version of that shape — grab the write lock before starting Open(),
+// insert the unknown row uncommitted, sleep, then commit — does NOT reliably
+// exercise the round-1 defect, for a subtle reason this test's author only
+// found by actually running it: round 1 carries a SEPARATE, independent bug
+// (this design's fix 3) where the bootstrap step (store.go:1338,
+// `beginRetrying(s.db)` for `CREATE TABLE IF NOT EXISTS schema_migrations`)
+// takes the write lock UNCONDITIONALLY on every Open(), even though
+// schema_migrations already exists here and the CREATE TABLE is a guaranteed
+// no-op. That unrelated lock attempt blocks behind ANY externally-held write
+// lock exactly like the ceiling check would if it were fixed — so a
+// pre-held peer lock forces migrate()'s VERY FIRST step (bootstrap) to queue
+// and only proceed once the peer commits. By the time bootstrap's lock
+// attempt unblocks, the peer has therefore ALREADY committed — and the
+// (still actually unguarded) ceiling check that runs right after then always
+// sees the peer's write, passing a naive version of this test by accident,
+// for the wrong reason, on every single run. See migrateAfterBootstrapHook's
+// doc comment (store.go) for the seam this test uses instead: it blocks
+// migrate() at the exact point right after bootstrap finishes and before
+// anything else runs, so this test can take the write lock and make its
+// uncommitted write ONLY once bootstrap is already out of the way — landing
+// the race in the actual gap the round-1 ceiling check leaves open, not in
+// the unrelated gap the round-1 bootstrap bug happens to also leave open.
+//
+// This test's positive assertions (ErrStoreVersionAhead, the exact Unknown
+// set and MaxKnown) are unchanged by any of that staging — they are the same
+// ones TestOpenRefusesStoreWithUnknownVersions already makes, at the same
+// level of abstraction; what's new here is forcing the race that only a
+// concurrent peer can create.
+func TestMigrateVersionCeilingWaitsForConcurrentPeer(t *testing.T) {
+	files := migrationFileNames(t)
+	const fakeFutureVersion = "9999_fake_future.sql"
+	path := filepath.Join(t.TempDir(), "ceiling-race.db")
+
+	// Seed a fully-current, already-bootstrapped store first — every
+	// migration this binary knows about, already applied and committed —
+	// so the only thing that can make the racing Open() below "ahead" is
+	// the row the peer inserts after this point.
+	seed, err := OpenForTest(path)
+	if err != nil {
+		t.Fatalf("seed OpenForTest: %v", err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close seed: %v", err)
+	}
+
+	// Rendezvous with migrate()'s after-bootstrap hook: migrate() will block
+	// INSIDE this callback (synchronously, on its own goroutine) until this
+	// test closes proceed — so between <-reached and close(proceed), the
+	// racing Open() is guaranteed to be parked with bootstrap already
+	// finished and nothing else started yet.
+	reached := make(chan struct{})
+	proceed := make(chan struct{})
+	migrateAfterBootstrapHook = func() {
+		close(reached)
+		<-proceed
+	}
+	defer func() { migrateAfterBootstrapHook = nil }()
+
+	type openResult struct {
+		st  *Store
+		err error
+	}
+	resultCh := make(chan openResult, 1)
+	go func() {
+		st, err := Open(path)
+		resultCh <- openResult{st, err}
+	}()
+
+	select {
+	case <-reached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("migrate() never reached migrateAfterBootstrapHook — the hook call site may have moved")
+	}
+
+	// migrate()'s goroutine is now parked. Take the write lock ourselves —
+	// via the store's own dsn() composer (task 152 finding 298: a raw
+	// fixture DSN missing journal_mode(WAL) races under a different locking
+	// regime than the real store) — and make an UNCOMMITTED write recording
+	// a version this binary's embedded set does not know about. This stands
+	// in for a newer peer binary mid-commit of a migration this (older)
+	// binary has never heard of.
+	raw, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatalf("open raw peer handle: %v", err)
+	}
+	defer raw.Close()
+	holdTx, err := raw.Begin() // BEGIN IMMEDIATE, via dsn's _txlock=immediate
+	if err != nil {
+		t.Fatalf("raw peer BEGIN IMMEDIATE: %v", err)
+	}
+	if _, err := holdTx.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, fakeFutureVersion); err != nil {
+		holdTx.Rollback()
+		t.Fatalf("peer insert of unknown version (uncommitted): %v", err)
+	}
+
+	// Release migrate()'s goroutine. On round 1 the very next thing it does
+	// is the ceiling check's bare, unguarded read — which will run within
+	// microseconds of this call, well before the peer's row is committed
+	// below.
+	close(proceed)
+
+	// Deliberately generous window for the now-unblocked goroutine to
+	// actually reach (and, on the FIXED code, queue behind our held lock
+	// at) whatever runs next, before we let the peer's write land. This
+	// ordering is what is actually load-bearing — the peer's commit must not
+	// happen before Open() has had the chance to read (round 1) or attempt
+	// the lock (round 2) while the row is still uncommitted — not the exact
+	// duration.
+	time.Sleep(150 * time.Millisecond)
+
+	if err := holdTx.Commit(); err != nil {
+		t.Fatalf("commit peer transaction: %v", err)
+	}
+
+	result := <-resultCh
+	if result.st != nil {
+		result.st.Close()
+	}
+	if result.err == nil {
+		t.Fatalf("Open(%q) succeeded while racing a peer's commit of unknown migration version %q;\n"+
+			"want ErrStoreVersionAhead — a version-ceiling check that races ahead of an in-flight\n"+
+			"peer's commit reads a stale pre-commit snapshot showing no unknown versions, which is\n"+
+			"exactly the TOCTOU this test exists to catch (design fix 2)", path, fakeFutureVersion)
+	}
+	if !errors.Is(result.err, ErrStoreVersionAhead) {
+		t.Fatalf("Open(%q) = %v, want an error matching ErrStoreVersionAhead", path, result.err)
+	}
+	var verErr *StoreVersionAheadError
+	if !errors.As(result.err, &verErr) {
+		t.Fatalf("Open(%q) = %v, want *StoreVersionAheadError in the chain", path, result.err)
+	}
+	if len(verErr.Unknown) != 1 || verErr.Unknown[0] != fakeFutureVersion {
+		t.Errorf("StoreVersionAheadError.Unknown = %v, want [%q] — the ceiling check must see the\n"+
+			"peer's now-committed row, not a snapshot read before it landed", verErr.Unknown, fakeFutureVersion)
+	}
+	wantMaxKnown := files[len(files)-1]
+	if verErr.MaxKnown != wantMaxKnown {
+		t.Errorf("StoreVersionAheadError.MaxKnown = %q, want %q", verErr.MaxKnown, wantMaxKnown)
+	}
 }

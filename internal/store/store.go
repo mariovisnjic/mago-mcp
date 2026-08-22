@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"modernc.org/sqlite" // registers the pure-Go "sqlite" driver (no cgo); also gives us *sqlite.Error for beginRetrying
+	_ "modernc.org/sqlite" // registers the pure-Go "sqlite" driver (no cgo)
 )
 
 // migrationsFS bakes the .sql files INTO the compiled binary. That matters
@@ -1259,24 +1259,23 @@ type StoreVersionAheadError struct {
 }
 
 func (e *StoreVersionAheadError) Error() string {
-	return fmt.Sprintf("store contains %d migration(s) this binary does not recognize (%s); this binary's newest known migration is %q — rebuild this binary against the current source",
+	return fmt.Sprintf("store contains %d migration(s) this binary does not recognize (%q); this binary's newest known migration is %s — rebuild this binary against the current source",
 		len(e.Unknown), strings.Join(e.Unknown, ", "), e.MaxKnown)
 }
 
 func (e *StoreVersionAheadError) Is(target error) bool { return target == ErrStoreVersionAhead }
 
 // beginRetryBudget bounds how long beginRetrying will retry a Begin() call
-// against SQLITE_BUSY from a peer's own concurrent BEGIN IMMEDIATE.
+// against SQLITE_BUSY from a peer's own concurrent activity.
 //
-// This exists because of a documented SQLite deadlock-avoidance rule, not
-// because busy_timeout(5000) (see dsn) is unset: when two connections
-// simultaneously attempt to upgrade a SHARED lock to RESERVED — exactly what
-// BEGIN IMMEDIATE does — SQLite recognizes the mutual-upgrade shape and
-// returns SQLITE_BUSY to the LOSING side immediately, WITHOUT ever invoking
-// the busy handler busy_timeout installs (SQLite's own docs: this is
-// deliberate, to avoid a scenario where both sides could otherwise deadlock
-// waiting on each other forever). busy_timeout's retry loop is consulted for
-// ordinary lock contention, but never for this specific case.
+// This exists because of a WAL-conversion race at connection-open, not
+// because busy_timeout(5000) (see dsn) is unset: converting a non-WAL file to
+// WAL mode requires SQLite to take an exclusive lock, and two connections
+// racing that one-time conversion at a store's first-ever Open() can hand the
+// losing side an immediate SQLITE_BUSY that the busy handler is never
+// consulted for (the handler only runs once a connection is already past this
+// conversion). This is specific to a store's first Open() against a fresh
+// file, not a general property of BEGIN IMMEDIATE.
 //
 // Measured empirically (an isolated two-goroutine repro racing bare
 // db.Begin() calls against a fresh SQLite file, modernc.org/sqlite v1.54.0,
@@ -1284,12 +1283,44 @@ func (e *StoreVersionAheadError) Is(target error) bool { return target == ErrSto
 // immediate (sub-millisecond) SQLITE_BUSY from Begin() itself — confirmed
 // against TestMigrateConcurrentOpenAppliesExactlyOnce, which hit exactly this
 // failure at a similar rate before beginRetrying existed. The fix applied
-// here is the one SQLite's own documentation recommends for this case: retry
-// the Begin() call at the application level. The budget is generous (5s,
-// matching busy_timeout's own configured value) only as a backstop — the
-// peer holds the write lock only for one migration file's few DDL
-// statements, so in practice a retry succeeds within microseconds.
+// here is the one SQLite's own documentation recommends for busy handling in
+// general: retry the Begin() call at the application level. The budget (5s)
+// is a backstop, not a tight bound on beginRetrying's own worst case: the
+// deadline check only runs AFTER a failed Begin() call returns, and that call
+// can itself block for the full busy_timeout(5000) before returning
+// SQLITE_BUSY — so the real worst case observed by a caller is closer to ~2x
+// this budget (~10s), not exactly this budget. In practice the peer holds the
+// write lock only for one migration file's few DDL statements, so a retry
+// succeeds within microseconds.
 const beginRetryBudget = 5 * time.Second
+
+// Task 152 round 2's test-only synchronization seams. Both are nil in
+// production, so every call below is a no-op nil check — same shape as
+// failNextReadBack above (store.go:604-616): an indirection a test can stub
+// instead of trying to provoke the real timing, which is otherwise
+// unreachable deterministically from a hermetic `go test`.
+//
+//   - migrateAfterBootstrapHook fires once per migrate() call, right after
+//     the bootstrap section finishes (its transaction committed, or —
+//     post-fix — skipped) and before migrate() does anything else. A test
+//     that wants to land a peer's write exactly between the bootstrap and
+//     whatever comes next (the version-ceiling check, in either its round-1
+//     unlocked position or its round-2 locked one) blocks migrate() here
+//     until it has taken the write lock itself and made its own uncommitted
+//     write — see migrate_version_ceiling_test.go's
+//     TestMigrateVersionCeilingWaitsForConcurrentPeer for why a naive
+//     "hold a lock, sleep, release" design is NOT sufficient here (round 1's
+//     OWN separate bug, the bootstrap's unconditional lock, would otherwise
+//     silently mask the very TOCTOU this hook exists to let a test pin).
+//   - migrateBootstrapLockHook fires once each time migrate() is ABOUT to
+//     attempt the write lock for its bootstrap step — only when the
+//     lock-free existence pre-check finds schema_migrations missing; see
+//     migrate_bootstrap_lock_test.go for why a test cannot tell "took 1
+//     lock" apart from "took 2 sequential locks against the same single peer
+//     release" by wall-clock alone, which is what makes a direct call-count
+//     seam necessary rather than a timing measurement.
+var migrateAfterBootstrapHook func()
+var migrateBootstrapLockHook func()
 
 // beginRetrying is db.Begin(), retried while the immediate SQLITE_BUSY from a
 // peer's own concurrent BEGIN IMMEDIATE persists (see beginRetryBudget). Any
@@ -1301,7 +1332,7 @@ func beginRetrying(db *sql.DB) (*sql.Tx, error) {
 		if err == nil {
 			return tx, nil
 		}
-		if !isSQLiteBusy(err) || time.Now().After(deadline) {
+		if !IsContended(err) || time.Now().After(deadline) {
 			return nil, err
 		}
 		backoff := time.Duration(attempt+1) * 2 * time.Millisecond
@@ -1312,43 +1343,55 @@ func beginRetrying(db *sql.DB) (*sql.Tx, error) {
 	}
 }
 
-// isSQLiteBusy reports whether err is SQLITE_BUSY (code 5) — the specific
-// error modernc.org/sqlite's deadlock-avoidance rule hands to a losing BEGIN
-// IMMEDIATE without ever consulting the busy_timeout handler (see
-// beginRetryBudget).
-func isSQLiteBusy(err error) bool {
-	var sqliteErr *sqlite.Error
-	return errors.As(err, &sqliteErr) && sqliteErr.Code() == 5 // sqlite3.SQLITE_BUSY
-}
-
 // migrate applies every migration file not yet recorded in schema_migrations,
 // in filename order, each in its own transaction. Idempotent: already-applied
 // files are skipped, so it's safe to run on every startup.
 func (s *Store) migrate() error {
-	// Explicit tx.Begin()/Commit rather than a bare s.db.Exec: db.Begin()
-	// always issues BEGIN IMMEDIATE (dsn's _txlock=immediate), taking the
-	// write lock up front. beginRetrying (not a bare s.db.Begin()) is what
-	// actually makes this reliable under a concurrent peer — see
-	// beginRetryBudget for why busy_timeout(5000) alone does not cover this
-	// specific race. This statement is IF NOT EXISTS and so almost always a
-	// no-op once the store's first-ever Open has run, but every subsequent
-	// Open still issues it, and this is the very first statement of every
-	// migrate() call, so it is what a peer's own migrate() (already
-	// mid-transaction applying a pending migration) contends against first.
-	createTx, err := beginRetrying(s.db)
-	if err != nil {
-		return fmt.Errorf("begin create schema_migrations: %w", err)
+	// Bootstrap: create schema_migrations if it doesn't exist yet. A cheap,
+	// non-transactional, lock-free existence check runs first, on the pool
+	// (s.db), not a tx — table existence is monotonic (false→true, never
+	// reverses), so a lock-free "true" reading is always safe to trust,
+	// exactly like the per-file applied pre-check below. Only when the table
+	// is actually missing does this take the write lock at all: CREATE TABLE
+	// IF NOT EXISTS is a guaranteed no-op on an already-current store, and
+	// taking the write lock for a guaranteed no-op only needlessly contends
+	// against a concurrent peer's own migrate().
+	var bootstrapped bool
+	if err := s.db.QueryRow(
+		`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations')`,
+	).Scan(&bootstrapped); err != nil {
+		return fmt.Errorf("check schema_migrations exists: %w", err)
 	}
-	if _, err := createTx.Exec(`
-		CREATE TABLE IF NOT EXISTS schema_migrations (
-			version    TEXT PRIMARY KEY,
-			applied_at TEXT NOT NULL DEFAULT (datetime('now'))
-		)`); err != nil {
-		createTx.Rollback()
-		return fmt.Errorf("create schema_migrations: %w", err)
+	if !bootstrapped {
+		// Explicit tx.Begin()/Commit rather than a bare s.db.Exec: db.Begin()
+		// always issues BEGIN IMMEDIATE (dsn's _txlock=immediate), taking the
+		// write lock up front. beginRetrying (not a bare s.db.Begin()) is what
+		// actually makes this reliable under a concurrent peer — see
+		// beginRetryBudget for why busy_timeout(5000) alone does not cover
+		// this specific race. This is the very first lock attempt of a
+		// store's first-ever Open(), so it is what a peer's own concurrent
+		// first-ever migrate() contends against first.
+		if migrateBootstrapLockHook != nil {
+			migrateBootstrapLockHook()
+		}
+		createTx, err := beginRetrying(s.db)
+		if err != nil {
+			return fmt.Errorf("begin create schema_migrations: %w", err)
+		}
+		if _, err := createTx.Exec(`
+			CREATE TABLE IF NOT EXISTS schema_migrations (
+				version    TEXT PRIMARY KEY,
+				applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+			)`); err != nil {
+			createTx.Rollback()
+			return fmt.Errorf("create schema_migrations: %w", err)
+		}
+		if err := createTx.Commit(); err != nil {
+			return fmt.Errorf("commit create schema_migrations: %w", err)
+		}
 	}
-	if err := createTx.Commit(); err != nil {
-		return fmt.Errorf("commit create schema_migrations: %w", err)
+	if migrateAfterBootstrapHook != nil {
+		migrateAfterBootstrapHook()
 	}
 
 	entries, err := fs.ReadDir(migrationsFS, "migrations")
@@ -1365,41 +1408,11 @@ func (s *Store) migrate() error {
 	}
 	sort.Strings(files)
 
-	// Version ceiling, run once before the per-file loop: refuse a store that
-	// contains any version this binary's embedded set does not know about,
-	// rather than silently opening against a schema it may not fully model.
+	// known backs the version ceiling check, run once the per-file loop below
+	// has finished (see that check, after the loop, for why it moved).
 	known := make(map[string]bool, len(files))
 	for _, name := range files {
 		known[name] = true
-	}
-	rows, err := s.db.Query(`SELECT version FROM schema_migrations`)
-	if err != nil {
-		return fmt.Errorf("list schema_migrations: %w", err)
-	}
-	var unknown []string
-	for rows.Next() {
-		var version string
-		if err := rows.Scan(&version); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan schema_migrations: %w", err)
-		}
-		if !known[version] {
-			unknown = append(unknown, version)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("list schema_migrations: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("list schema_migrations: %w", err)
-	}
-	if len(unknown) > 0 {
-		sort.Strings(unknown)
-		maxKnown := ""
-		if len(files) > 0 {
-			maxKnown = files[len(files)-1]
-		}
-		return &StoreVersionAheadError{Unknown: unknown, MaxKnown: maxKnown}
 	}
 
 	for _, name := range files {
@@ -1483,6 +1496,58 @@ func (s *Store) migrate() error {
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit %s: %w", name, err)
 		}
+	}
+
+	// Version ceiling: refuse a store that contains any version this
+	// binary's embedded set does not know about, rather than silently
+	// opening against a schema it may not fully model. Deliberately run here
+	// — its own final, separate transaction, AFTER the per-file loop above
+	// has already applied everything this binary knows how to apply — and
+	// deliberately beginRetrying-guarded (BEGIN IMMEDIATE) rather than a bare
+	// pool read. That is what closes the TOCTOU: a plain read on s.db would
+	// not block behind an in-flight peer's write and could observe a stale
+	// pre-commit snapshot showing no unknown versions while a peer's commit
+	// of a version this binary doesn't recognize is still in flight — the
+	// exact defect round 1 shipped (design fix 2). BEGIN IMMEDIATE forces
+	// this check to queue behind that peer and only proceed once it commits
+	// (or rolls back), so by the time this reads schema_migrations, any
+	// concurrent peer's write has already landed or been abandoned.
+	ceilingTx, err := beginRetrying(s.db)
+	if err != nil {
+		return fmt.Errorf("begin version ceiling check: %w", err)
+	}
+	rows, err := ceilingTx.Query(`SELECT version FROM schema_migrations`)
+	if err != nil {
+		ceilingTx.Rollback()
+		return fmt.Errorf("list schema_migrations: %w", err)
+	}
+	defer rows.Close()
+	var unknown []string
+	for rows.Next() {
+		var version string
+		if err := rows.Scan(&version); err != nil {
+			ceilingTx.Rollback()
+			return fmt.Errorf("scan schema_migrations: %w", err)
+		}
+		if !known[version] {
+			unknown = append(unknown, version)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		ceilingTx.Rollback()
+		return fmt.Errorf("list schema_migrations: %w", err)
+	}
+	if len(unknown) > 0 {
+		ceilingTx.Rollback()
+		sort.Strings(unknown)
+		maxKnown := ""
+		if len(files) > 0 {
+			maxKnown = files[len(files)-1]
+		}
+		return &StoreVersionAheadError{Unknown: unknown, MaxKnown: maxKnown}
+	}
+	if err := ceilingTx.Commit(); err != nil {
+		return fmt.Errorf("commit version ceiling check: %w", err)
 	}
 	return nil
 }

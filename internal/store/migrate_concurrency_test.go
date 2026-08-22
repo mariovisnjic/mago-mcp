@@ -83,7 +83,12 @@ func buildStoreBehindByOne(t *testing.T, path string, files []string) (missing s
 	behind := files[:len(files)-1]
 	missing = files[len(files)-1]
 
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(ON)")
+	// journal_mode(WAL) alongside the store's own idiom (task 152 round 2,
+	// finding 298): every real store is WAL from its first Open() onward, and
+	// a fixture built in SQLite's default rollback-journal mode races under a
+	// different locking regime (readers block a writer, rather than WAL's
+	// readers-never-block-a-writer) than the store this file races.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)")
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
 	}
@@ -181,12 +186,20 @@ func TestMigrateConcurrentOpenAppliesExactlyOnce(t *testing.T) {
 		// the row actually landing, or landing twice, is exactly the
 		// silent-loss / duplicate-apply shape this test exists to catch, and
 		// only a fresh read tells those apart from a clean "ok, nil error".
-		verify, err := Open(path)
+		//
+		// A RAW handle, not Open(path) (task 152 round 2, finding 296):
+		// Open() itself runs migrate(), which — being idempotent by design —
+		// would silently APPLY the "lost" migration right here if a racer had
+		// actually lost it, making the 0-row branch below structurally
+		// unreachable; the count would always read back 1 regardless of what
+		// the racers actually left behind. A plain sql.Open with no migrate()
+		// call reads the racers' own aftermath, unrepaired.
+		verify, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
 		if err != nil {
-			t.Fatalf("trial %d: open verify handle: %v", trial, err)
+			t.Fatalf("trial %d: open raw verify handle: %v", trial, err)
 		}
 		var n int
-		if err := verify.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, missing).Scan(&n); err != nil {
+		if err := verify.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, missing).Scan(&n); err != nil {
 			verify.Close()
 			t.Fatalf("trial %d: count schema_migrations rows for %s: %v", trial, missing, err)
 		}
