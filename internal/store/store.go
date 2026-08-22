@@ -1006,18 +1006,26 @@ func (s *Store) StartLane(ctx context.Context, id int64, branch, worktree, repo 
 	}
 	defer tx.Rollback() // no-op once Commit has succeeded
 
-	res, err := tx.ExecContext(ctx,
-		`UPDATE tasks SET branch = ?, worktree_path = ?, repo_path = ?, status = 'in_progress', updated_at = datetime('now') WHERE id = ?`,
-		branch, worktree, repo, id)
-	if err != nil {
-		return Task{}, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return Task{}, err
-	}
-	if n == 0 {
+	// Closed-task gate (task 154): StartLane was the one writer to the tasks
+	// table with no completed/abandoned guard — AdvanceStage, reviewOpenTask,
+	// OpenDispatch and AmendBrief all refuse ErrTaskClosed first. Same idiom
+	// as AdvanceStage above: SELECT status, then gate, before the write.
+	var status string
+	err = tx.QueryRowContext(ctx, `SELECT status FROM tasks WHERE id = ?`, id).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrNotFound
+	}
+	if err != nil {
+		return Task{}, err
+	}
+	if status == "completed" || status == "abandoned" {
+		return Task{}, ErrTaskClosed
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE tasks SET branch = ?, worktree_path = ?, repo_path = ?, status = 'in_progress', updated_at = datetime('now') WHERE id = ?`,
+		branch, worktree, repo, id); err != nil {
+		return Task{}, err
 	}
 	if err := readBackFault(); err != nil {
 		return Task{}, err

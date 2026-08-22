@@ -90,6 +90,9 @@ func (h *handlers) taskStart(ctx context.Context, _ *mcp.CallToolRequest, in tas
 	if errors.Is(err, store.ErrUnsafeBranch) {
 		return reply.Emit(reply.Fail("unsafe-branch", "the composed branch is not ref-safe — the stored name is corrupt; recreate the task", err.Error()))
 	}
+	if errors.Is(err, store.ErrTaskClosed) {
+		return reply.Emit(reply.Fail("task-closed", "a closed task has no lane to open — task_update status=pending first (deliberately, not in_progress: this is the first writer in a task's life, so 'pending' is the honest treat-this-as-fresh signal), then task_start", err.Error()))
+	}
 	if err != nil {
 		return reply.Emit(dbFail(err))
 	}
