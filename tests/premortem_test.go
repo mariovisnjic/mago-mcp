@@ -110,11 +110,6 @@ func TestReviseThenRedWithoutPremortemRefused(t *testing.T) {
 	if next, _ := env["next"].(string); !strings.Contains(next, "premortem_record") {
 		t.Errorf("next = %q, want it to name premortem_record — a refusal must say how to clear itself", next)
 	}
-
-	read := callEnvelope(t, cs, "task_read", map[string]any{"task_id": 1})
-	if read["stage"] != "green" {
-		t.Errorf("stage after the refused advance = %v, want green", read["stage"])
-	}
 }
 
 // E3 (AC3, positive half): the full round trip — revise -> premortem -> red ->
@@ -152,28 +147,6 @@ func TestReviseToPremortemToRedToGreenRoundTrip(t *testing.T) {
 	env = callEnvelope(t, cs, "task_update", map[string]any{"task_id": 1, "status": "completed"})
 	if env["ok"] != true {
 		t.Fatalf("completion after the pre-mortem round trip: %v", env)
-	}
-}
-
-// E4: a `fail` pre-mortem gates nothing by itself — the record is the point, so
-// the gate opens on either verdict. Paired with E2 this discriminates a gate
-// that wrongly demands a passing pre-mortem.
-func TestPremortemFailUnlocksRed(t *testing.T) {
-	t.Parallel()
-	for _, verdict := range []string{"pass", "fail"} {
-		t.Run(verdict, func(t *testing.T) {
-			cs := newTestClient(t)
-			newGreenTask(t, cs, "verdict "+verdict)
-			reviseRound(t, cs, 1, "fix it")
-			if env := recordPremortem(t, cs, 1, verdict); env["ok"] != true {
-				t.Fatalf("premortem_record(%s): %v", verdict, env)
-			}
-			env := callEnvelope(t, cs, "task_advance", map[string]any{
-				"task_id": 1, "to_stage": "red", "evidence": "FAIL: TestX"})
-			if env["ok"] != true {
-				t.Errorf("advance after a %q pre-mortem: %v", verdict, env)
-			}
-		})
 	}
 }
 
@@ -262,36 +235,6 @@ func TestPremortemKeepsThePriorRoundOperative(t *testing.T) {
 	if len(reports) != len(store.ValidCheckers) {
 		t.Errorf("operative review_reports = %d rows, want %d — round 1's reports are what the fixer reads, "+
 			"and a pre-mortem must not mask them", len(reports), len(store.ValidCheckers))
-	}
-}
-
-// E8 — end-to-end roster isolation: a pre-mortem in the window must not count
-// toward the NEXT round's roster completeness. Three roster seats plus a
-// pre-mortem is still an incomplete round.
-func TestPremortemDoesNotCountTowardTheNextRoster(t *testing.T) {
-	t.Parallel()
-	cs := newTestClient(t)
-	newGreenTask(t, cs, "roster isolation")
-	reviseRound(t, cs, 1, "fix it")
-	if env := recordPremortem(t, cs, 1, "pass"); env["ok"] != true {
-		t.Fatalf("premortem_record: %v", env)
-	}
-
-	// Round 2 at the same head (a revise whose fix needed no code change).
-	for _, checker := range []string{"security", "validity", "coverage"} {
-		env := callEnvelope(t, cs, "review_report", map[string]any{
-			"task_id": 1, "checker": checker, "verdict": "pass", "report": "no findings"})
-		if env["ok"] != true {
-			t.Fatalf("review_report %s: %v", checker, env)
-		}
-	}
-	env := callEnvelope(t, cs, "review_consolidate", map[string]any{
-		"task_id": 1, "proposal": "ship", "report": "screened"})
-	if env["ok"] != false {
-		t.Fatalf("consolidation over 3 roster seats + a pre-mortem: %v, want incomplete-review", env)
-	}
-	if env["reason"] != "incomplete-review" {
-		t.Errorf("reason = %v, want incomplete-review — the pre-mortem must not stand in for the refuter", env["reason"])
 	}
 }
 

@@ -66,6 +66,22 @@ you can fix the file and refresh again.
 - Never write to stdout from server code — stdout is the MCP JSON-RPC channel. Log
   to stderr (`log`) only.
 - Grow the tool surface one piece at a time; keep each step small and tested.
+- tests/ boundary rule: a tests/ assertion may examine only what exists at the
+  MCP boundary — ok/reason/next/issues, envelope field names and types, and
+  the advertised tool schema/description. A stored-state fact (a row's column
+  value, a derived struct field, a raw count) is pinned once, in internal/store
+  (or internal/dashboard for dashboard-owned state) — the layer that computes
+  it — never re-asserted a second time through the tool. tests/ earns its own
+  test only for what the MCP wiring itself adds: that a field is accepted by
+  the schema, that an error translates to the right reason/next text, or that a
+  reply shapes data no store method returns (a totals block, an echoed value, a
+  next-hint). A deliberate exception states its reason IN PLACE, at the test,
+  rather than by default duplication: tests/dispatch_cost_test.go's
+  TestDispatchListScopedTotalsSumOnlyReportedRows is the precedent — its
+  comment argues why the zero-vs-absent fixture belongs at the tool layer too.
+  Absent such a stated reason, an assertion that merely repeats a fact
+  internal/store/internal/dashboard already pins is a duplicate to delete or
+  trim, not evidence of extra rigor.
 - Lane first, enforced by the server: a task's stage moves are refused
   (`no-lane`) until `task_start` opened its lane — the reply that carries the
   worktree command and the clickable `dashboard_url`. The link's home is the
